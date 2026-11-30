@@ -1,6 +1,6 @@
 # 0534 Unity 7000.0.0a22: 14 lego twin replays diverge from the .NET host
 
-Status: open (cause found and fixed in sv, GitHub #131; closes when the `sv Unity` workflow is green on a22)
+Status: closed (2026-11-30, dbd75b6; GitHub #131; `sv Unity` workflow green on a22)
 
 Found by: the `sv Unity` workflow on the self-hosted runner, first on 2026-11-26.
 
@@ -32,3 +32,7 @@ After the fix, a22 on the Linux box, scratch probe from `eng/unity-ci.sh`:
 - `compile exit=0 errorCS=0 warningCS=0 errorBC=0` and `EditMode exit=0 total=141 passed=141 failed=0`.
 - The bench gives exactly a21's digests: 1M x 1 `828B215542B1D0DC`, 1M x 4 `436BF42FFA39DC1C`, 20000 x 200 `B3329A9D3E04DE59`, 20000 x 500 `40678E20AD9B0976`, 4M x 1 `01A53E8226303C5D`. Allocation was 0 B, and the bench timings were taken under load (not compared).
 - `bash eng/v3-verify.sh`: all green.
+CI on a22, the `sv Unity` workflow for dbd75b6 (run 46431105490):
+- `compile exit=0 errorCS=0 warningCS=0 errorBC=0` and `EditMode exit=0 total=141 passed=141 failed=0`.
+- The five bench digests equal a21's (above), with 0 B allocation.
+- One run's 1M x 1 step median: 17.9 ms, against 23.8 ms on a21 (scalar paths) and 18.6 ms on a22 before the fix.
