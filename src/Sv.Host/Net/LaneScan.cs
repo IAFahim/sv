@@ -14,7 +14,7 @@ namespace Sv.Host.Net
                 var mask = 0ul;
                 for (var at = 0; at < Lanes.Rows; at += 8)
                 {
-                    mask |= (ulong)(~Vector256.Equals(Vector256.Load(lane + at), Vector256<int>.Zero)).ExtractMostSignificantBits() << at;
+                    mask |= (ulong)(Vector256.Equals(Vector256.Load(lane + at), Vector256<int>.Zero).ExtractMostSignificantBits() ^ 0xFFu) << at;
                 }
 
                 return mask;
@@ -25,7 +25,7 @@ namespace Sv.Host.Net
                 var mask = 0ul;
                 for (var at = 0; at < Lanes.Rows; at += 4)
                 {
-                    mask |= (ulong)(~Vector128.Equals(Vector128.Load(lane + at), Vector128<int>.Zero)).ExtractMostSignificantBits() << at;
+                    mask |= (ulong)(Vector128.Equals(Vector128.Load(lane + at), Vector128<int>.Zero).ExtractMostSignificantBits() ^ 0xFu) << at;
                 }
 
                 return mask;
@@ -92,7 +92,7 @@ namespace Sv.Host.Net
                 var mask = 0ul;
                 for (var at = 0; at < Lanes.Rows; at += 8)
                 {
-                    mask |= (ulong)(~Vector256.Equals(Vector256.Load(first + at), Vector256.Load(second + at))).ExtractMostSignificantBits() << at;
+                    mask |= (ulong)(Vector256.Equals(Vector256.Load(first + at), Vector256.Load(second + at)).ExtractMostSignificantBits() ^ 0xFFu) << at;
                 }
 
                 return mask;
@@ -103,7 +103,7 @@ namespace Sv.Host.Net
                 var mask = 0ul;
                 for (var at = 0; at < Lanes.Rows; at += 4)
                 {
-                    mask |= (ulong)(~Vector128.Equals(Vector128.Load(first + at), Vector128.Load(second + at))).ExtractMostSignificantBits() << at;
+                    mask |= (ulong)(Vector128.Equals(Vector128.Load(first + at), Vector128.Load(second + at)).ExtractMostSignificantBits() ^ 0xFu) << at;
                 }
 
                 return mask;

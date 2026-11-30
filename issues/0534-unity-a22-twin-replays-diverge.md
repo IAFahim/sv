@@ -1,6 +1,6 @@
 # 0534 Unity 7000.0.0a22: 14 lego twin replays diverge from the .NET host
 
-Status: open (cause is outside sv's code as far as can be checked without Unity; needs a run on a machine with a22)
+Status: open (cause found and fixed in sv, GitHub #131; closes when the `sv Unity` workflow is green on a22)
 
 Found by: the `sv Unity` workflow on the self-hosted runner, first on 2026-11-26.
 
@@ -16,10 +16,19 @@ The adapter's EditMode suite runs 140 tests. On Unity 7000.0.0a22, 29 fail: `Twi
 ## The supported editor is not the CI editor
 README chapter 6, `docs/UNITY.md` and tl.unity name exactly 7000.0.0a16 as the supported editor, but `eng/unity-ci.sh` runs the newest editor installed on the runner (a21, then a22). So CI has not tested the editor users are told to install since the runner upgraded. The owner should pick one: point the job at a16 (`UNITY=<path to 7000.0.0a16>` in `.github/workflows/unity.yml`, if a16 is still installed on sv-unity-llm), or move the documented editor to a22 once this divergence is fixed.
 
-## Next step (needs Unity 7000.0.0a22)
-1. Run one failing journal with Burst compilation off for the job types (Jobs > Burst > Enable Compilation off, or `BurstCompiler.Options.EnableBurstCompilation = false` in a test setup). Green means a Burst code generation change; red means the managed CoreCLR path or the engine mirror.
-2. If Burst: compare the phase digests frame by frame (the twin journal's per-frame digest and `FrameLoop.Marks` probes) to find the first phase that differs, then the job.
-3. File the Burst or editor bug upstream with the smallest repro, and add a regression test here.
+## Cause (found on 2026-11-30 with a22 on the Linux box)
+- a22 compiles scripts and packages against .NET 10. `Library/Bee/artifacts/*/Sv.Engine.Core.rsp` has `-define:NET` and `NET10_0_OR_GREATER` and no `NETSTANDARD2_1`; on a21 it was the reverse. The a22 release notes: "User scripts now compile against .NET 10 with C# 14 on platforms that support it." So every `#if NET` block in the engine (the `Vector256`/`Vector128` lane helpers) runs under Burst for the first time.
+- The Burst compiler did not change: `Data/Tools/Burst` is byte-identical in a21 and a22 (`version.txt` de1cc551). `System.Private.CoreLib` differs only in the SharedArrayPool registry.
+- Burst compiles `~v` and `Vector128/Vector256.OnesComplement(v)` on `System.Runtime.Intrinsics` vectors to all bits set, whatever `v` is (int and long). `v ^ AllBitsSet`, `Xor` and `AndNot` are right. This is a Burst bug, not undefined behaviour in sv: the expressions are pure functions of loaded lanes. Repro and draft Unity report are on GitHub #131.
+- First differing frame 0, phase `Digest`. Running only `Digest` as the Burst job reproduces all 14 failing journals; every phase but `Digest` in Burst gives 37 of 37. `WorldDigest.Cells` reads `Mask.Differ`, which became all ones, so every live row of a written lane was hashed. The lanes themselves were right.
+- The same bug made `LaneScan.NonZero`/`Differ` and the changed mask of `CommitFold.Lane` all ones in Commit. Emitted `== 0`, `!= 0` and `a == b` event conditions (`Mask.NonZero`/`Mask.Differ`) would have been wrong under Burst; no shipped pack uses them.
+
+## Fix
+The eight vector complements in `Mask.NonZero`, `Mask.Differ`, `LaneScan.NonZero`, `LaneScan.Differ` and `CommitFold.Lane` (128 and 256) now flip the extracted bit mask (`^ 0xFFu`, `^ 0xFu`). This is bit-identical on .NET. `Sv.Columns` keeps its vector `~`, because only the managed `ColumnWorld` path uses it; the Burst job (`ColumnFrame.Resolve`) uses the scalar `Law`. Regression test: `packages/com.sv.unity.v4/Tests/Editor/BurstLaneLawTests.cs` runs every lane helper reachable from the jobs as one Burst job and as a managed call over 64 adversarial rounds, with a probe negative control. Before the fix it fails on a22 on `Mask.NonZero`.
 
 ## Receipts
 `EditMode exit=2 total=140 passed=111 failed=29`, Unity 7000.0.0a22, Burst 2.0.0, Entities 7.0.0, runner sv-unity-llm.
+After the fix, a22 on the Linux box, scratch probe from `eng/unity-ci.sh`:
+- `compile exit=0 errorCS=0 warningCS=0 errorBC=0` and `EditMode exit=0 total=141 passed=141 failed=0`.
+- The bench gives exactly a21's digests: 1M x 1 `828B215542B1D0DC`, 1M x 4 `436BF42FFA39DC1C`, 20000 x 200 `B3329A9D3E04DE59`, 20000 x 500 `40678E20AD9B0976`, 4M x 1 `01A53E8226303C5D`. Allocation was 0 B, and the bench timings were taken under load (not compared).
+- `bash eng/v3-verify.sh`: all green.

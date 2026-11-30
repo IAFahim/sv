@@ -20,6 +20,7 @@ Proposed as v3.1.0: new Unity systems and tl glue are added and v3 pack writing 
 - v4 columns fused frame: a record set already in chunk order with nothing outside the world is bucketed in place instead of copied, which removes one pass over the records in record-heavy Burst frames (issue 0526).
 
 ### Fixed
+- Unity 7000.0.0a22 and newer compile the engine against .NET 10, so its `Vector256` lane helpers now run under Burst, and Burst turns `~v` on a `System.Runtime.Intrinsics` vector into all bits set. `Mask.NonZero`, `Mask.Differ`, `LaneScan.NonZero` and `LaneScan.Differ` and the changed mask in `CommitFold.Lane` now flip the extracted bit mask instead. Before, Burst digests differed from the .NET host in 14 twin replays, and emitted `== 0`, `!= 0` and `a == b` event conditions would have been wrong. The new `BurstLaneLawTests` compares every lane helper in Burst and managed code (#131, issue 0534).
 - v4 columns: `SendFrom` from a source that is not alive (despawned, never spawned, outside the world) now sends as no source, like `Send`; it used to drop every scale rule, including those without a source condition (issue 0530).
 - v4 columns: `Event`, `Entered` and `ChunkEntered` refuse an event index outside the pack instead of reading another event (issue 0531).
 - v4 columns: `BeginFrame` twice, or `Reduce`, `Resolve` or `EndFrame` with no frame open, throw instead of corrupting the frame count or, with history, wiping the current frame's logged actions (issue 0532).

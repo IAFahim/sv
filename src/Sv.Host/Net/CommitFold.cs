@@ -76,7 +76,7 @@ namespace Sv.Host.Net
                 var clamped = Vector256.ConditionalSelect(Vector256.LessThan(saturated, low), low, below);
                 var after = Vector256.ConditionalSelect(selected, clamped, before);
                 after.Store(value + at);
-                changed |= (ulong)(~Vector256.Equals(after, before)).ExtractMostSignificantBits() << at;
+                changed |= (ulong)(Vector256.Equals(after, before).ExtractMostSignificantBits() ^ 0xFFu) << at;
             }
 
             return changed;
@@ -107,7 +107,7 @@ namespace Sv.Host.Net
                 var clamped = Vector128.ConditionalSelect(Vector128.LessThan(saturated, low), low, below);
                 var after = Vector128.ConditionalSelect(selected, clamped, before);
                 after.Store(value + at);
-                changed |= (ulong)(~Vector128.Equals(after, before)).ExtractMostSignificantBits() << at;
+                changed |= (ulong)(Vector128.Equals(after, before).ExtractMostSignificantBits() ^ 0xFu) << at;
             }
 
             return changed;
