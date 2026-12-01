@@ -112,7 +112,7 @@ sv v4 view (`src/Sv.Columns/Runtime/ColumnView.cs`): `Get(slot, lane) => ((int*)
 2. **Where should the swap live?** Is `Frame_N_Bound`, before the blend, enough to cover `Fold`, `[Feeds]`, `[Pulse]`, event hooks (`OnClipStart`/`OnClipEnd` with `ref Events<T>`), markers and blending? Which tl paths read clip bytes outside `Frame_N`?
 3. **The pulse table.** What is the cleanest per-cell opt-out: a "bound" bit per cell that the hit loop sends to per-entity evaluation, or excluding bound cells when the table is built? Does either break pulse ordering or the precombine follow-ups (#669 items 1 to 3)?
 4. **Sidecar or in-bytes.** Should bindings live in a separate library section (byte-identical libraries when unused) or in the TLB clip data? What does `tl decode` round-trip need?
-5. **Map arithmetic.** Is Q16.16 integer math (exact rational scale, single final `q * 2^-16` to float) enough for determinism across .NET, Burst Strict/Deterministic, IL2CPP and CoreCLR? Any trap with `bool` and `enum` targets?
+5. **Map arithmetic.** Council 1 rejected Q16.16, because 5.3 becomes 5.3000031 where float 5.3 is 5.3000002, which breaks the rebake reference. The plan now uses exact rationals and a correctly rounded float (ties to even) computed by an integer routine. Is that the right specification, and is there a cheaper exact form for Burst? Any trap with `bool` and `enum` targets?
 6. **Order and lag.** sv frame k → resolve → tl tick k+1 (one frame of lag). Is that right for rollback with tl save and restore, given that param rows are derived and never saved?
 7. **Unity gather.** ECS chunk order is not sv slot order. Should param rows be indexed by sv slot (tl.unity reads the row through the entity's slot), or be a component per entity filled by gather? Which keeps Burst jobs free of aliasing problems?
 8. **Unbound cost.** With an extra `(FirstBind | SecondBind) == 0` branch, will Burst emit the same unbound code? Should the generator emit the bound path only for clip types that have at least one bindable field?
@@ -122,3 +122,20 @@ sv v4 view (`src/Sv.Columns/Runtime/ColumnView.cs`): `Get(slot, lane) => ((int*)
 ## Answer format
 
 For each number: verdict (keep, change, drop), at most 5 lines of why, and a code snippet only where it changes the design. End with the three changes you would make first.
+
+## Council 1 findings already folded into the plan (2026-12-02)
+
+1. Two blockers:
+   - Unity's load-time `Fold` (`FoldLane`) would ignore binds. Fix: null on bound steps.
+   - Precombine and dense rows were never exercised. Fix: the opt-out unit is a whole (timeline, tick, kind) cell, evaluated per entity in authored order.
+2. The pulse opt-out is a `Tl.Core` change. Fix: keep the hits and re-evaluate bound cells per entity.
+3. Q16.16 replaced by exact rationals with a correctly rounded float.
+4. Rollback is a coupled protocol, and anchors are sv lanes.
+5. The Unity resolve runs in `ColumnsEventGroup`.
+6. The timings were of the first hook, not the split path (the split path is untimed). With tiering off: split +1.7 %, goblin on a bound step +4.4 %, everything bound +6.3 %.
+7. Param rows use one layout per template, plus a "has params" bit.
+8. `AbiVersion` 4. The sidecar is keyed by (timeline, slot row, field offset and width).
+
+Read the plan for the detail. Answer the questions above as they stand, plus:
+
+11. Is there a single mechanism that covers every shared fast path (pulse table, precombine, dense rows, Unity `FoldLane`), so the next fast path tl adds cannot silently skip binds?
