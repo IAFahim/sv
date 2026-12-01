@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "act",
+  "duration": 150,
+  "tracks": [
+    { "namespace": "Tl", "type": "TlNoSettings<BindExp.JumpClip>", "data": {},
+      "clips": [ { "namespace": "BindExp", "type": "JumpClip", "start": 0, "end": 60, "data": { "Height": 7 } } ] },
+    { "namespace": "Tl", "type": "TlNoSettings<BindExp.TeleportClip>", "data": {},
+      "clips": [ { "namespace": "BindExp", "type": "TeleportClip", "start": 90, "end": 120, "data": { "Distance": 8, "ComeBack": false } } ] }
+  ]
+}

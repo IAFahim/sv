@@ -1,0 +1,17 @@
+{
+  "lanes": [
+    { "name": "Health", "default": 100 },
+    { "name": "Dexterity", "default": 10 },
+    { "name": "CanGoBackAfterTeleport", "default": 0 }
+  ],
+  "channels": ["Physical"],
+  "kinds": ["None"],
+  "templates": [
+    { "name": "player", "values": { "Dexterity": 50, "CanGoBackAfterTeleport": 1 } },
+    { "name": "goblin", "values": { "Dexterity": 5 } }
+  ],
+  "rules": [
+    { "flow": { "lane": "Health", "subtract": ["Physical"] } },
+    { "bounds": { "lane": "Health", "floor": 0 } }
+  ]
+}

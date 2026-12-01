@@ -40,3 +40,4 @@ CI on a22, the `sv Unity` workflow for dbd75b6 (run 46431105490):
 ## Windows player (2026-12-02)
 - PR #134's Windows player smoke (run 46013823078, base 507b43b, before dbd75b6) failed the same twins on a CoreCLR player with Burst AOT: bricks 31, 32, 34, 36 and main 01, 05, 08, 09, 10, 11 at 1 and 11 workers. That matches this issue's cause.
 - #134 was merged on 2026-12-02 (909f4c6). The rerun on main (run 46715387244, `workflow_dispatch`) stopped at `build exit=198`, the Unity licence exit, before any test. The Windows player is not re-verified after dbd75b6; rerun `sv Windows player` once the Windows PC holds a licence seat.
+- Kept closed: the only Windows failure ran on 507b43b, before the fix, and the post-fix run stopped at the licence exit before any test. Reopen if a Windows run after dbd75b6 fails.

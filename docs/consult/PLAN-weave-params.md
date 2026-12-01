@@ -1,6 +1,6 @@
 # Weave params: any clip value or UI value can come from sv
 
-Status: plan, 2026-12-02. Revised after a council of two reviewers (engine, and designer + UI). Nothing here is built on `main`. The experiment lives in a scratch tl worktree (section 10).
+Status: plan, 2026-12-02. Revised after a council of two reviewers (engine, and designer + UI). Nothing here is built on `main`. The experiment sources are in `weave-params-experiment/` beside this file (section 10). The senior brief is `SENIOR-BRIEF-weave-params.md`.
 
 ## 1. The short answer
 
@@ -137,12 +137,12 @@ To keep this list from rotting, every new shared fast path in tl gets the same c
 
 ```json
 "timelines": {
-  "anchors": { "hand": "HandSlot", "backpack": "BackpackSlot" },
+  "anchors": { "hand": { "lane": "HandSlot", "pack": "items" }, "backpack": { "lane": "BackpackSlot", "pack": "bags" } },
   "params": {
     "jump_height":   { "player": { "terms": [ ["self.Dexterity", "0.1"], ["self.ArmorBonus", "1"], ["self.Weight", "-0.5"] ],
                                    "add": "2", "clamp": ["1", "12"] } },
     "can_come_back": { "*": { "when": "CanGoBackAfterTeleport == 1" } },
-    "hand_heavy":    { "*": { "when": "hand.Weight >= 10" } }
+    "hand_heavy":    { "*": { "from": "hand.Weight", "atLeast": 10 } }
   },
   "hud": { "lanes": ["Health", "MaxHealth", "Weight"], "percent": [ ["Health", "MaxHealth"] ] }
 }
@@ -150,11 +150,15 @@ To keep this list from rotting, every new shared fast path in tl gets the same c
 
 - **Rows are per template.** `"*"` means every template. A template with no row leaves the param unset, so the clip's default applies.
 - **Number sources:** up to 4 `terms` of `anchor.lane x rational`, then `add`, `clamp`, `min`/`max` and an optional 16-sample `curve`.
-- **Bool sources:** `when` is condition text parsed by sv's existing v4 parser (`"Health < 30% of MaxHealth and not event Dead"`).
+- **Bool sources:**
+  - `when` is condition text parsed by sv's existing v4 parser (`"Health < 30% of MaxHealth and not event Dead"`). That grammar reads only the entity's own lanes.
+  - An anchored bool in v1 is a single-lane compare: `{"from": "hand.Weight", "atLeast": 10}`.
+  - Extending the grammar to `hand.Weight` is optional, and is a yes item.
 - **Anchors** are lanes the pack declares (section 5.4).
 - **v3 packs** use the same JSON with stat, intrinsic and event names. A stat's `scale` is applied inside the exact math.
 - **Exact math, one rounding.**
-  - Terms are exact rationals in integers (int64, Int128 where needed), with zero FMA.
+  - Terms are exact decimals held as integers over 10^6, with zero FMA.
+  - There is no Int128: `Sv.Columns` targets netstandard2.1 (C# 9), and Burst support is unverified. Instead, the validator proves from the int32 lane range, the term count (at most 4) and the coefficient sizes that the int64 sum cannot overflow. A pack that could overflow is a compile error.
   - A float result is the correctly rounded float of the exact rational (ties to even), computed by an integer routine. It is not `(float)(double)`, and not Q16.16, which council 1 showed breaks the reference.
   - An int result rounds half to even and saturates at int32. The validator warns when the range can saturate.
   - Every host and every Burst float mode gives the same bits.
@@ -163,7 +167,9 @@ To keep this list from rotting, every new shared fast path in tl gets the same c
 ### 5.3 Resolve: data, not compiled code
 
 - Sources are **baked data**, read from the pack `TextAsset`. `ColumnsWorldAuthoring` already calls `DependsOn(Pack)`, so editing 0.1 to 0.2 rebakes the SubScene. There is no regenerate step and no domain reload (council 2, F6).
-- **One generic kernel** (netstandard2.1, C# 9, Burst-safe, in `Sv.Columns`) runs over a compact source table. Per 64-row chunk and per bound term it makes one pass over the lane (measured: 2.4 ms per 1M x 2, against 4.2 to 8.0 ms reading per entity).
+- **One generic kernel** (netstandard2.1, C# 9, Burst-safe, in `Sv.Columns`) runs over a compact source table. Per 64-row chunk and per bound term it makes one pass over the lane.
+  - Measured, a hand-specialized 2-param pass: 2.4 ms per 1M entities, against 4.2 to 8.0 ms reading per entity.
+  - The generic kernel, with its correct-rounding routine, is projected, not measured. G3 is not yet met.
 - It **skips** chunks of templates with no rows, and chunks whose source lanes did not change. Commit marks those, and the skip is in v1 (council 1, F8).
 - **Generated code is limited to:** param id constants, HUD data types, and the Unity systems. They are generated from a Unity menu or `sv pack --glue tl`, stamped with the pack hash, and flagged when stale.
 - **Unity:** `WeaveResolveSystem` runs in `ColumnsEventGroup` inside `ColumnsFixedStepGroup`, chained on the sv Burst host's job handle. `ColumnsStepSystem` is the render-clock system, and `UpdateAfter` across groups is ignored with a warning (rule 22). It also resolves on spawn, before the first tl tick.
@@ -293,6 +299,9 @@ Gaps:
 
 ## 11. Gates
 
+G0 runs in scratch and is reversible, so it needs no yes (rule 15). It runs next, so the yes is given with its results in hand.
+
+
 - **G0** (before P1). The extended experiment passes. It covers:
   - an Associative kind (precombine)
   - a dense-eligible shape
@@ -313,8 +322,13 @@ Gaps:
 ## 12. Phases (each ends green and pushed)
 
 1. **P0.** Your yes on section 13.
-2. **P0.5.** The extended experiment (G0), and timing of the split path. Change the design here if a path cannot keep its bits or speed.
-3. **P1, tl core on .NET.** Params and the JSON form; the sidecar with decode; `LibraryStep` bind ids and bound bit (`AbiVersion` 4); per-template rows and the has-params bit; the split path and every fast-path opt-out from 5.1. Then the TLGEN errors and the rebake-reference tests. G1, G1b, G2, G4, G5.
+2. **P0.5, runs now, beside P0.** The extended experiment (G0), and timing of the split path. Change the design here if a path cannot keep its bits or speed.
+3. **P1, tl core on .NET.**
+   - Params and the JSON form; the sidecar with decode; `LibraryStep` bind ids and bound bit (`AbiVersion` 4).
+   - Per-template rows and the has-params bit; the split path and every fast-path opt-out from 5.1.
+   - Then the TLGEN errors and the rebake-reference tests.
+   - Public-API approval files, migration notes and the release notes entry.
+   - G1, G1b, G2, G4, G5.
 4. **P2, sv on .NET.** The pack `params`, `anchors` and `hud`, validated; the generic resolve kernel with exact rounding and change-skip; `ReferenceParams` and `sv params dump`; the `ColumnView` lane pointer; coupled rollback and its test. G3 on .NET.
 5. **P3, Unity runtime.** The `Tl.Gen.Unity` split path in Burst and `FoldLane` null on bound steps; `WeaveResolveSystem` in `ColumnsEventGroup`; the anchor slot writer. A PlayMode test: jump height follows Dexterity. G1 to G6 in Unity.
 6. **P4, editor.** Params in Project Settings > Tl; the mirror sibling field and the ⛓ row; "Chain to sv…" through the registered hook; Play-mode live values; the scrub-preview hook; HelpBox validation; the Weave overview; the guide table.
@@ -342,6 +356,11 @@ Gaps:
 4. **sv:** the pack's `timelines.params`, `anchors` and `hud`; the generic resolve kernel in `Sv.Columns`; a public read-only lane pointer on `ColumnView`; the coupled rollback protocol.
 5. **tl.unity.ui:** an entity-bound data source (`Target` plus `World`), generated HUD data and HUD rows, and the TwoWay check.
 6. **Names:** param, source, anchor, HUD data, Weave (section 2).
+7. **tl source budget.**
+   - On main: `src` 542,024 of 560,000 bytes, `shipped-tools` 346,929 of 347,000, `portable-json-tools` 36,346 of 36,500.
+   - P1 adds to all three: about 8 to 13 KB in `src` (projected), and several KB of bake, decode and JSON code in the tools.
+   - The tools have no room. Either you waive the budget for them, or P1 finds offsetting deletions first, or the sidecar's bake and decode move into a separate tool package.
+8. **Optional:** extend sv's v4 condition grammar with anchored lanes (`hand.Weight >= 10`).
 
 ## 14. Open questions and risks
 
@@ -351,3 +370,4 @@ Gaps:
 - **Pulse order** when one entity has table hits and per-entity entries in one tick: `Each`-mode applies may reorder (council 1, unverified). G0 covers it.
 - **Converters.** Chaining is undocumented in Unity, so the HUD data delivers display-ready types. Revisit if Unity 7 documents chaining.
 - **Live spans.** If designers expect "frozen at jump start", the latch moves earlier.
+- **Coupled-rollback memory.** Rewinding tl needs a tl save per frame in the window, or a snapshot plus replay. sv's guide puts H = 32 at 1M entities at about 5 GB for sv alone. Measure the tl side in P2, or scope rollback to smaller worlds (a match, not a whole MMO shard).
