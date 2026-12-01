@@ -139,3 +139,21 @@ For each number: verdict (keep, change, drop), at most 5 lines of why, and a cod
 Read the plan for the detail. Answer the questions above as they stand, plus:
 
 11. Is there a single mechanism that covers every shared fast path (pulse table, precombine, dense rows, Unity `FoldLane`), so the next fast path tl adds cannot silently skip binds?
+
+## Council 2 findings, folded into the plan (designer and UI lens)
+
+1. A blocker: v4 has no `derive`, so "one source" pushed common math into sv lanes it cannot express.
+   - Sources now allow up to 4 rational terms, plus add, clamp, min/max and curve.
+   - Bool sources take sv's v4 condition text.
+   - They stay pure and stateless; order-dependent logic stays in sv.
+2. Anchor slots are written at runtime after spawn (from an Inspector-wired Entity), not baked.
+3. Focus is per data source (an entity-bound data source with Target and World), not a singleton per world (rule 23, split screen).
+4. Params are declared in Unity's `TlProjectSettings` beside the channel names, not in a second file.
+5. Mirror fields keep their shape. A hidden `_Param` sibling holds the param name.
+6. Sources are baked data run by one generic kernel, so tuning needs no regenerate step.
+7. A scrub-preview hook gives "Preview as template".
+8. HUD data sets `data-source-type`, and the UI Builder picker is gated on a screenshot.
+9. HUD values arrive display-ready, so converters need not chain.
+10. Vocabulary: param, source, anchor, HUD data. "bind" and "view" are avoided.
+11. Validation appears as Inspector HelpBoxes, and edits are Undo-recorded.
+12. v3 is a named phase (P6).

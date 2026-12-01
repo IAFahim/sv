@@ -1,330 +1,353 @@
-# Weave binds: any clip value or UI value can come from sv
+# Weave params: any clip value or UI value can come from sv
 
-Status: plan, 2026-12-02. Nothing here is built on `main`. The experiment lives in a scratch tl worktree (section 9).
+Status: plan, 2026-12-02. Revised after a council of two reviewers (engine, and designer + UI). Nothing here is built on `main`. The experiment lives in a scratch tl worktree (section 10).
 
 ## 1. The short answer
 
 - **Yes, one layer on top does it.** Gameplay code stays the same. A track still reads `frame.Clip.Height`. tl swaps in the entity's own value just before that code runs.
-- **One field, two ways to fill it.** In the timeline a field is either `5` or "param `jump_height`, default 5". Each sv template then says what `jump_height` means for its entities: the player gets `Dexterity x 0.1 + 2`, the goblin gets nothing and keeps 5. Same timeline, same field, no copies, no extra field.
-- **bool works the same way.** Teleport `ComeBack` is "param `can_come_back`, default true". The pack says `can_come_back = CanGoBackAfterTeleport equals 1`.
-- **UI uses the same names.** In UI Builder you pick `Hand.Health` or `Backpack.Weight` from a list and choose a converter. The view types are generated from the sv pack.
-- **Rules stay in sv.** Damage types, immunity, the order armor applies in, power from gear: sv's rules already run these in a fixed order (`deny`, `scale`, `convert`, `absorb`, `flow`, `bounds`). This layer only reads finished values. It never combines them.
-- **It moves to other engines.** The bindings are plain JSON in the sv pack. The generated code is netstandard2.1 C# with no Unity types. Only the Inspector toggles and the UI views are Unity's.
+- **One field, two ways to fill it.** On the clip, `Height` is `5`, or it is chained (⛓) to a **param**. The param falls back to 5 when an entity has no source for it. Each sv template says where its value comes from: the player uses `Dexterity x 0.1 + 2`, the goblin has no row and keeps 5. Same timeline, same field, no copies, no second field.
+- **bool works the same way.** Teleport `ComeBack` chains to `can_come_back`. Its source is the condition `CanGoBackAfterTeleport == 1`, written in the same text sv rules already use.
+- **Small sums are allowed; ordered rules are not.**
+  - A source may add up to 4 values (`Dex x 0.1 + ArmorBonus − Weight`), then clamp and take a min or max.
+  - Damage types, immunity, the order armor applies in, power from gear: these depend on order, and sv's rules already run them in a fixed order (`deny`, `scale`, `convert`, `absorb`, `flow`, `bounds`). A param only reads the finished values.
+- **UI uses the same names.** In UI Builder you pick `Hand.Health`, `Self.Health_Percent` or `Backpack.Weight` from the list. The HUD data types are generated from the sv pack.
+- **The designer works in one place.** Click ⛓ on the clip field, then pick template, value and math in a small panel. In Play mode the field shows `7.0 ← Dexterity 50 x 0.1 + 2`, or the reason it fell back (`goblin: no source, default 5`).
+- **It moves to other engines.** Param sources are plain JSON in the sv pack. A generic kernel (netstandard2.1 C#, no Unity types) runs them on any host. Only the Inspector parts and the UI Toolkit data are Unity's.
 - **Tested today in .NET:**
-  - Fields that feed every tick bind correctly.
-  - Clip-boundary pulses are computed once per timeline tick and shared by every entity. A bound pulse therefore needs one tl change: it must take tl's per-entity path. Done that way, it bound correctly.
-  - The binding hook costs about 1.7 % more instructions on clips that bind nothing. Time is not yet measured. Section 9 has the numbers.
-- **The council found what is still open:**
-  - tl has more shared fast paths that would silently skip a bind: precombine, dense rows, Unity's load-time `Fold`. Each needs the same opt-out.
-  - The map rounding must be specified exactly.
+  - Every-tick fields bind correctly.
+  - Clip-boundary pulses are shared by every entity, so a bound pulse needs one tl change. With it, it bound correctly.
+  - The hook costs about 1.7 % instructions on clips that bind nothing.
+- **What the council found still open:**
+  - tl has more shared fast paths that would silently skip a param: precombine, dense rows, Unity's load-time `Fold`.
+  - The rounding must be exact.
   - Rollback must rewind tl and sv together.
-  - All of this is in the plan, with a test gate (G0) before any tl code changes.
-- **Needs your yes** (section 12): tl's JSON and library format, tl's generator, a new `params` section in the sv pack, and tl.unity's generated clip mirrors.
+  - All of these are in the plan, behind a test gate (G0) that runs before any tl code changes.
+- **Needs your yes** (section 13): tl's JSON and library format, tl's generator and runtime, tl.unity's clip Inspector and settings, the sv pack's `params` section, and a new entity-bound data source in tl.unity.ui.
 
-## 2. The picture
+## 2. Words (frozen before P1, rule 14)
+
+| Word | Means | Lives in |
+|---|---|---|
+| param | a named, typed per-entity input that a clip field can be chained to, with the clip's own value as its default | tl (declared in Project Settings > Tl beside the channel names; exported to `tl.project.json`) |
+| source | where one template's param value comes from: up to 4 sv values, math, or a condition | sv pack, `timelines.params` |
+| anchor | another entity whose sv values a source or HUD may read (hand, backpack) | an sv lane holding that entity's slot + 1 |
+| HUD data | generated UI Toolkit data: the values of a focused entity and its anchors | tl.unity.ui data source plus generated property bags |
+| Weave | the generated glue between tl, sv and UI (the name from `layers-and-library-roles.md`) | glue in the host |
+
+The word "bind" is avoided in names, because UI Toolkit bindings and `Bind(World)` already use it. "view" is avoided because Tl UI Entity Views and `ColumnView` already use it.
+
+## 3. The picture
 
 ```
 fixed step k (one clock, as the sv + tl.unity pairing already runs it)
 
   tl tick k ──► track code reads frame.Clip.X ──► kind Apply ──► outbox sends
-       ▲               (bound X already swapped in)                   │
-       │                                                              ▼
+       ▲               (X already swapped in)                          │
+       │                                                               ▼
   param rows ◄── Weave resolve (pure, no state) ◄── sv frame k commits lanes
-  (per entity)                                             │
-       │                                                   ▼
-       └── read by tl at tick k+1                 UI views (focused entity)
+  (per entity)                                              │
+       │                                                    ▼
+       └── read by tl at tick k+1                 HUD data (focused entity)
 ```
 
-- The order is sv frame k, then the binds, then tl tick k+1: one frame of lag. This is the standing decision from the Weave study (B9: "reactions lag one frame").
-- The binds hold no state, so a rewind or resimulate in sv just runs them again.
+- The order is sv frame k, then resolve, then tl tick k+1: one frame of lag. This is the standing decision from the Weave study (B9).
+- Resolve holds no state, so after a rewind it simply runs again (section 7).
 
-## 3. Where each kind of wish goes
+## 4. Where each kind of wish goes
 
-| The designer wants | Where it lives | How |
+| The designer wants | Where | How |
 |---|---|---|
-| jump height grows with Dexterity | bind (sv pack `params`) | `from: self.Dexterity, map: scale 0.1 add 2` |
-| teleport may come back when an intrinsic is 1 | bind | `from: self.CanGoBackAfterTeleport, map: equals 1` → bool |
-| goblin keeps 5 | nothing | no bind for goblin → the clip's own 5 |
-| many damage types combined, immunity, armor order, gear power | sv rules | `deny`/`denyByMask`, `scale`, `convert`, `absorb`, `flow`, `bounds` (v4); gates, absorb, shaping (v3) |
-| jump height = Dex x 0.1 + armor bonus − weight | sv lane, then one bind | a template op (v4) or `derive` stat (v3) computes it in sv's order; the bind reads that one lane |
-| show hand health | UI view | UI Builder path `Hand.Health`, converter `tl-integer` |
-| health bar | UI view | `Self.Health_Fraction`, generated for every lane with a `bounds` ceiling |
+| jump height grows with Dexterity | param source | `Dexterity x 0.1 + 2` |
+| jump height = Dex x 0.1 + armor bonus − weight | param source | up to 4 terms, then clamp |
+| teleport may come back when an intrinsic is 1 | param source (bool) | condition `CanGoBackAfterTeleport == 1` |
+| allowed if A and not B | param source (bool) | condition `A > 0 and not event Stunned` |
+| goblin keeps 5 | nothing | no row for goblin → the clip's own 5 |
+| damage types combined, immunity, armor order, gear power | sv rules | `deny`/`denyByMask`, `scale`, `convert`, `absorb`, `flow`, `bounds` (v4); gates, absorb, shaping (v3) |
+| anything that reacts per hit or must keep its own state | sv rules or game code | not a param |
+| show hand health | HUD data | UI Builder path `Hand.Health` |
+| health bar | HUD data | `Self.Health_Percent` (generated for every lane with a `bounds` ceiling, or any `A/B` pair the HUD lists) |
+| backpack contents | HUD rows | generated `TlUiBufferRows` over the backpack's item entities |
 | play a timeline when Stunned starts | existing glue | `timelines.starts` |
 
-The rule behind the table: **a bind has one source and a pure map.** Anything that combines two values, or depends on order, is game logic. It goes into sv, where order, rewind and digests already hold. This keeps one editable home per value (skill rule 21) and keeps the resolve pass one read per param.
+The rule: **a source is pure and stateless.**
+- It reads the lanes of one frame and does exact math on them.
+- It never depends on the order things happened in, and never keeps memory between frames.
+- Anything order-dependent or stateful is game logic, and goes into sv.
 
-## 4. The pieces (each is a layer with the five properties of skill rule 19)
+This keeps one editable home per value (rule 21) and keeps resolve one pass per chunk.
+
+## 5. The pieces (each a layer with the five properties of rule 19)
 
 | Layer | Library | Job | Input → output | Alone-test | Preview | Reference form |
 |---|---|---|---|---|---|---|
-| params | tl | swap bound clip fields with the entity's param value before any track, Fold or event code reads the clip | library + param rows → frames | a bound run equals the same run on a library rebaked with that entity's values as constants | `tl decode` writes `{"param": ..., "default": ...}` back; a trace of swapped fields | the rebaked library (proved in section 9) |
-| resolve | glue (generated by `sv pack --glue tl`) | turn sv lanes into param rows | pack binds + sv view + anchors → param rows | entity order, chunk split and worker count do not change the rows; compiled equals the reference interpreter | `sv binds dump`: `entity 17 player: jump_height = 7.0 ← self.Dexterity 50 x 0.1 + 2` | `ReferenceBinds`, which reads the pack JSON and calls `Get` per lane |
-| views | glue → tl.unity.ui | copy the lanes of the focused entity and its anchors into a property bag | sv view + focus + anchors → view struct | view bytes equal `Get` per lane | the view struct as JSON | `Get` per lane |
+| params | tl | swap chained clip fields with the entity's param value before any track, Fold or event code reads the clip | library + param rows → frames | a run with params equals the same run on a library rebaked with that entity's values written as raw bits | `tl decode` writes `{"param", "default"}` back; a trace of swapped fields | the rebaked library (shown in section 10) |
+| resolve | glue | turn sv lanes into param rows | pack sources + sv view → param rows | entity order, chunk split and worker count do not change the rows; the kernel equals the reference | `sv params dump`: `entity 17 player: jump_height = 7.0 ← Dexterity 50 x 0.1 + 2`; the same text in the Inspector in Play mode | `ReferenceParams`: reads the pack JSON and calls `Get` per lane |
+| HUD data | glue → tl.unity.ui | copy the lanes of a focused entity and its anchors into a property bag | sv view + focus + anchors → HUD struct | the struct's bytes equal `Get` per lane | the struct as JSON | `Get` per lane |
 
-The editor (section 7) is tooling, not a layer.
+### 5.1 tl params (generic: tl never sees an sv name)
 
-### 4.1 tl params (generic: tl never sees an sv name)
+**Declaring.** In Unity, params sit in Project Settings > Tl next to the channel names (`TlProjectSettings`). They export to `tl.project.json` as `"params": [{"name": "jump_height", "type": "float"}]`. Types are `float`, `int` and `bool`; an enum field takes an `int` param. Ids are keyed by name, so a settings edit that `TlDirectorBaker` does not track can never shift them.
 
-- **Declared in `tl.project.json`.** It gets a `params` list, ordered like `channels`: `"params": [ {"name": "jump_height", "type": "float"}, {"name": "can_come_back", "type": "bool"} ]`. Types are `float`, `int` and `bool`. An enum field takes an `int` param.
-- **Referenced from clip data.** Write `"Height": { "param": "jump_height", "default": 5 }`. The bake checks the type against the field. An unknown name fails the bake.
-- **Stored in a sidecar.** The bindings go in their own section of the library, not inside the clip bytes. This follows the kind-section precedent in `library-layout.md`: a header version bump, `Reserved` words for offset and length, and byte-identical output when unused. A library that uses no params stays byte-identical to today's, and every pinned hash holds.
-  - Key each entry by (manifest timeline, slot row, field offset and width), never by value-pool index. Identical defaults dedupe into one pool value, so a pool index would bind every copy.
-  - Stamp every step of a window that spans several stages.
-  - Store the `params` declarations in the sidecar, so `tl decode` can round-trip them.
-  - A single-`.tlb` bake that uses params is a bake error.
-  - Unity assembles libraries at runtime (`TlLibrary.cs`), so `LibraryPart` carries the binds payload too. The Unity Timeline exporter writes the same section.
-- **Runtime step data.** `LibraryStep` gets `FirstBind` and `SecondBind` (`ushort`, 0 = none). They sit in the 6 padding bytes before `FoldLane`, so the struct stays 64 B (measured).
-  - `library-view-abi.md` says field order is the ABI, so this is `AbiVersion` 3 → 4 even at the same size. The doc itself is stale (it says v2).
-  - There are three copies of the struct (tl, tl.unity `Core`, `external/tl-kinds`), plus `ViewBuilder.cs` and the `Tl.Gen.Plain.dll` vendored in sv.
-- **Param rows use one layout per template, not one per library** (council 1, finding 8). A row is a layout id plus that template's slots. A table per layout maps each param to its slot.
-  - A library may declare many params (a player may hold 1000 timelines). Each template carries only the ones it binds, at most 31 per template.
-  - Memory and bandwidth scale with what is bound. A flat row of 31 slots would cost 128 MB at 1M entities.
-  - On .NET the `KindStore` owns the rows like a column. In Unity they are job data or a component, and never a static (rule 23).
-- **A "has params" bit** sits in a word tl already loads per entity. An entity without params (the goblin) never touches a row, even on a bound step.
-- **Generator, the split path (measured in section 9).**
-  - Today's `Frame_N` stays exactly as it is.
-  - New: `Frame_N_Bound` patches the first and second clip copies before the blend, then builds the frame. Fold, feeders and event hooks therefore all see the bound value.
-  - The call site picks one with `if ((def->FirstBind | def->SecondBind) == 0)`.
-  - Each clip type gets a straight-line `Patch_N`, one test per bindable field. There is no loop and no switch.
-- **One "bound" bit per step, set at load from the sidecar.** Every path that runs without an entity in hand reads it. Otherwise the bind is silently skipped. Council 1 checked each path in the source:
+**Clip data.** A chained field is written `"Height": {"param": "jump_height", "default": 5}`. The bake checks the type, and an unknown name fails the bake. `TlExport.ImportJson`/`Fill` must read this form back.
 
-  | Path | Today | What a bound step does |
-  |---|---|---|
-  | `[Feeds]` span walk, entry walk (with `KindRules.Due` substeps), foreign-feed entries, `OnClipStart`/`OnClipEnd`/`ExecuteActive`, the close loop, `__PChunk` workers | per entity | the split call site covers it |
-  | pulse table (`KindPulses_N.Evaluate`; `RouteEvents` in `KindRules.cs:397-410`, `Backfill`, the dense hit push in `KindStore.Dense.cs:288-292`) | one value per (timeline, tick), chosen per kind | keep the hits, and re-evaluate bound cells per entity inside the hit loop. Apply order is unchanged. This is a `Tl.Core` change. |
-  | precombined spans (`EmitValueWalk`, `SystemEmitter.cs:584-601`; Fused, Small, Dense at 407-510) | one combined row per (timeline, tick, kind); `RowOf == null` silently `continue`s | the opt-out unit is the whole (timeline, tick, kind) cell, evaluated per entity in authored order, so float `Combine` gives the same bits |
-  | dense rows (#673) | no per-entity evaluator | a cell with a bound step is not dense-eligible |
-  | Unity `Fold` (`TimelineWorld.Library.cs:480-539`, `UnityKindJobEmitter.cs:1902-1925`) | Fold results baked into `FoldLane` at load | the loader leaves `FoldLane` null on bound steps, so the job calls `Fold` with the bound clip |
-  | horizon, `KindCalm`, lazy ticks | event bits only, no clip reads | nothing |
-  | markers | per marker | out of scope in v1 (a bake error) |
+**Unity clip mirror.**
+- The generated field stays exactly as it is (`public float Height;`, `UnityMirrorEmitter.cs:108`), so no `.playable` loses data.
+- A hidden sibling field `Height_Param` holds the param name. `TlClipEditor` draws the pair as one row: `[ 5.0 ] [⛓ jump_height]`, with `[CanEditMultipleObjects]`.
 
-  Before P1, the experiment must reach the four paths it never ran: a bound span on an `Associative` kind (precombine), a dense-eligible shape, mixed bound and unbound pulses on one entity, and Unity `Fold`.
-- **Unsupported in v1, and a bake error, never ignored:** binding a marker field, a track-settings field, `TlCurve`, `TlText` or `TimelineId`.
-- **The same change in three generators:** `Tl.Gen.CSharp`, tl.unity's `Tl.Gen.Unity` (Burst), and the `Tl.Gen.Plain.dll` vendored in sv.
+**Library format.**
+- Params go in a sidecar section, following the kind-section precedent in `library-layout.md`: a header version bump, `Reserved` words for offset and length. A library that uses no params stays byte-identical, and every pinned hash holds.
+- Entries are keyed by (manifest timeline, slot row, field offset and width), never by value-pool index, because identical defaults share one pool value.
+- Every step of a multi-stage window is stamped.
+- The section also stores the declarations, so `tl decode` round-trips them.
+- A single-`.tlb` bake that uses params is an error.
+- Unity's runtime-assembled libraries (`TlLibrary.cs`) carry the section in `LibraryPart`.
 
-### 4.2 Binds in the sv pack (the glue's data)
+**Runtime step data.**
+- `LibraryStep` gets `FirstBind`, `SecondBind` and a bound bit. They fit in the 6 padding bytes before `FoldLane`; `sizeof` stays 64 (measured).
+- Field order is the ABI, so this is `AbiVersion` 3 → 4. `library-view-abi.md` is stale and still says v2.
+- The struct has three copies: tl, tl.unity `Core`, `external/tl-kinds`. `ViewBuilder.cs` and sv's vendored `Tl.Gen.Plain.dll` change too.
 
-The pack's existing `timelines` section (`cards`, `outbox`, `starts`) gets two more entries:
+**Param rows.**
+- One layout per template: a layout id, then that template's slots. A table per layout maps param to slot.
+- A library may declare many params. Each template uses at most 31.
+- A "has params" bit sits in a word tl already loads, so an entity without params never touches a row.
+- On .NET the `KindStore` owns the rows. In Unity they are job data, never a static (rule 23).
+
+**Generator (the split path, measured).**
+- Today's `Frame_N` stays as it is.
+- New: `Frame_N_Bound` patches the first and second clip copies before the blend. A straight-line `Patch_N` does one test per chainable field, with no loop and no switch.
+- The call site picks with `if ((def->FirstBind | def->SecondBind) == 0)`.
+- The same change goes into `Tl.Gen.CSharp`, `Tl.Gen.Unity` (Burst) and the vendored `Tl.Gen.Plain`.
+
+**Every shared fast path reads the bound bit.** Otherwise the param is silently skipped. Council 1 traced each path in the source:
+
+| Path | Today | With a bound step |
+|---|---|---|
+| `[Feeds]` span walk, entry walk (with `KindRules.Due`), foreign-feed entries, `OnClipStart`/`OnClipEnd`/`ExecuteActive`, close loop, `__PChunk` workers | per entity | covered by the split call site |
+| pulse table (`KindPulses_N.Evaluate`; `RouteEvents` `KindRules.cs:397-410`, `Backfill`, dense hit push `KindStore.Dense.cs:288-292`) | one value per (timeline, tick), chosen per kind | keep the hits, and re-evaluate bound cells per entity inside the hit loop, so the apply order holds (`Tl.Core`) |
+| precombined spans (`EmitValueWalk` `SystemEmitter.cs:584-601`; Fused/Small/Dense 407-510) | one combined row per (timeline, tick, kind); `RowOf == null` silently `continue`s | the whole (timeline, tick, kind) cell is evaluated per entity in authored order, so float `Combine` keeps its bits |
+| dense rows (#673) | no per-entity evaluator | a cell with a bound step is not dense-eligible |
+| Unity `Fold` (`TimelineWorld.Library.cs:480-539`, `UnityKindJobEmitter.cs:1902-1925`) | baked into `FoldLane` at load | the loader leaves `FoldLane` null on bound steps |
+| horizon, `KindCalm`, lazy ticks | event bits only | nothing |
+| markers, track settings, `TlCurve`, `TlText`, `TimelineId` | n/a | chaining them is a bake error in v1 |
+
+To keep this list from rotting, every new shared fast path in tl gets the same check from a test that runs it over a library with params (G0).
+
+### 5.2 Param sources (sv pack)
 
 ```json
 "timelines": {
-  "anchors": { "hand": { "pack": "items" }, "backpack": { "pack": "bags" } },
+  "anchors": { "hand": "HandSlot", "backpack": "BackpackSlot" },
   "params": {
-    "jump_height":   { "player": { "from": "self.Dexterity", "map": { "scale": "0.1", "add": "2" } } },
-    "can_come_back": { "*":      { "from": "self.CanGoBackAfterTeleport", "map": { "equals": 1 } } },
-    "hand_heavy":    { "*":      { "from": "hand.Weight", "map": { "atLeast": 10 } } }
-  }
+    "jump_height":   { "player": { "terms": [ ["self.Dexterity", "0.1"], ["self.ArmorBonus", "1"], ["self.Weight", "-0.5"] ],
+                                   "add": "2", "clamp": ["1", "12"] } },
+    "can_come_back": { "*": { "when": "CanGoBackAfterTeleport == 1" } },
+    "hand_heavy":    { "*": { "when": "hand.Weight >= 10" } }
+  },
+  "hud": { "lanes": ["Health", "MaxHealth", "Weight"], "percent": [ ["Health", "MaxHealth"] ] }
 }
 ```
 
 - **Rows are per template.** `"*"` means every template. A template with no row leaves the param unset, so the clip's default applies.
-- **Source** is `anchor.lane`, with anchor `self` or a declared anchor. For v4 the name is a lane or an event (`event Dead`). For v3 it is a stat, an intrinsic or an event; a stat's `scale` is applied first.
-- **Maps** (one per param, applied in this order):
-  - `scale` and `add`: exact decimal strings, held as rationals.
-  - `clamp`.
-  - `curve`: 16 samples over `[from, to]`.
-  - `equals`, `atLeast`, `below`, `bit` n: these give a bool.
-  - Events give a bool by themselves.
-- **Exact arithmetic, one specified rounding** (council 1, finding 4).
-  - The map runs on exact rationals in integers (int64, Int128 where needed), with zero FMA.
-  - A float output is the **correctly rounded float (ties to even) of the exact rational**, computed by an integer routine. It is not `(float)(double)` (that rounds twice) and not Q16.16 (Q16.16 gives 5.3000031 where float 5.3 is 5.3000002).
-  - An int output rounds half to even and saturates at int32. The pack validator warns when the range can saturate.
-  - A bool comes only from `equals`, `atLeast`, `below`, `bit` or an event.
-  - Every host and every Burst float mode then gives the same bits.
-  - The reference rebake writes the resolved bits verbatim, not a decimal string through `TryGetSingle`.
-- **Checked by name**, the way `cards`, `outbox` and `starts` are today. It changes nothing in the compiled sv world.
+- **Number sources:** up to 4 `terms` of `anchor.lane x rational`, then `add`, `clamp`, `min`/`max` and an optional 16-sample `curve`.
+- **Bool sources:** `when` is condition text parsed by sv's existing v4 parser (`"Health < 30% of MaxHealth and not event Dead"`).
+- **Anchors** are lanes the pack declares (section 5.4).
+- **v3 packs** use the same JSON with stat, intrinsic and event names. A stat's `scale` is applied inside the exact math.
+- **Exact math, one rounding.**
+  - Terms are exact rationals in integers (int64, Int128 where needed), with zero FMA.
+  - A float result is the correctly rounded float of the exact rational (ties to even), computed by an integer routine. It is not `(float)(double)`, and not Q16.16, which council 1 showed breaks the reference.
+  - An int result rounds half to even and saturates at int32. The validator warns when the range can saturate.
+  - Every host and every Burst float mode gives the same bits.
+- Checked by name, the way `cards`, `outbox` and `starts` are. It changes nothing in the compiled sv world.
 
-### 4.3 What `sv pack --glue tl` emits
+### 5.3 Resolve: data, not compiled code
 
-- `Binds.g.cs` (netstandard2.1, C# 9, no Unity types): `Resolve(in ColumnView view, int chunk, ...)` does one pass per 64-row chunk per bound lane. It writes the param rows and the masks. Chunks of a template with no binds are skipped.
-- `ReferenceBinds` (a slow interpreter) and `sv binds dump` (the preview).
-- With `--host unity`: `WeaveResolveSystem` (an `ISystem` running a Burst job) and an anchor authoring component.
-  - It runs in `ColumnsEventGroup`, inside `ColumnsFixedStepGroup`, chained on the sv Burst host's job handle. `ColumnsStepSystem` is the render-clock system, and `UpdateAfter` across groups is ignored with a warning (rule 22).
-  - It also resolves on spawn, before the entity's first tl tick.
-- sv needs one small API addition: a read-only lane pointer per chunk on `ColumnView` (today `ChunkLanes` is private). Section 9 shows why: one pass per lane chunk takes 2.4 ms, against 4.2 to 8.0 ms when reading per entity.
-- **Skip unchanged chunks, in v1** (council 1, finding 8). sv's commit marks which chunks had a source lane change, and resolve skips the rest. A stat like Dexterity then costs nothing on frames where it does not change. Rewriting every row every frame would be bandwidth-bound against gate G3.
+- Sources are **baked data**, read from the pack `TextAsset`. `ColumnsWorldAuthoring` already calls `DependsOn(Pack)`, so editing 0.1 to 0.2 rebakes the SubScene. There is no regenerate step and no domain reload (council 2, F6).
+- **One generic kernel** (netstandard2.1, C# 9, Burst-safe, in `Sv.Columns`) runs over a compact source table. Per 64-row chunk and per bound term it makes one pass over the lane (measured: 2.4 ms per 1M x 2, against 4.2 to 8.0 ms reading per entity).
+- It **skips** chunks of templates with no rows, and chunks whose source lanes did not change. Commit marks those, and the skip is in v1 (council 1, F8).
+- **Generated code is limited to:** param id constants, HUD data types, and the Unity systems. They are generated from a Unity menu or `sv pack --glue tl`, stamped with the pack hash, and flagged when stale.
+- **Unity:** `WeaveResolveSystem` runs in `ColumnsEventGroup` inside `ColumnsFixedStepGroup`, chained on the sv Burst host's job handle. `ColumnsStepSystem` is the render-clock system, and `UpdateAfter` across groups is ignored with a warning (rule 22). It also resolves on spawn, before the first tl tick.
+- **sv API addition:** a read-only lane pointer per chunk on `ColumnView`. Today `ChunkLanes` is private.
 
-### 4.4 Anchors (hand, backpack)
+### 5.4 Anchors (hand, backpack)
 
-- **An anchor is an sv lane holding the target's slot + 1** (0 = none). This is the existing outbox `Aim` convention. The anchor is then part of sv's state, history and digest, so rollback restores it (council 1, finding 5).
-- A designer wires the starting anchor in the Inspector as an Entity reference on an authoring component (skill rule 10). The baker writes the target's slot into the lane.
-- Game rules or sends change it when gear changes. It is never looked up by name.
-- An anchor into another pack also names that pack's world.
-- Resolve reads anchored lanes by gather. Anchored binds cost more than `self` binds: measure them separately.
+- **An anchor is an sv lane holding the target's slot + 1** (0 = none), the existing outbox `Aim` convention. It is part of sv's state, history and digest, so rollback restores it.
+- In Unity the authoring holds an `Entity` reference wired in the Inspector (rule 10). Slots exist only after `world.Spawn` at runtime (`ColumnsStepSystem.cs:181-189`). So a system writes slot + 1 with `Set` between frames, once both entities have spawned (council 2, F2).
+- Gear changes write the lane through sends or game commands. It is never looked up by name.
+- An anchor into another pack also names that pack's world, and that world steps first in the fixed step.
 
-## 5. UI views (tl.unity.ui)
+## 6. UI (tl.unity.ui)
 
-- **Generated from the pack and its anchors.** `[GeneratePropertyBag]` structs: one per pack with every lane as an `int`, every event as a `bool`, and `<Lane>_Fraction` for every lane with a `bounds` ceiling. A root `WeaveView` holds `Self`, `Hand`, `Backpack` and the entity's `Params`.
-- **Focused entity.** A Burst system fills the view for the entity named by a `WeaveFocus` singleton, which the game or the authoring sets. A generated `TlUiData<WeaveView>` subclass shows it, copied once per frame and versioned by bytes, as today.
-- **Per entity (nameplates).** `TlUiEntityViews<T>` with a generated component holding only the lanes listed in `views.entity`, which keeps memory small.
-- **Converters.** The existing `tl-integer`, `tl-percent`, `tl-clock`, `tl-visible` and `tl-not`, plus a new `sv-fixed` for v3 stats.
-- **The designer's walk.** UI Builder → Data Source `WeaveHudView` → the binding path dropdown lists `Hand.Health`, `Backpack.Weight`, `Self.Health_Fraction` → pick a converter. No code.
+- **Generated HUD data.** `[GeneratePropertyBag]` structs: one per pack with the lanes the pack's `hud` lists, as `int`, or as `float` for v3 stats with the scale already applied. They include events as `bool` and `<A>_Percent` for listed pairs and `bounds` ceilings. A root `WeaveHud` holds `Self`, `Hand`, `Backpack` and the entity's `Params`.
+- **No converter chain needed.** Values arrive in the type the screen shows (Unity: "source and destination types must match perfectly"). The existing `tl-integer`, `tl-percent` and `tl-visible` converters apply as they do today. There is no `sv-fixed` converter.
+- **Focus per data source, not one per world** (council 2, F3; rule 23). tl.unity.ui gets a new data source bound to one entity:
+  - It has `Target` (an Entity, set by the game: local player 1, local player 2, the selected unit), and `World` (bound per view).
+  - Split screen means two panels with two targets.
+  - `TlUiData<T>` stays for true singletons.
+- **Backpack contents** are generated `TlUiBufferRows` over the backpack's item entities. Nameplates stay `TlUiEntityViews` with a generated per-entity component holding only the listed lanes.
+- **TwoWay bindings** on HUD data are a validation error. The game writes sv through sends, never through the UI.
+- **UI Builder walk:**
+  - The generated root element sets `data-source-type="WeaveHud"`, so the path picker lists `Hand.Health` at design time. The panel's real data source is a scene MonoBehaviour that UI Builder cannot see.
+  - Unverified: gate P5 on an Xvfb screenshot of the picker showing `Hand.Health`.
 
-## 6. Determinism and rollback
+## 7. Determinism and rollback
 
-- The binds are a pure function of (pack, sv state). Anchors are sv lanes. Only the resolve writes param rows. Param rows are derived state and are never saved.
-- **Coupled rollback** (council 1, finding 5). With binds, tl's output depends on sv, so sv's `Resimulate()` alone is wrong: it folds logged tl-origin records that may now be stale, and records sent again would count twice. The protocol:
+- Resolve is a pure function of (pack, sv state), and anchors are sv lanes. Only resolve writes param rows. They are derived state and never saved.
+- **Coupled rollback.** With params, tl's output depends on sv, so sv's `Resimulate()` alone is wrong: it folds logged tl-origin records that may now be stale, and new sends would count twice. The protocol:
   1. Rewind sv (history) and tl (save and restore) to the same frame.
-  2. Step frame by frame, coupled: resolve → tl tick → kinds → outbox → sv frame.
+  2. Step coupled, frame by frame: resolve → tl tick → kinds → outbox → sv frame.
   3. Regenerate tl-origin records. Never replay them.
-  4. Test: the resimulated digest equals a fresh coupled run of the corrected inputs.
-- tl's reverse playback (`forward: false`) reads today's params, so it does not retrace a forward run whose params changed. Live binds are documented that way. A retrace needs the phase 6 latch.
-- **v1 is live.** A pulse reads its param at the pulse tick, which acts as a latch at that moment. A span (`[Feeds]`) reads every tick, so if Dexterity changes mid-jump the arc follows it.
-- A `"latch": "clipStart"` option, kept per playback slot, is phase 6 if you want it.
+  4. Test: the resimulated digest equals a fresh coupled run.
+- **v1 is live.**
+  - A pulse reads its param at the pulse tick.
+  - A span reads it every tick, so a mid-jump Dexterity change bends the arc.
+  - Reverse playback reads today's params, so it does not retrace a forward run whose params changed.
+  - A `"latch": "clipStart"` option, kept per playback slot, is phase 6.
 
-## 7. Editor (the "feels native" part)
+## 8. Editor: one place to work (council 2, Q2)
 
-1. **Clip Inspector.** tl.unity's generated clip mirrors get a bind toggle on every bindable field: `[ 5.0 ] [⛓]`. Clicking it opens a dropdown of the library's params of the same type, plus "New param…", which adds the param to `tl.project.json`.
-2. **Weave window** (com.sv.columns editor):
-   - A grid: params down the side, templates across the top.
-   - Each cell has: anchor ▾, lane ▾ (from the pack), map ▾ with its fields.
-   - In Play mode a live column shows, for one picked entity, the lane value and the param value.
-3. **Validation** at pack and bake time. Every message names the place and the fix:
+1. **⛓ on the clip field opens "Chain to sv…"** with three pickers: template (or all), value (lanes of the pack, through anchors), and math or condition.
+   - The param is named after the clip field (`jump_height`) unless the designer renames it. Nobody has to invent names.
+   - The pickers write the pack's `params` row and the param declaration through an editor hook that the Weave glue registers in tl.unity. This follows the `TlMenuEntries` precedent: the libraries stay independent and tl.unity never references sv.
+2. **The same rows are editable** in the player's `ColumnsEntityAuthoring` Inspector, as a list of "this template's params".
+3. **In Play mode** the chained field shows its live value and why: `7.0 ← Dexterity 50 x 0.1 + 2`, or `goblin: no source, default 5`.
+4. **Scrub preview:**
+   - Today `TlPreview.Record` copies only the baked tl entities (`TlPreview.cs:111-175`), so scrubbing shows the defaults.
+   - A preview hook in tl.unity, filled by sv's editor glue, adds "Preview as: template ▾, Dexterity [50]".
+5. **The Weave window** is an overview only: params down the side, templates across the top, problems marked.
+6. **Validation** appears where the designer is looking: HelpBoxes in the clip Inspector and in `ColumnsEntityAuthoring`, plus pack-compile and bake diagnostics, each naming the place and the fix. The checks:
    - unknown param, lane or anchor
-   - type mismatch, for example a bool field fed by a float param with no compare
-   - a param no clip uses (warning)
-   - a param no template binds (info: the default applies everywhere)
-   - a bound field type that is unsupported (error)
-   - a bound span on an Associative kind (info: precombine is off for that step)
-4. **Text only.** Everything writes the tl timeline JSON or the sv pack JSON. No tool writes Unity YAML.
-5. **Designer guide.** It gets a generated table: each param, where it is used, and what fills it per template.
+   - type mismatch
+   - a param no clip uses
+   - a param no template sources (the default applies everywhere)
+   - unsupported field type
+   - TwoWay on HUD data
+   - a chained span on an Associative kind (precombine is off for that step)
+   - saturation risk
+7. **Undo.** Pack and settings writes go through `Undo`-recorded editor objects that write the JSON on save. Plain file writes would escape Ctrl+Z.
+8. **The designer guide** gets a generated table: each param, which clips chain to it, and its source per template.
 
-## 8. What becomes generated ("automagic")
+## 9. What becomes generated ("automagic")
 
 Generated:
-- param ids
-- `Binds.g.cs`
-- Unity's resolve system and anchor authoring
-- the view property bags and their `_Fraction` fields
+- param id constants
+- HUD data types and `_Percent` fields
+- Unity resolve and anchor systems
 - the patch functions in tl's generated systems
-- validation messages and the `sv binds dump` preview
-- the guide table
+- validation messages
+- `sv params dump` and its Inspector twin
+- the designer guide table
 
-Programmers still write the clip structs, the kinds, and the sv rules that need new math.
+The source math is data, not code, so tuning never needs a rebuild. Programmers still write clip structs, kinds, and sv rules for new math.
 
-## 9. Experiment (2026-12-02, scratch tl worktree off `main` 353b20dc, nothing pushed)
+## 10. Experiment (2026-12-02, scratch tl worktree off `main` 353b20dc, nothing pushed)
 
-The scratch project is `JumpClip { float Height }`, a span feeder `4 h p (1 − p)`, and `TeleportClip { float Distance; bool ComeBack }` with start and end pulses. The player has param `jump_height` = Dex 50 x 0.1 + 2 = 7 and `can_come_back` = false. The goblin has no params. The tl generated system was patched by a script at the places a generator change would touch.
+The scratch project is `JumpClip { float Height }`, a span feeder `4 h p (1 − p)`, and `TeleportClip { float Distance; bool ComeBack }` with start and end pulses. The player's `jump_height` = Dex 50 x 0.1 + 2 = 7 and `can_come_back` = false; the goblin has no params. tl's generated system was patched by a script where a generator change would touch.
 
 | Check | Result |
 |---|---|
-| player trace vs main generated code on a library rebaked with `Height 7, ComeBack false` | equal on all 23 traced ticks (3 of 3 runs) |
-| goblin trace vs unpatched main | equal (authored 5 and true) |
-| bound pulse with tl's shared pulse table on | **bind ignored**: the player came back at tick 119. The table (`KindPulses_N.Evaluate`) has no entity. |
-| same with bound pulses on the per-entity path | equal to the reference |
-| `sizeof(LibraryStep)` with `FirstBind` and `SecondBind` | 64 B (they fill padding) |
-| warm allocation, every configuration | 0 B |
+| player vs main generated code on a library rebaked with `Height 7, ComeBack false` | equal on all 23 traced ticks (3 of 3 runs) |
+| goblin vs unpatched main | equal |
+| bound pulse with tl's shared pulse table on | **ignored**: the player came back at tick 119 |
+| same, bound pulse on the per-entity path | equal to the reference |
+| `sizeof(LibraryStep)` with the new fields | 64 B |
+| warm allocation, all configurations | 0 B |
 
-Instructions per entity-tick (`perf stat -e instructions:u`, 200,000 entities, one looping 150-tick timeline each, .NET 10, one thread, 3 runs each; unaffected by machine load):
+Instructions per entity-tick (`perf stat -e instructions:u`, ticks subtracted, .NET 10, one thread):
 
-| Configuration | Instructions | vs main |
+| Configuration | Mine (200k, default tiering, 3 runs) | Council 1 (100k, `TieredCompilation=0`, deterministic) |
 |---|---|---|
-| main | 306.7–307.1 | — |
-| split path, nothing bound | 307.7–312.1 | +0.3 % to +1.7 % |
-| first try (hook inside `Frame_N`, bind looked up in a side table), nothing bound | 330–336 | +7 % to +9 %, rejected |
-| main, shared pulse table off | 313–316 | +2 % (but +28 % time: memory-bound) |
-| split path, everything bound, pulse table off | 344.5–345.3 | +12 % |
+| main | 306.7–307.1 | 419.6 (= 0 %) |
+| split path, nothing bound | 307.7–312.1 | +1.7 % |
+| bound step, entity with no params | — | +4.4 % |
+| everything bound, pulse table off | 344.5–345.3 | +6.3 % |
+| first try (hook inside `Frame_N`), nothing bound | 330–336 (+7 to +9 %), rejected | — |
 
-Council 1 reran the counts with `DOTNET_TieredCompilation=0`, which was deterministic and identical across 2 runs. Setup: 100k entities, ticks 750 minus 150, main at 419.6 instructions per entity-tick.
+With default tiering, main alone moved 302–312 between runs. Trust the deterministic column.
 
-| Configuration | vs main |
+Time per tick at 1M entities, busy machine (load 5 to 10 of 12), median of 5 interleaved rounds. These runs used the **rejected first hook**, and the split path is untimed:
+
+| Configuration | ms per tick |
 |---|---|
-| split path, steps unbound | +1.7 % |
-| bound step on an entity with no params (the goblin case) | +4.4 % |
-| everything bound, pulse table off | +6.3 % |
+| main | 15.8 |
+| first hook, nothing bound | 17.6 |
+| main, pulse table off | 20.3 |
+| first hook, everything bound | 23.1 |
+| first hook, everything bound, plus resolve every tick | 25.1 (resolve 2.25 of it) |
 
-With default tiering, main alone moved 302–312 between runs, so the +0.3 to +1.7 % above sits inside that noise. With default tiering the goblin case measured +6 to +13 %. Use the tiering-off numbers.
+One timing run crashed in `KindStore.StepOf`. The cause was the experiment's own setup code asking for window indexes past the end. After the fix, 3 of 3 trace runs were clean.
 
-Time per tick at 1,000,000 entities: the median of 5 interleaved rounds on a busy machine (another session's Unity editor, load 5 to 10 of 12). Correction from council 1: these runs used the first, rejected hook (inside `Frame_N`), not the split path. **The split path has not been timed.**
-
-| Configuration | ms per tick | Notes |
-|---|---|---|
-| main | 15.8 | |
-| first hook, nothing bound | 17.6 | above main in 4 of 5 rounds |
-| main, pulse table off | 20.3 | |
-| first hook, everything bound | 23.1 | |
-| first hook, everything bound, plus resolve every tick | 25.1 | resolve 2.25 ms of it, flat arrays, every entity bound |
-
-One "everything bound" timing run crashed in `KindStore.StepOf`. The cause was the experiment's own setup code, which asked for window indexes past the timeline's 2 windows. After the fix, 3 of 3 trace runs were clean. The timing matrix was not rerun.
-
-Resolve against real sv v4 storage (`Sv.Columns`, 1,000,000 entities, 2 params, scalar .NET):
+Resolve on real sv v4 storage, 1M entities x 2 params, scalar .NET:
 
 | Pass | ms |
 |---|---|
-| per entity through `view.Get`, slots in order | 4.2 |
-| per entity through `view.Get`, slots shuffled (ECS order) | 8.0 |
+| `view.Get` per entity, slot order | 4.2 |
+| `view.Get` per entity, shuffled | 8.0 |
 | one pass per 64-row lane chunk | 2.4 |
 
-What this means:
-- Hooks on clips that bind nothing cost about 1.7 % in instructions, as long as the generator keeps the old frame function and branches once at the call site. Time is not measured.
-- A bound step on an entity with no params costs +4.4 %. The "has params" bit has to remove that.
-- The real cost of binding is losing the shared tables (the pulse table here). The opt-out must be as small as one cell, never a whole kind.
-- Resolve must walk sv chunks, skip templates with no binds, and skip chunks whose lanes did not change. The 2.4 ms assumes the tl row equals the sv slot, which holds on .NET but not in Unity (section 13).
+Gaps:
+- The trace never ran a blend, reverse, rated playback or a loop wrap.
+- The experiment never reached precombine, dense rows or Unity `Fold`.
+- It used a static table, which the real design must not (rule 23).
+- Not measured: Unity with Burst, workers, a quiet machine, anchored gathers, v3.
 
-Gaps in the experiment:
-- The trace checked 23 ticks at 4 decimals. It never ran a blend (`SecondBind`), reverse, rated playback or a loop wrap.
-- It never reached precombine, dense rows or Unity `Fold`.
-- The experiment's static `BindTables` would break rule 23 and likely Burst. The real design passes rows as job data.
+## 11. Gates
 
-Not measured: Unity with Burst, worker threads, a quiet machine, anchored (gather) binds, v3 storage.
+- **G0** (before P1). The extended experiment passes. It covers:
+  - an Associative kind (precombine)
+  - a dense-eligible shape
+  - mixed bound and unbound pulses on one entity
+  - a blend, reverse and rated playback, and a loop wrap
+  - Unity `Fold`
 
-## 10. Gates (all must hold before anything ships)
-
-- **G0.** Before P1, the extended experiment passes. It covers: an Associative kind (precombine), a dense-eligible shape, mixed bound and unbound pulses on one entity, a blend, reverse and rated playback, a loop wrap, and Unity `Fold`. Bits are hashed on every tick against the rebake reference.
-- **G1.** Clips that bind nothing cost at most +2 % instructions and +2 % time at 1M entities on a quiet machine, on .NET and on Unity with Burst, at the same worker count. Report the tiering setting with every number.
+  Bits are hashed on every tick against the rebake reference.
+- **G1.** Steps with nothing chained cost at most +2 % instructions and +2 % time at 1M entities on a quiet machine, on .NET and in Unity with Burst, at the same worker count. Report tiering with every number.
 - **G1b.** A bound step on an entity with no params costs at most +2 %.
 - **G2.** A bound visit costs at most +15 % instructions over tl's per-entity path.
 - **G3.** Resolve takes at most 0.5 ms for 1M entities x 4 params on 4 workers in Unity with Burst. Unchanged chunks cost 0.
 - **G4.** Warm allocation is 0 B everywhere.
-- **G5.** A library without params is byte-identical, every pinned hash and digest is unchanged, no test is loosened, and a fresh clone compiles.
-- **G6.** Prove the wiring (rule 21g): change Dexterity, the template row, a default, and an anchor, and watch each one change the behaviour in Unity Play mode. Run two worlds side by side (rule 23).
+- **G5.** A library without params is byte-identical. Pinned hashes and digests are unchanged, no test is loosened, and a fresh clone compiles.
+- **G6.** Prove the wiring (rule 21g): change Dexterity, a source row, a default and an anchor, and watch each change the behaviour in Play mode. Two worlds run side by side (rule 23). The UI Builder picker is shown on screen.
 - A second agent reruns the headline numbers (rule 16).
 
-## 11. Phases (each ends green and pushed)
+## 12. Phases (each ends green and pushed)
 
-1. **P0.** Your yes on section 12.
-2. **P0.5, extended experiment.** Extend the scratch experiment to the four untested paths (G0), and time the split path. If a path cannot keep its bits or its speed, change the design before P1.
-3. **P1, tl core on .NET.**
-   - Params in `tl.project.json`, the JSON field form, and the sidecar section with decode round trip.
-   - `LibraryStep` bind ids and the bound bit, with `AbiVersion` 4.
-   - Per-template param rows and the "has params" bit.
-   - The split generator path and the cell opt-outs from the table in 4.1.
-   - Then the TLGEN errors and the rebake-reference tests. Gates G1, G1b, G2, G4, G5 on .NET.
-4. **P2, sv glue on .NET.**
-   - The pack `params` and `anchors` (as lanes) with validation.
-   - `Binds.g.cs` with the specified rounding and change-skip, the reference interpreter, `sv binds dump`, and the `ColumnView` lane pointer.
-   - The coupled rollback protocol and its test.
-   - `tests/Sv.Columns.Timelines` proves the digests equal hand-written cells. G3 on .NET.
-5. **P3, Unity runtime.**
-   - The `Tl.Gen.Unity` split path in Burst, `FoldLane` left null on bound steps, and param rows as job data.
-   - `WeaveResolveSystem` in `ColumnsEventGroup`, and anchor authoring.
-   - A PlayMode test: jump height follows Dexterity. G1 to G6 in Unity.
-6. **P4, editor.** The clip mirror param reference per scalar field, with a drawer (`UnityMirrorEmitter.cs` emits one public field per clip field today). The Weave window, validation, Play-mode live values, and the designer guide.
-7. **P5, UI views.** The generated view types, focus, `_Fraction`, `sv-fixed`, and a tl.unity.ui sample "hand and backpack HUD".
-8. **P6, if wanted.** Latch, the v3 reader, and a pull mode only if a measurement asks for it.
+1. **P0.** Your yes on section 13.
+2. **P0.5.** The extended experiment (G0), and timing of the split path. Change the design here if a path cannot keep its bits or speed.
+3. **P1, tl core on .NET.** Params and the JSON form; the sidecar with decode; `LibraryStep` bind ids and bound bit (`AbiVersion` 4); per-template rows and the has-params bit; the split path and every fast-path opt-out from 5.1. Then the TLGEN errors and the rebake-reference tests. G1, G1b, G2, G4, G5.
+4. **P2, sv on .NET.** The pack `params`, `anchors` and `hud`, validated; the generic resolve kernel with exact rounding and change-skip; `ReferenceParams` and `sv params dump`; the `ColumnView` lane pointer; coupled rollback and its test. G3 on .NET.
+5. **P3, Unity runtime.** The `Tl.Gen.Unity` split path in Burst and `FoldLane` null on bound steps; `WeaveResolveSystem` in `ColumnsEventGroup`; the anchor slot writer. A PlayMode test: jump height follows Dexterity. G1 to G6 in Unity.
+6. **P4, editor.** Params in Project Settings > Tl; the mirror sibling field and the ⛓ row; "Chain to sv…" through the registered hook; Play-mode live values; the scrub-preview hook; HelpBox validation; the Weave overview; the guide table.
+7. **P5, UI.** Generated HUD data with `data-source-type`; the entity-bound data source; HUD rows for the backpack; the TwoWay check. A tl.unity.ui sample "hand and backpack HUD".
+8. **P6, the v3 reader.** The same JSON over v3 stats (scale inside the math), intrinsics and events. This is your vocabulary, so it is a named phase, not an extra.
+9. **P7, if wanted.** Latch, and a pull mode only if a measurement asks for it.
 
-**v4 first.** Only v4 has the Entities pairing with tl.unity today: one fixed-step clock, Burst glue, `ColumnView` (sv 0528, PRs #128 and #130). Its lanes are the int32 SoA chunks measured above. v3 follows with the same JSON: stat, intrinsic and event names, with the stat scale applied by the map. Note that v4 is still a preview (its API may change before 4.0.0).
+**v4 first.** Only v4 has the Entities pairing with tl.unity today: one fixed-step clock, Burst glue, `ColumnView` (sv 0528, PRs #128 and #130). Its lanes are the chunks measured above. v4 is a preview (its API may change before 4.0.0), and v3 follows in P6.
 
-## 12. Needs your yes
+## 13. Needs your yes
 
-1. **tl JSON and library format:** `params` in `tl.project.json`, the `{"param", "default"}` clip field form, and a sidecar section in `game.tlib`. Libraries without params stay byte-identical.
-2. **tl runtime and generator API:**
-   - `LibraryStep.FirstBind`/`SecondBind` and the bound bit (`AbiVersion` 3 → 4; the size is unchanged).
-   - Per-template param rows on `KindStore`.
-   - The split generated path.
-   - The `Tl.Core` change that re-evaluates bound pulse cells per entity.
-   - The cell opt-outs for precombine and dense rows.
-   - tl.unity's loader leaving `FoldLane` null on bound steps.
-3. **tl.unity:** the generated clip mirrors get a param reference per bindable field, which changes their serialized shape, plus a `TlParams` component.
-4. **sv:** the pack's `timelines.params` and `timelines.anchors`, and a public read-only lane pointer on `ColumnView`.
-5. **tl.unity.ui:** generated view types, a `WeaveFocus` singleton, and the `sv-fixed` converter.
-6. **The name.** "Weave" is the glue's name from `references/layers-and-library-roles.md`. This plan is its first job.
+1. **tl JSON and library format:** `params` declarations, the `{"param", "default"}` clip field form, and a sidecar section in `game.tlib`. Libraries without params stay byte-identical.
+2. **tl runtime and generator:**
+   - `LibraryStep` bind ids and the bound bit (`AbiVersion` 4)
+   - per-template param rows on `KindStore`
+   - the split generated path
+   - the `Tl.Core` change that re-evaluates bound pulse cells per entity
+   - the precombine and dense-row opt-outs
+3. **tl.unity:**
+   - params in `TlProjectSettings`
+   - a hidden `_Param` sibling field on generated clip mirrors (existing fields unchanged)
+   - the editor hook for "Chain to sv…"
+   - a scrub-preview hook
+   - `FoldLane` null on bound steps
+4. **sv:** the pack's `timelines.params`, `anchors` and `hud`; the generic resolve kernel in `Sv.Columns`; a public read-only lane pointer on `ColumnView`; the coupled rollback protocol.
+5. **tl.unity.ui:** an entity-bound data source (`Target` plus `World`), generated HUD data and HUD rows, and the TwoWay check.
+6. **Names:** param, source, anchor, HUD data, Weave (section 2).
 
-## 13. Open questions and risks
+## 14. Open questions and risks
 
-- **Precombine and dense rows.** They are the fast paths at the owner's scale. A content-heavy game that binds spans on Associative kinds loses them for those steps. Measure in P1 how much content that is.
-- **Gather cost.** In Unity, ECS chunk order differs from sv slot order, and per-entity reads cost 2x more shuffled (4.2 vs 8.0 ms). Option: write param rows indexed by slot and let tl.unity read them through the entity's slot. That needs tl.unity to accept a host-supplied row index: decide in P3.
-- **Param count.** With per-template layouts, a library can declare many params, and each template binds at most 31. Does any template need more?
-- **Pulse order** when one entity has both table hits and per-entity entries in a tick: `Each`-mode applies may reorder (council 1, unverified). G0 must cover it.
-- **Anchors to other packs** need those packs' worlds as inputs to resolve. Their step order must come first in the fixed step.
-- **Feeds stay live** in v1. If designers expect "frozen at jump start", the latch option moves earlier.
+- **Precombine and dense rows** are the fast paths at your scale. Chaining spans on Associative kinds turns them off for those cells. P0.5 measures how much content that touches.
+- **Gather cost.** In Unity, ECS chunk order is not sv slot order (per-entity reads are 2x slower shuffled: 4.2 vs 8.0 ms). Option: rows indexed by sv slot, read by tl.unity through the entity's slot. Decide in P3.
+- **Per template, at most 31 params.** Does any template need more?
+- **Pulse order** when one entity has table hits and per-entity entries in one tick: `Each`-mode applies may reorder (council 1, unverified). G0 covers it.
+- **Converters.** Chaining is undocumented in Unity, so the HUD data delivers display-ready types. Revisit if Unity 7 documents chaining.
+- **Live spans.** If designers expect "frozen at jump start", the latch moves earlier.
