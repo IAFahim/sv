@@ -36,3 +36,7 @@ CI on a22, the `sv Unity` workflow for dbd75b6 (run 46431105490):
 - `compile exit=0 errorCS=0 warningCS=0 errorBC=0` and `EditMode exit=0 total=141 passed=141 failed=0`.
 - The five bench digests equal a21's (above), with 0 B allocation.
 - One run's 1M x 1 step median: 17.9 ms, against 23.8 ms on a21 (scalar paths) and 18.6 ms on a22 before the fix.
+
+## Windows player (2026-12-02)
+- PR #134's Windows player smoke (run 46013823078, base 507b43b, before dbd75b6) failed the same twins on a CoreCLR player with Burst AOT: bricks 31, 32, 34, 36 and main 01, 05, 08, 09, 10, 11 at 1 and 11 workers. That matches this issue's cause.
+- #134 was merged on 2026-12-02 (909f4c6). The rerun on main (run 46715387244, `workflow_dispatch`) stopped at `build exit=198`, the Unity licence exit, before any test. The Windows player is not re-verified after dbd75b6; rerun `sv Windows player` once the Windows PC holds a licence seat.
