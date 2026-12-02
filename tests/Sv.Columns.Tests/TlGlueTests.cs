@@ -172,6 +172,51 @@ public sealed class TlGlueTests
     }
 
     [Fact]
+    public void Hud_rows_become_a_buffer_of_the_hud_read_from_each_item_whose_owner_lane_holds_the_slot()
+    {
+        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json")));
+        pack.Compile().Dispose();
+        var entities = ColumnsGlue.EmitEntities(pack, "Sv.Columns.Entities.HudTests");
+        Assert.Contains("RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudRowsSystem<global::Sv.Columns.Entities.HudTests.Glue.BackpackRow>))", entities);
+        Assert.Contains("public partial struct BackpackRow : global::Unity.Entities.IBufferElementData, global::Sv.Columns.Entities.IColumnsHudRow", entities);
+        Assert.Contains("public Hud Item;", entities);
+        Assert.Contains("public int Slot;", entities);
+        Assert.Contains("public string Owner => \"Owner\";", entities);
+        Assert.Contains("Item.Read(view, slot, lanes, events, default(global::Unity.Collections.FixedList32Bytes<int>));", entities);
+        using var compiled = pack.Compile();
+        Assert.Contains("hud rows backpack: the live entities whose Owner holds the shown entity's slot + 1", compiled.Params.Dump(compiled));
+    }
+
+    [Fact]
+    public void With_the_assembly_name_the_glue_adds_a_weave_hud_screen_and_a_row_template_whose_data_source_types_ui_builder_lists()
+    {
+        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json")));
+        var files = ColumnsGlue.Files(pack, "Sv.Columns.Entities.HudTests", true, "Sv.Columns.Entities.TestHud");
+        var screen = files.Find(file => file.Name == "WeaveHud.uxml")!.Text;
+        var row = files.Find(file => file.Name == "BackpackRow.uxml")!.Text;
+        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/Hud/Pack~/WeaveHud.uxml"), screen);
+        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/Hud/Pack~/BackpackRow.uxml"), row);
+        Assert.Contains("<ui:VisualElement name=\"weave-hud\" data-source-type=\"Sv.Columns.Entities.HudTests.Glue.WeaveHud, Sv.Columns.Entities.TestHud\">", screen);
+        Assert.Contains("<ui:VisualElement name=\"hand\" data-source-path=\"Hand\" />", screen);
+        Assert.Contains("<ui:ListView name=\"backpack\" />", screen);
+        Assert.Contains("data-source-type=\"Sv.Columns.Entities.HudTests.Glue.BackpackRow, Sv.Columns.Entities.TestHud\"", row);
+        Assert.Contains("data-source-path=\"Item\"", row);
+        Assert.DoesNotContain(ColumnsGlue.Files(pack, "Sv.Columns.Entities.HudTests", true), file => file.Name.EndsWith(".uxml", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Hud_rows_need_a_known_owner_lane_the_hud_lanes_and_their_own_type_name()
+    {
+        Assert.Contains("timelines.hud.rows.backpack: unknown lane 'Nope'", Problems(WithTimelines("{ \"hud\": { \"lanes\": [\"Health\"], \"rows\": { \"backpack\": { \"owner\": \"Nope\" } } } }")));
+        Assert.Contains("timelines.hud.rows: a row shows the hud lanes of one item; list them in timelines.hud.lanes", Problems(WithTimelines("{ \"hud\": { \"rows\": { \"backpack\": { \"owner\": \"Shield\" } } } }")));
+        var other = Assert.Throws<PackException>(() => PackJson.Read(WithTimelines("{ \"hud\": { \"lanes\": [\"Health\"], \"rows\": { \"backpack\": { \"owner\": \"Shield\", \"pack\": \"bags\" } } } }")));
+        Assert.Contains(other.Problems, problem => problem.Contains("pack.timelines.hud.rows.backpack") && problem.Contains("pack"));
+        var twice = PackJson.Read(WithTimelines("{ \"hud\": { \"lanes\": [\"Health\"], \"rows\": { \"bag\": { \"owner\": \"Shield\" }, \"Bag\": { \"owner\": \"Shield\" } } } }"));
+        var error = Assert.Throws<PackException>(() => ColumnsGlue.Files(twice, "Game", true));
+        Assert.Contains("timelines: hud rows 'bag' and hud rows 'Bag' both become the glue type BagRow; rename one", error.Problems);
+    }
+
+    [Fact]
     public void A_pack_without_timelines_emits_empty_glue_and_reads_as_before()
     {
         var arena = PackJson.Read(File.ReadAllText(Repo("packs/columns/arena.json")));

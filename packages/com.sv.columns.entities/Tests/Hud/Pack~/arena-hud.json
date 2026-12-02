@@ -55,6 +55,10 @@
     {
       "name": "HandSlot",
       "default": 0
+    },
+    {
+      "name": "Owner",
+      "default": 0
     }
   ],
   "channels": [
@@ -315,7 +319,12 @@
           "Health",
           "MaxHealth"
         ]
-      ]
+      ],
+      "rows": {
+        "backpack": {
+          "owner": "Owner"
+        }
+      }
     },
     "anchors": {
       "hand": {

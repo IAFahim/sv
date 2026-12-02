@@ -247,7 +247,11 @@ namespace Sv.Pack
             {
                 pack = Sv.Columns.PackJson.Read(File.ReadAllText(file));
                 pack.Compile().Dispose();
-                files = ColumnsGlue.Files(pack, rootNamespace, unity);
+                files = ColumnsGlue.Files(pack, rootNamespace, unity, unity ? AssemblyIn(output) : null);
+                if (unity && ColumnsGlue.HasHud(pack) && AssemblyIn(output) == null)
+                {
+                    Console.Error.WriteLine(file + "(0): warning SV0903: no single .asmdef in " + output + ", so " + ColumnsGlue.ScreenFileName + " is not written; its data-source-type needs the assembly name");
+                }
             }
             catch (Sv.Columns.PackException error)
             {
@@ -270,6 +274,18 @@ namespace Sv.Pack
                 + " files, " + written.ToString(CultureInfo.InvariantCulture) + " written (v4 column pack, " + pack.Timelines.Cards.Count.ToString(CultureInfo.InvariantCulture)
                 + " cards, " + pack.Timelines.Outbox.Count.ToString(CultureInfo.InvariantCulture) + " outbox channels, " + pack.Timelines.Starts.Count.ToString(CultureInfo.InvariantCulture) + " starts)");
             return Ok;
+        }
+
+        static string? AssemblyIn(string folder)
+        {
+            var asmdefs = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.asmdef") : Array.Empty<string>();
+            if (asmdefs.Length != 1)
+            {
+                return null;
+            }
+
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(asmdefs[0]));
+            return document.RootElement.TryGetProperty("name", out var name) && name.ValueKind == System.Text.Json.JsonValueKind.String ? name.GetString() : null;
         }
 
         static List<string> ScenarioFiles(string path)

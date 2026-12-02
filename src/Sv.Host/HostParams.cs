@@ -348,7 +348,7 @@ namespace Sv.Host
                     problems.Add("timelines: the v3 reader takes anchors and params; a v3 pack declares its timeline channels and starts itself");
                 }
 
-                if (glue.Hud.Lanes.Count != 0 || glue.Hud.Percent.Count != 0)
+                if (glue.Hud.Lanes.Count != 0 || glue.Hud.Percent.Count != 0 || glue.Hud.Rows.Count != 0)
                 {
                     problems.Add("timelines.hud: v3 has no HUD data yet; HUD data is a v4 feature");
                 }

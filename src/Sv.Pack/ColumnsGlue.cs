@@ -229,6 +229,10 @@ namespace Sv.Pack
             {
                 code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<" + prefix + HudType + ">))]");
                 code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<" + prefix + WeaveHudType + ">))]");
+                foreach (var rows in pack.Timelines.Hud.Rows)
+                {
+                    code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudRowsSystem<" + prefix + RowType(rows) + ">))]");
+                }
             }
 
             code.Blank();
@@ -281,6 +285,11 @@ namespace Sv.Pack
                 Hud(code, pack);
                 code.Blank();
                 WeaveHud(code, pack);
+                foreach (var rows in pack.Timelines.Hud.Rows)
+                {
+                    code.Blank();
+                    HudRow(code, rows);
+                }
             }
 
             if (glue.Starts.Count > 0)
@@ -411,6 +420,29 @@ namespace Sv.Pack
 
         const string PercentSuffix = "_Percent";
 
+        public static string RowType(HudRows rows) => Pascal(rows.Name) + "Row";
+
+        static void HudRow(CodeWriter code, HudRows rows)
+        {
+            code.Line("[global::Unity.Properties.GeneratePropertyBag]");
+            code.Open("public partial struct " + RowType(rows) + " : global::Unity.Entities.IBufferElementData, global::Sv.Columns.Entities.IColumnsHudRow");
+            code.Line("public " + HudType + " Item;");
+            code.Line("public int Slot;");
+            code.Blank();
+            code.Line("public string Lanes => default(" + HudType + ").Lanes;");
+            code.Blank();
+            code.Line("public string Events => default(" + HudType + ").Events;");
+            code.Blank();
+            code.Line("public string Owner => " + Literal(rows.Owner) + ";");
+            code.Blank();
+            code.Open("public void Read(in global::Sv.Columns.ColumnView view, int slot, in global::Unity.Collections.FixedList128Bytes<int> lanes, in global::Unity.Collections.FixedList64Bytes<int> events)");
+            code.Line("Slot = slot;");
+            code.Line("Item = default;");
+            code.Line("Item.Read(view, slot, lanes, events, default(global::Unity.Collections.FixedList32Bytes<int>));");
+            code.Close();
+            code.Close();
+        }
+
         public const string WeaveHudType = "WeaveHud";
 
         const string ReadSignature = "public void Read(in global::Sv.Columns.ColumnView view, int slot, in global::Unity.Collections.FixedList128Bytes<int> lanes, in global::Unity.Collections.FixedList64Bytes<int> events, in global::Unity.Collections.FixedList32Bytes<int> anchors)";
@@ -532,6 +564,10 @@ namespace Sv.Pack
                 }
 
                 Claim(WeaveHudType, "the weave hud struct");
+                foreach (var rows in pack.Timelines.Hud.Rows)
+                {
+                    Claim(RowType(rows), "hud rows '" + rows.Name + "'");
+                }
                 var anchors = HudAnchors(pack);
                 if (anchors.Count > MaxHudAnchors)
                 {
@@ -588,7 +624,32 @@ namespace Sv.Pack
             return problems;
         }
 
-        public static List<EmittedFile> Files(ColumnPack pack, string rootNamespace, bool unity)
+        public const string ScreenFileName = "WeaveHud.uxml";
+
+        public static string EmitScreen(ColumnPack pack, string rootNamespace, string assembly)
+        {
+            var text = new System.Text.StringBuilder();
+            text.Append("<ui:UXML xmlns:ui=\"UnityEngine.UIElements\">\n");
+            text.Append("    <ui:VisualElement name=\"weave-hud\" data-source-type=\"").Append(rootNamespace).Append(".Glue.").Append(WeaveHudType).Append(", ").Append(assembly).Append("\">\n");
+            text.Append("        <ui:VisualElement name=\"self\" data-source-path=\"Self\" />\n");
+            foreach (var anchor in HudAnchors(pack))
+            {
+                text.Append("        <ui:VisualElement name=\"").Append(anchor.Name).Append("\" data-source-path=\"").Append(Pascal(anchor.Name)).Append("\" />\n");
+            }
+
+            foreach (var rows in pack.Timelines.Hud.Rows)
+            {
+                text.Append("        <ui:ListView name=\"").Append(rows.Name).Append("\" />\n");
+            }
+
+            text.Append("    </ui:VisualElement>\n</ui:UXML>\n");
+            return text.ToString();
+        }
+
+        public static string EmitRowTemplate(HudRows rows, string rootNamespace, string assembly) =>
+            "<ui:UXML xmlns:ui=\"UnityEngine.UIElements\">\n    <ui:VisualElement name=\"" + rows.Name + "-row\" data-source-type=\"" + rootNamespace + ".Glue." + RowType(rows) + ", " + assembly + "\">\n        <ui:VisualElement name=\"item\" data-source-path=\"Item\" />\n    </ui:VisualElement>\n</ui:UXML>\n";
+
+        public static List<EmittedFile> Files(ColumnPack pack, string rootNamespace, bool unity, string? assembly = null)
         {
             var problems = Problems(pack);
             if (problems.Count > 0)
@@ -600,6 +661,14 @@ namespace Sv.Pack
             if (unity)
             {
                 files.Add(new EmittedFile(EntitiesFileName, EmitEntities(pack, rootNamespace)));
+                if (assembly != null && HasHud(pack))
+                {
+                    files.Add(new EmittedFile(ScreenFileName, EmitScreen(pack, rootNamespace, assembly)));
+                    foreach (var rows in pack.Timelines.Hud.Rows)
+                    {
+                        files.Add(new EmittedFile(RowType(rows) + ".uxml", EmitRowTemplate(rows, rootNamespace, assembly)));
+                    }
+                }
             }
 
             return files;
