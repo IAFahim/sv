@@ -23,10 +23,11 @@ Each item says what blocks it and what decision is needed.
   - The way to the gate is commit marks: the sv frame marks the chunks it wrote, and resolve skips the others without reading. That is sv engine work in the step kernels (zero-FMA, pinned digests), so it waits for a decision.
   - **Decision needed:** build commit marks, or accept about 3 ms per million changed entities.
 - **G1 in Unity: met for time.** A plain project (nothing chained) is not slower on the params branch.
-  - Setup: Unity 7000.0.0a22, Burst, 11 workers, `KindBench` at 1,000,000 entities (the bench's `N` raised from 100,000 in scratch copies only), on this PC. Two separate projects, tl.unity main 6a9afe9 and params 91b78f1, 3 rounds taken in turn.
+  - Setup: Unity 7000.0.0a22, Burst, 11 workers, `KindBench` at 1,000,000 entities (the bench's `N` raised from 100,000 in scratch copies only), on the owner's Linux desktop (12 cores, quiet). Two separate projects, tl.unity main 6a9afe9 and params 91b78f1, 3 rounds taken in turn.
   - Medians, main then params: all playing 13.3 and 13.2 ns/entity; a tenth playing 3.8 and 3.7; staggered 13.2 and 13.2; no boundary 13.2 and 13.2 ns/playback. The gate is +2 %.
   - At 100,000 entities: 14.0 and 13.5; 2.7 and 2.7; 13.2 and 13.0; 12.9 and 13.0.
   - Not done: instruction counts in Unity (the gate asks for them too), and a23. The CI box was not usable: another service there took 2 to 3 cores, and switching one project between tl.unity revisions crashed Unity (segfaults, false "compiler errors").
+- **Not done for any Unity gate:** Windows (the Unity licence covers two machines and three use it), and a second agent rerunning the headline numbers (plan section 11, rule 16), because the owner said to launch no more agents.
 - **G1b:** not met on .NET (+18 to 20 %), because a kind fed by params loses its tables and dense rows for all entities. The fix is a per-entity choice of fast path in tl core, which is under review in tl#694.
 - **Decision still open:** whether CI numbers are enough or the gates wait for a quiet machine.
 
@@ -39,7 +40,7 @@ Each item says what blocks it and what decision is needed.
 
 ## 5. Editor items (built)
 
-- "Chain…" (item 1), the rows in `ColumnsEntityAuthoring` (item 2), Undo (item 7) and scrub preview (item 4) are in IAFahim/sv#138 and IAFahim/tl.unity#71, green in Unity. The pack JSON stays the source of truth: an editor-only object holds it under Undo and writes the file.
+- "Chain…" (item 1), the rows in `ColumnsEntityAuthoring` (item 2), Undo (item 7) and scrub preview (item 4) are in IAFahim/sv#138 and IAFahim/tl.unity#71, green in Unity (#138 at de4ecaa: sv Unity, columns, checks and determinism). The pack JSON stays the source of truth: an editor-only object holds it under Undo and writes the file.
 - **UI Builder screenshot: blocked.** A windowed Editor on the llm box stops at the "Unity Editor Software Terms" dialog (terms dated November 17, 2026, Unity 7000.0.0a23). Batch mode never shows it, so every test ran; only the screenshot needs a window.
   - Stand-in: the Unity test `TheGeneratedWeaveHudScreenNamesItsTypeForUiBuilderAndEverySectionPathResolves` (#139) imports `WeaveHud.uxml`, checks `dataSourceType` and resolves `Hand.Health` and `Item.Health`.
   - **Decision needed:** accept the new terms on the box (once, in a window or with the Unity CLI), then the screenshot run can go again.

@@ -446,7 +446,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
   | Params tests | 8 of 8 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
   | G3 in Unity | not met: every chunk changed, median 2.92 ms for 1,048,576 entities x 4 params on 4 workers with Burst (gate 0.5 ms); unchanged, 0.060 ms. CI box, `ColumnsWeaveTests`. Commit marks would skip the read; see the brief. |
-  | G1 in Unity | met for time: 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on a quiet PC, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. Instructions not counted in Unity. |
+  | G1 in Unity | met for time: 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. Instructions not counted in Unity. |
   | G1b | not met on .NET (+18 to 20 %); not measured in Unity |
 
 **P4, editor.**
