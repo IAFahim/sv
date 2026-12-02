@@ -109,55 +109,85 @@ namespace Sv.Columns
             }
 
             var sums = stackalloc long[Law.Rows];
-            var whole = stackalloc int[Law.Rows];
+            var block = stackalloc int[4 * Law.Rows];
             var lanes = self.ChunkLane(chunk, 0);
             var rows = values + (long)chunk * Law.Rows * stride;
-            for (var k = 0; k < plan.RuleCount; k++)
+            for (var k0 = 0; k0 < plan.RuleCount; k0 += 4)
             {
-                var rule = tables->Rules + plan.RuleFirst + k;
-                var into = rows + k;
-                if (rule->Kind != ParamRuleRow.Number)
+                var group = plan.RuleCount - k0 < 4 ? plan.RuleCount - k0 : 4;
+                var held = 0;
+                for (var j = 0; j < group; j++)
                 {
-                    for (var row = 0; row < Law.Rows; row++)
+                    var k = k0 + j;
+                    var rule = tables->Rules + plan.RuleFirst + k;
+                    var into = rows + k;
+                    if (rule->Kind != ParamRuleRow.Number)
                     {
-                        if (((alive >> row) & 1ul) != 0)
+                        for (var row = 0; row < Law.Rows; row++)
                         {
-                            into[(long)row * stride] = (rule->Kind == ParamRuleRow.When ? Holds(tables, rule, lanes, row) : Compares(tables, views, rule, lanes, row)) ? 1 : 0;
+                            if (((alive >> row) & 1ul) != 0)
+                            {
+                                into[(long)row * stride] = (rule->Kind == ParamRuleRow.When ? Holds(tables, rule, lanes, row) : Compares(tables, views, rule, lanes, row)) ? 1 : 0;
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    var low = rule->HasMin != 0 ? rule->Min : long.MinValue;
+                    var high = rule->HasMax != 0 ? rule->Max : long.MaxValue;
+                    var asFloat = rule->Output == (int)ParamKind.Float;
+                    var add = rule->Add;
+                    int* l0 = lanes, l1 = lanes, l2 = lanes, l3 = lanes;
+                    long t0 = 0, t1 = 0, t2 = 0, t3 = 0;
+                    var anchored = false;
+                    for (var t = 0; t < rule->TermCount; t++)
+                    {
+                        var term = tables->Terms[rule->TermFirst + t];
+                        anchored |= term.Anchor >= 0;
+                        var lane = lanes + term.Lane * Law.Rows;
+                        switch (t)
+                        {
+                            case 0: l0 = lane; t0 = term.Times; break;
+                            case 1: l1 = lane; t1 = term.Times; break;
+                            case 2: l2 = lane; t2 = term.Times; break;
+                            default: l3 = lane; t3 = term.Times; break;
                         }
                     }
 
-                    continue;
-                }
-
-                var low = rule->HasMin != 0 ? rule->Min : long.MinValue;
-                var high = rule->HasMax != 0 ? rule->Max : long.MaxValue;
-                var asFloat = rule->Output == (int)ParamKind.Float;
-                var add = rule->Add;
-                int* l0 = lanes, l1 = lanes, l2 = lanes, l3 = lanes;
-                long t0 = 0, t1 = 0, t2 = 0, t3 = 0;
-                var anchored = false;
-                for (var t = 0; t < rule->TermCount; t++)
-                {
-                    var term = tables->Terms[rule->TermFirst + t];
-                    anchored |= term.Anchor >= 0;
-                    var lane = lanes + term.Lane * Law.Rows;
-                    switch (t)
+                    if (!anchored && !asFloat && add % Micros == 0 && t0 % Micros == 0 && t1 % Micros == 0 && t2 % Micros == 0 && t3 % Micros == 0 && (rule->HasMin == 0 || low % Micros == 0) && (rule->HasMax == 0 || high % Micros == 0))
                     {
-                        case 0: l0 = lane; t0 = term.Times; break;
-                        case 1: l1 = lane; t1 = term.Times; break;
-                        case 2: l2 = lane; t2 = term.Times; break;
-                        default: l3 = lane; t3 = term.Times; break;
+                        Whole(rule->TermCount, add / Micros, rule->HasMin != 0 ? low / Micros : long.MinValue, rule->HasMax != 0 ? high / Micros : long.MaxValue, l0, l1, l2, l3, (int)(t0 / Micros), (int)(t1 / Micros), (int)(t2 / Micros), (int)(t3 / Micros), block + j * Law.Rows);
+                        held |= 1 << j;
+                        continue;
                     }
-                }
 
-                if (!anchored && !asFloat && add % Micros == 0 && t0 % Micros == 0 && t1 % Micros == 0 && t2 % Micros == 0 && t3 % Micros == 0 && (rule->HasMin == 0 || low % Micros == 0) && (rule->HasMax == 0 || high % Micros == 0))
-                {
-                    Whole(rule->TermCount, add / Micros, rule->HasMin != 0 ? low / Micros : long.MinValue, rule->HasMax != 0 ? high / Micros : long.MaxValue, l0, l1, l2, l3, (int)(t0 / Micros), (int)(t1 / Micros), (int)(t2 / Micros), (int)(t3 / Micros), whole);
+                    if (anchored)
+                    {
+                        Sum(tables, views, rule, lanes, sums);
+                    }
+                    else if (rule->TermCount <= 2)
+                    {
+                        for (var row = 0; row < Law.Rows; row++)
+                        {
+                            sums[row] = add + l0[row] * t0 + l1[row] * t1;
+                        }
+                    }
+                    else
+                    {
+                        for (var row = 0; row < Law.Rows; row++)
+                        {
+                            sums[row] = add + l0[row] * t0 + l1[row] * t1 + l2[row] * t2 + l3[row] * t3;
+                        }
+                    }
+
                     if (alive == ulong.MaxValue)
                     {
                         for (var row = 0; row < Law.Rows; row++)
                         {
-                            into[(long)row * stride] = whole[row];
+                            var exact = sums[row];
+                            exact = exact > high ? high : exact < low ? low : exact;
+                            into[(long)row * stride] = asFloat ? FloatBits(exact) : IntOf(exact);
                         }
 
                         continue;
@@ -167,58 +197,101 @@ namespace Sv.Columns
                     {
                         if (((alive >> row) & 1ul) != 0)
                         {
-                            into[(long)row * stride] = whole[row];
+                            var exact = sums[row];
+                            exact = exact > high ? high : exact < low ? low : exact;
+                            into[(long)row * stride] = asFloat ? FloatBits(exact) : IntOf(exact);
                         }
                     }
+                }
 
+                if (held != 0)
+                {
+                    Place(rows + k0, stride, alive, block, group, held);
+                }
+            }
+        }
+
+        static void Place(int* rows, int stride, ulong alive, int* block, int group, int held)
+        {
+            if (held == 15 && alive == ulong.MaxValue)
+            {
+                int* b0 = block, b1 = block + Law.Rows, b2 = block + 2 * Law.Rows, b3 = block + 3 * Law.Rows;
+                for (var row = 0; row < Law.Rows; row++)
+                {
+                    var into = rows + (long)row * stride;
+                    into[0] = b0[row];
+                    into[1] = b1[row];
+                    into[2] = b2[row];
+                    into[3] = b3[row];
+                }
+
+                return;
+            }
+
+            for (var j = 0; j < group; j++)
+            {
+                if ((held >> j & 1) == 0)
+                {
                     continue;
                 }
 
-                if (anchored)
-                {
-                    Sum(tables, views, rule, lanes, sums);
-                }
-                else if (rule->TermCount <= 2)
-                {
-                    for (var row = 0; row < Law.Rows; row++)
-                    {
-                        sums[row] = add + l0[row] * t0 + l1[row] * t1;
-                    }
-                }
-                else
-                {
-                    for (var row = 0; row < Law.Rows; row++)
-                    {
-                        sums[row] = add + l0[row] * t0 + l1[row] * t1 + l2[row] * t2 + l3[row] * t3;
-                    }
-                }
-
-                if (alive == ulong.MaxValue)
-                {
-                    for (var row = 0; row < Law.Rows; row++)
-                    {
-                        var exact = sums[row];
-                        exact = exact > high ? high : exact < low ? low : exact;
-                        into[(long)row * stride] = asFloat ? FloatBits(exact) : IntOf(exact);
-                    }
-
-                    continue;
-                }
-
+                var into = rows + j;
+                var from = block + j * Law.Rows;
                 for (var row = 0; row < Law.Rows; row++)
                 {
                     if (((alive >> row) & 1ul) != 0)
                     {
-                        var exact = sums[row];
-                        exact = exact > high ? high : exact < low ? low : exact;
-                        into[(long)row * stride] = asFloat ? FloatBits(exact) : IntOf(exact);
+                        into[(long)row * stride] = from[row];
                     }
                 }
             }
         }
 
+        static long Reach(int* lane)
+        {
+            var low = int.MaxValue;
+            var high = int.MinValue;
+            for (var row = 0; row < Law.Rows; row++)
+            {
+                low = lane[row] < low ? lane[row] : low;
+                high = lane[row] > high ? lane[row] : high;
+            }
+
+            return -(long)low > high ? -(long)low : high;
+        }
+
         static void Whole(int terms, long add, long low, long high, int* l0, int* l1, int* l2, int* l3, int w0, int w1, int w2, int w3, int* into)
         {
+            var bound = add < 0 ? -add : add;
+            bound += terms > 0 ? Reach(l0) * (w0 < 0 ? -(long)w0 : w0) : 0;
+            bound += terms > 1 ? Reach(l1) * (w1 < 0 ? -(long)w1 : w1) : 0;
+            bound += terms > 2 ? Reach(l2) * (w2 < 0 ? -(long)w2 : w2) : 0;
+            bound += terms > 3 ? Reach(l3) * (w3 < 0 ? -(long)w3 : w3) : 0;
+            if (bound <= int.MaxValue)
+            {
+                var a = (int)add;
+                var top = high > int.MaxValue ? int.MaxValue : high < int.MinValue ? int.MinValue : (int)high;
+                var floor = low > int.MaxValue ? int.MaxValue : low < int.MinValue ? int.MinValue : (int)low;
+                if (terms <= 1)
+                {
+                    for (var row = 0; row < Law.Rows; row++)
+                    {
+                        var sum = a + l0[row] * w0;
+                        into[row] = sum > top ? top : sum < floor ? floor : sum;
+                    }
+
+                    return;
+                }
+
+                for (var row = 0; row < Law.Rows; row++)
+                {
+                    var sum = a + l0[row] * w0 + l1[row] * w1 + l2[row] * w2 + l3[row] * w3;
+                    into[row] = sum > top ? top : sum < floor ? floor : sum;
+                }
+
+                return;
+            }
+
             if (terms <= 2)
             {
                 for (var row = 0; row < Law.Rows; row++)
