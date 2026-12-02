@@ -219,6 +219,8 @@ namespace Sv.Columns
             return every;
         }
 
+        public string? Rule(int param, int template) => RuleFor(param, template)?.Text(Anchors);
+
         public string Source(CompiledPack pack, int param)
         {
             var specific = false;

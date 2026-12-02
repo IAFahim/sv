@@ -205,6 +205,22 @@ namespace Sv.Columns.Entities.TlTests
             Assert.IsNull(ColumnsWeaveGuide.Source("missing"), "a param the pack does not source");
             Assert.IsNotNull(TlExport.ParamSource, "sv fills the guide's source column when the editor loads");
             StringAssert.Contains("| burn | int | no clip, so a source for it changes nothing | sv pack arena-weave: every template: number = 0 + 1 x self.Dexterity |", TlExport.ParamsGuide(Array.Empty<TimelineAsset>()));
+
+            var problems = new List<string>();
+            using var compiled = PackJson.Read(Pack()).Compile();
+            var declared = new[]
+            {
+                new TlParamSetting { Name = Param, Type = global::Tl.ParamType.Bool },
+                new TlParamSetting { Name = "jump", Type = global::Tl.ParamType.Float },
+            };
+            var rows = ColumnsWeaveGuide.Overview(compiled, declared, problems);
+            Assert.AreEqual("param", rows[0][0]);
+            Assert.AreEqual("tl type", rows[0][1]);
+            Assert.AreEqual(compiled.TemplateNames[0], rows[0][2]);
+            Assert.AreEqual(Param + " bool ! number = 0 + 1 x self.Dexterity", rows[1][0] + " " + rows[1][1] + " " + rows[1][2]);
+            Assert.AreEqual("jump float default", rows[2][0] + " " + rows[2][1] + " " + rows[2][2]);
+            CollectionAssert.Contains(problems, "'burn' on " + compiled.TemplateNames[0] + " is a number source but the tl param is bool");
+            CollectionAssert.Contains(problems, "'jump' has no sv source in this pack, so every entity plays the clip's default");
         }
 
         [Test]
