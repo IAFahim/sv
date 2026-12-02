@@ -6,6 +6,7 @@
         "Sv.Columns.Entities",
         "Sv.Columns.Entities.Authoring",
         "Sv.Columns.Entities.Tl",
+        "Tl.Core",
         "Tl.Unity.Tracks.Editor",
         "Unity.Collections",
         "Unity.Entities"
