@@ -32,7 +32,8 @@ Each item says what blocks it and what decision is needed.
     - It sums in whole units, in int32 when the chunk's lane range rules out overflow, and in int64 otherwise.
     - It writes the rules row-major.
     - Results are the same as before. That is tested against `ReferenceParams`, and mutants of each new path fail.
-  - Where the 0.713 ms goes, timed separately: the int32 math alone is 0.104 ms. The rest is moving 16 MB of values, plus the lane snapshot, through a 16 MB L3. The 0.320 ms floor reuses its buffers, so it partly stays in cache.
+  - Scope of 0.713 ms: in the test, Dexterity is 0 to 96, so every chunk takes the int32 path. A chunk with large lane values falls back to the int64 loop. That fallback has not been timed with the row-major write; the nearest number is 1.483 ms (the int64 loop alone, e33afa3).
+  - Where the 0.713 ms goes is not attributed. Timed separately: the floor is 0.320 ms and the int32 math alone is 0.104 ms, which together make about 0.43 ms. The other 0.28 ms is unexplained. Candidates: the world's chunk lane layout, and the snapshot pass.
   - Unchanged chunks cost 0.060 ms, not 0: each chunk still reads its source lanes to compare. Commit marks could remove that read. They would save at most 0.06 ms and add a risk of stale values (a missed mark), so I recommend against them.
   - Kernel work for G3 stops here.
   - **Decision needed:**

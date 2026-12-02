@@ -194,7 +194,7 @@ To keep this list from rotting, every new shared fast path in tl gets the same c
 - **TwoWay bindings** on HUD data are a validation error. The game writes sv through sends, never through the UI.
 - **UI Builder walk:**
   - The generated root element sets `data-source-type="WeaveHud"`, so the path picker lists `Hand.Health` at design time. The panel's real data source is a scene MonoBehaviour that UI Builder cannot see.
-  - Unverified: gate P5 on an Xvfb screenshot of the picker showing `Hand.Health`.
+  - Shown: the picker on screen in `docs/consult/weave-params-ui-builder-picker.png`. It is tl.unity.ui's Hud sample (hand Health, MaxHealth, HealthFraction) on Unity a22, not sv's generated `WeaveHud.uxml`.
 
 ## 7. Determinism and rollback
 
@@ -445,7 +445,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   |---|---|
   | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
   | Params tests | 8 of 8 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
-  | G3 in Unity | not met. 1,048,576 entities x 4 params, 4 workers, Burst, CI box, `ColumnsWeaveTests`, every chunk changed (gate 0.5 ms): fractional rules 3.226 ms; whole-number int rules 0.713 ms after #141 (2.901 before). A tenth changed: 0.134 ms (whole-number). Unchanged: 0.060 ms. Memory floor: 0.320 ms. Decision in the brief, section 3. |
+  | G3 in Unity | not met. 1,048,576 entities x 4 params, 4 workers, Burst, CI box, `ColumnsWeaveTests`, every chunk changed (gate 0.5 ms): fractional rules 3.226 ms; whole-number int rules 0.713 ms after #141 (2.901 before), with small lane values (the int32 path; large-value chunks use the int64 loop, untimed with row-major writes). A tenth changed: 0.134 ms (whole-number). Unchanged: 0.060 ms. Memory floor: 0.320 ms. Decision in the brief, section 3. |
   | G1 in Unity | met for time: 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. Instructions not counted in Unity. |
   | G1b | not met on .NET (+18 to 20 %); not measured in Unity |
 
