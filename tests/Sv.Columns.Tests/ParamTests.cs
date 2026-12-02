@@ -366,6 +366,103 @@ public sealed unsafe class ParamTests
         }
     }
 
+    [Theory]
+    [InlineData(3ul)]
+    [InlineData(17ul)]
+    [InlineData(29ul)]
+    [InlineData(101ul)]
+    [InlineData(4099ul)]
+    public void WholeNumberRulesMatchReference(ulong seed)
+    {
+        var dice = new Dice(seed * 104729);
+        var lanes = new[] { "A", "B", "C", "D", "E" };
+        var sources = new List<string>();
+        var kinds = new List<ParamKind>();
+        for (var p = 0; p < 8; p++)
+        {
+            var terms = new List<string>();
+            var count = p < 5 ? p : dice.Range(0, 4);
+            for (var t = 0; t < count; t++)
+            {
+                var times = dice.Next(4) switch { 0 => 1000, 1 => -1000, 2 => dice.Range(-3, 3), _ => dice.Range(-1000, 1000) };
+                terms.Add("[\"self." + lanes[dice.Next(lanes.Length)] + "\", \"" + times + "\"]");
+            }
+
+            var parts = new List<string> { "\"terms\": [" + string.Join(", ", terms) + "]" };
+            if (count == 0 || dice.Chance(60))
+            {
+                parts.Add("\"add\": \"" + (dice.Chance(30) ? (dice.Chance(50) ? 1000000000 : -1000000000) : dice.Range(-100000, 100000)) + "\"");
+            }
+
+            if (dice.Chance(50))
+            {
+                var low = dice.Chance(20) ? -1000000000 : dice.Range(-5000, 5000);
+                var high = dice.Chance(20) ? 1000000000 : low + dice.Range(0, 5000);
+                if (dice.Chance(70))
+                {
+                    parts.Add("\"min\": \"" + low + "\"");
+                }
+
+                if (dice.Chance(70))
+                {
+                    parts.Add("\"max\": \"" + high + "\"");
+                }
+            }
+
+            sources.Add("\"w" + p + "\": { \"*\": { " + string.Join(", ", parts) + " } }");
+            kinds.Add(ParamKind.Int);
+        }
+
+        sources.Add("\"half\": { \"*\": { \"terms\": [ [\"self.A\", \"0.5\"], [\"self.B\", \"3\"] ], \"add\": \"0.25\" } }");
+        kinds.Add(ParamKind.Int);
+        sources.Add("\"real\": { \"*\": { \"terms\": [ [\"self.C\", \"2\"] ], \"add\": \"1\" } }");
+        kinds.Add(ParamKind.Float);
+        var json = "{ \"lanes\": [ { \"name\": \"A\" }, { \"name\": \"B\" }, { \"name\": \"C\" }, { \"name\": \"D\" }, { \"name\": \"E\" } ], \"channels\": [\"Hit\"], \"templates\": [ { \"name\": \"full\" }, { \"name\": \"part\" } ], \"timelines\": { \"params\": { " + string.Join(", ", sources) + " } } }";
+        using var pack = PackJson.Read(json).Compile();
+        var shape = kinds.ToArray();
+        using var world = new ColumnWorld(pack, 64 * 6);
+        using var resolver = new ParamResolver(pack, shape, world.Capacity);
+        var reference = new ReferenceParams(pack, shape);
+        var slots = new List<int>();
+        for (var i = 0; i < 64 * 2 + 9; i++)
+        {
+            slots.Add(world.Spawn(pack.Template("full")));
+        }
+
+        for (var i = 0; i < 40; i++)
+        {
+            slots.Add(world.Spawn(pack.Template("part")));
+        }
+
+        var values = new int[world.Capacity * resolver.Stride];
+        fixed (int* rows = values)
+        {
+            resolver.Bind(rows, resolver.Stride);
+            for (var round = 0; round < 5; round++)
+            {
+                foreach (var slot in slots)
+                {
+                    for (var lane = 0; lane < lanes.Length; lane++)
+                    {
+                        if (round == 0 || dice.Chance(20))
+                        {
+                            world.Set(slot, lane, Value(dice));
+                        }
+                    }
+                }
+
+                resolver.Resolve(world.View, default);
+                foreach (var slot in slots)
+                {
+                    for (var p = 0; p < shape.Length; p++)
+                    {
+                        Assert.True(reference.Value(world.View, null, slot, p) == rows[slot * resolver.Stride + p], "seed " + seed + " round " + round + " slot " + slot + " param " + pack.Params.Names[p]);
+                    }
+                }
+            }
+        }
+    }
+
     [Fact]
     public void ChunkSplitOrderAndThreadsDoNotChangeRows()
     {

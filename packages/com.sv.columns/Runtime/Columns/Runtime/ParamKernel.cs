@@ -109,6 +109,7 @@ namespace Sv.Columns
             }
 
             var sums = stackalloc long[Law.Rows];
+            var whole = stackalloc int[Law.Rows];
             var lanes = self.ChunkLane(chunk, 0);
             var rows = values + (long)chunk * Law.Rows * stride;
             for (var k = 0; k < plan.RuleCount; k++)
@@ -147,6 +148,30 @@ namespace Sv.Columns
                         case 2: l2 = lane; t2 = term.Times; break;
                         default: l3 = lane; t3 = term.Times; break;
                     }
+                }
+
+                if (!anchored && !asFloat && add % Micros == 0 && t0 % Micros == 0 && t1 % Micros == 0 && t2 % Micros == 0 && t3 % Micros == 0 && (rule->HasMin == 0 || low % Micros == 0) && (rule->HasMax == 0 || high % Micros == 0))
+                {
+                    Whole(rule->TermCount, add / Micros, rule->HasMin != 0 ? low / Micros : long.MinValue, rule->HasMax != 0 ? high / Micros : long.MaxValue, l0, l1, l2, l3, (int)(t0 / Micros), (int)(t1 / Micros), (int)(t2 / Micros), (int)(t3 / Micros), whole);
+                    if (alive == ulong.MaxValue)
+                    {
+                        for (var row = 0; row < Law.Rows; row++)
+                        {
+                            into[(long)row * stride] = whole[row];
+                        }
+
+                        continue;
+                    }
+
+                    for (var row = 0; row < Law.Rows; row++)
+                    {
+                        if (((alive >> row) & 1ul) != 0)
+                        {
+                            into[(long)row * stride] = whole[row];
+                        }
+                    }
+
+                    continue;
                 }
 
                 if (anchored)
@@ -189,6 +214,28 @@ namespace Sv.Columns
                         into[(long)row * stride] = asFloat ? FloatBits(exact) : IntOf(exact);
                     }
                 }
+            }
+        }
+
+        static void Whole(int terms, long add, long low, long high, int* l0, int* l1, int* l2, int* l3, int w0, int w1, int w2, int w3, int* into)
+        {
+            if (terms <= 2)
+            {
+                for (var row = 0; row < Law.Rows; row++)
+                {
+                    var sum = add + (long)l0[row] * w0 + (long)l1[row] * w1;
+                    sum = sum > high ? high : sum < low ? low : sum;
+                    into[row] = sum > int.MaxValue ? int.MaxValue : sum < int.MinValue ? int.MinValue : (int)sum;
+                }
+
+                return;
+            }
+
+            for (var row = 0; row < Law.Rows; row++)
+            {
+                var sum = add + (long)l0[row] * w0 + (long)l1[row] * w1 + (long)l2[row] * w2 + (long)l3[row] * w3;
+                sum = sum > high ? high : sum < low ? low : sum;
+                into[row] = sum > int.MaxValue ? int.MaxValue : sum < int.MinValue ? int.MinValue : (int)sum;
             }
         }
 
