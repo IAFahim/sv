@@ -289,13 +289,20 @@ namespace Sv.Columns.Entities.TlTests
         }
 
         [Test]
-        public unsafe void G3_resolving_four_params_for_a_million_entities_on_four_workers_is_timed()
+        public void G3_resolving_four_params_for_a_million_entities_on_four_workers_is_timed()
+        {
+            var whole = G3Measure(new[] { "2", "3", "4", "5" }, "1", new[] { ParamKind.Int, ParamKind.Int, ParamKind.Int, ParamKind.Int }, true);
+            var fractional = G3Measure(new[] { "0.5", "1.5", "2.5", "3.5" }, "0.25", new[] { ParamKind.Int, ParamKind.Int, ParamKind.Int, ParamKind.Float }, false);
+            Debug.Log("SVCOLUMNS G3 weave resolve, 1048576 entities x 4 params, Burst " + BurstCompiler.IsEnabled + ". Whole-number int rules: " + whole + " | fractional rules (3 int, 1 float): " + fractional + " (gate 0.5 ms; CI runner, not a quiet machine)");
+        }
+
+        unsafe string G3Measure(string[] coefficients, string add, ParamKind[] kindOf, bool withFloor)
         {
             var json = Pack();
             var names = new[] { "g3_a", "g3_b", "g3_c", "g3_d" };
             for (var p = 0; p < names.Length; p++)
             {
-                json = ColumnsWeaveChain.WithSource(json, names[p], ColumnsWeaveChain.Every, ColumnsWeaveChain.Number("self.Dexterity", (p + 2).ToString(System.Globalization.CultureInfo.InvariantCulture), "1"));
+                json = ColumnsWeaveChain.WithSource(json, names[p], ColumnsWeaveChain.Every, ColumnsWeaveChain.Number("self.Dexterity", coefficients[p], add));
             }
 
             using var pack = PackJson.Read(json).Compile();
@@ -320,6 +327,11 @@ namespace Sv.Columns.Entities.TlTests
                 kinds[p] = ParamKind.Int;
             }
 
+            for (var q = 0; q < names.Length; q++)
+            {
+                kinds[pack.Params.IndexOf(names[q])] = kindOf[q];
+            }
+
             using var resolver = new ParamResolver(pack, kinds, count);
             using var table = new global::Tl.ParamTable(paramCount, Math.Max(1, resolver.Stride), count);
             var templates = pack.TemplateNames.Count;
@@ -328,6 +340,7 @@ namespace Sv.Columns.Entities.TlTests
             var seenAlive = (ulong*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc(chunks * sizeof(ulong), 8, Unity.Collections.Allocator.Persistent);
             var seenTemplate = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc(chunks * sizeof(int), 4, Unity.Collections.Allocator.Persistent);
             var workers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+            string result;
             try
             {
                 for (var t = 0; t < templates; t++)
@@ -385,39 +398,42 @@ namespace Sv.Columns.Entities.TlTests
                 var unchanged = Timed(0);
                 var changed = Timed(1);
                 var tenth = Timed(10);
-                var source = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
-                var kept = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
-                var written = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * names.Length * 4, 64, Unity.Collections.Allocator.Persistent);
-                string floor;
-                try
+                var floor = "not timed";
+                if (withFloor)
                 {
-                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(source, (long)count * 4);
-                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(kept, (long)count * 4);
-                    var bytes = new G3FloorJob { Source = source, Kept = kept, Written = written, Params = names.Length };
-                    var warmedBytes = System.Diagnostics.Stopwatch.StartNew();
-                    for (var warm = 0; warm < 10 || warmedBytes.ElapsedMilliseconds < 3000; warm++)
+                    var source = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
+                    var kept = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
+                    var written = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * names.Length * 4, 64, Unity.Collections.Allocator.Persistent);
+                    try
                     {
-                        Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
-                    }
+                        Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(source, (long)count * 4);
+                        Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(kept, (long)count * 4);
+                        var bytes = new G3FloorJob { Source = source, Kept = kept, Written = written, Params = names.Length };
+                        var warmedBytes = System.Diagnostics.Stopwatch.StartNew();
+                        for (var warm = 0; warm < 10 || warmedBytes.ElapsedMilliseconds < 3000; warm++)
+                        {
+                            Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
+                        }
 
-                    var times = new double[60];
-                    for (var at = 0; at < times.Length; at++)
+                        var times = new double[60];
+                        for (var at = 0; at < times.Length; at++)
+                        {
+                            var clock = System.Diagnostics.Stopwatch.StartNew();
+                            Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
+                            times[at] = clock.Elapsed.TotalMilliseconds;
+                        }
+
+                        floor = Median(times);
+                    }
+                    finally
                     {
-                        var clock = System.Diagnostics.Stopwatch.StartNew();
-                        Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
-                        times[at] = clock.Elapsed.TotalMilliseconds;
+                        Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(source, Unity.Collections.Allocator.Persistent);
+                        Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(kept, Unity.Collections.Allocator.Persistent);
+                        Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(written, Unity.Collections.Allocator.Persistent);
                     }
-
-                    floor = Median(times);
-                }
-                finally
-                {
-                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(source, Unity.Collections.Allocator.Persistent);
-                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(kept, Unity.Collections.Allocator.Persistent);
-                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(written, Unity.Collections.Allocator.Persistent);
                 }
 
-                Debug.Log("SVCOLUMNS G3 weave resolve, " + count + " entities x " + names.Length + " params, " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers, Burst " + BurstCompiler.IsEnabled + ": every chunk changed " + changed + "; a tenth of chunks changed " + tenth + "; unchanged " + unchanged + "; memory floor (the bytes an all-changed resolve moves, no math) " + floor + " (gate 0.5 ms; CI runner, not a quiet machine)");
+                result = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers: every chunk changed " + changed + "; a tenth of chunks changed " + tenth + "; unchanged " + unchanged + "; memory floor (the bytes an all-changed resolve moves, no math) " + floor;
                 var layout = resolver.LayoutOf(template);
                 int SlotOf(string param)
                 {
@@ -437,7 +453,8 @@ namespace Sv.Columns.Entities.TlTests
                     var values = table.ValuesOf(slot);
                     for (var p = 0; p < names.Length; p++)
                     {
-                        Assert.AreEqual((p + 2) * (slot % 97) + 1, values[SlotOf(names[p])], names[p] + " at slot " + slot);
+                        var exact = Micros(coefficients[p]) * (slot % 97) + Micros(add);
+                        Assert.AreEqual(kindOf[p] == ParamKind.Float ? ParamKernel.FloatBits(exact) : ParamKernel.IntOf(exact), values[SlotOf(names[p])], names[p] + " at slot " + slot);
                     }
                 }
             }
@@ -448,7 +465,11 @@ namespace Sv.Columns.Entities.TlTests
                 Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(seenAlive, Unity.Collections.Allocator.Persistent);
                 Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(seenTemplate, Unity.Collections.Allocator.Persistent);
             }
+
+            return result;
         }
+
+        static long Micros(string text) => (long)(decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture) * 1000000m);
 
         [Test]
         public void Scrubbing_a_chained_clip_previews_the_units_authored_lanes()
