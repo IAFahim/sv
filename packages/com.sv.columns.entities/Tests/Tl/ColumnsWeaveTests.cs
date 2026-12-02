@@ -356,16 +356,32 @@ namespace Sv.Columns.Entities.TlTests
                     Unity.Jobs.IJobParallelForExtensions.Schedule(job, chunks, 16).Complete();
                 }
 
-                var times = new double[60];
-                for (var run = 0; run < times.Length; run++)
+                var run = resolver.Run;
+                string Timed(bool changed)
                 {
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    Unity.Jobs.IJobParallelForExtensions.Schedule(job, chunks, 16).Complete();
-                    times[run] = clock.Elapsed.TotalMilliseconds;
+                    var times = new double[60];
+                    for (var at = 0; at < times.Length; at++)
+                    {
+                        if (changed)
+                        {
+                            for (var c = 0; c < chunks; c++)
+                            {
+                                run.Snapshots[(long)c * run.Tables->SnapshotInts] = 0;
+                            }
+                        }
+
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        Unity.Jobs.IJobParallelForExtensions.Schedule(job, chunks, 16).Complete();
+                        times[at] = clock.Elapsed.TotalMilliseconds;
+                    }
+
+                    Array.Sort(times);
+                    return "median " + times[times.Length / 2].ToString("F3") + " ms, min " + times[0].ToString("F3") + " ms, p90 " + times[times.Length * 9 / 10].ToString("F3") + " ms";
                 }
 
-                Array.Sort(times);
-                Debug.Log("SVCOLUMNS G3 weave resolve, " + count + " entities x " + names.Length + " params, " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers, Burst " + BurstCompiler.IsEnabled + ": median " + times[times.Length / 2].ToString("F3") + " ms, min " + times[0].ToString("F3") + " ms, p90 " + times[times.Length * 9 / 10].ToString("F3") + " ms (gate 0.5 ms; CI runner, not a quiet machine)");
+                var unchanged = Timed(false);
+                var changed = Timed(true);
+                Debug.Log("SVCOLUMNS G3 weave resolve, " + count + " entities x " + names.Length + " params, " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers, Burst " + BurstCompiler.IsEnabled + ": every chunk changed " + changed + "; unchanged " + unchanged + " (gate 0.5 ms; CI runner, not a quiet machine)");
                 var layout = resolver.LayoutOf(template);
                 int SlotOf(string param)
                 {
@@ -403,6 +419,7 @@ namespace Sv.Columns.Entities.TlTests
         {
             var objects = Objects(Pack(), ("quick", 7));
             var director = objects[1].GetComponent<PlayableDirector>();
+            director.playOnAwake = true;
             int Burned()
             {
                 var total = 0;
