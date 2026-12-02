@@ -445,7 +445,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   |---|---|
   | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
   | Params tests | 8 of 8 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
-  | G3 in Unity | not met: every chunk changed, median 2.92 ms for 1,048,576 entities x 4 params on 4 workers with Burst (gate 0.5 ms); unchanged, 0.060 ms. CI box, `ColumnsWeaveTests`. Commit marks would skip the read; see the brief. |
+  | G3 in Unity | not met: every chunk changed, median 2.904 ms for 1,048,576 entities x 4 params on 4 workers with Burst (gate 0.5 ms); a tenth changed 0.321 ms; unchanged 0.058 ms; memory floor of the same bytes 0.339 ms. CI box, `ColumnsWeaveTests`. The gap is arithmetic, so the kernel must get faster; see the brief. |
   | G1 in Unity | met for time: 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. Instructions not counted in Unity. |
   | G1b | not met on .NET (+18 to 20 %); not measured in Unity |
 
@@ -486,7 +486,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
 - HUD rows (IAFahim/sv#139): `timelines.hud.rows` names a list and its owner lane. Items carry the owner's slot + 1. The glue generates `<Name>Row : IBufferElementData` (`Item`, the pack's `Hud`, and `Slot`) and `ColumnsHudRowsSystem<T>`, which fills each owner's buffer in slot order, in Burst, with 0 B warm. Cost: owners x slots per frame.
 - `data-source-type`: with one `.asmdef` in the glue folder, the glue also writes `WeaveHud.uxml` (root `data-source-type` = `WeaveHud`, one section per anchor, a ListView per rows entry) and `<Name>Row.uxml`. Without one it warns SV0903. A Unity test imports the screen, checks `dataSourceType` and resolves `Hand.Health` and `Item.Health`.
 - tl.unity.ui (IAFahim/tl.unity.ui#2): `TlUiBufferRows.Target`, and the Hud sample's hand and backpack: Hand View with Target, Backpack Rows with Target, Hud Focus setting both, and Swap. Passed in Unity 7000.0.0a23 (EditMode 10/10, PlayMode 29/29 twice, UI code 0 B) and merged (70b2b41).
-- UI Builder screenshot: blocked. A windowed Editor on the CI box waits at the new Unity Editor Software Terms dialog, which is the owner's to accept. The deterministic stand-in is the #139 Unity test that checks `dataSourceType` and resolves the binding paths.
+- UI Builder picker on screen (G6): `docs/consult/weave-params-ui-builder-picker.png`. tl.unity.ui's Hud sample on Unity a22: the hand label's text binding inherits `HudSample.ItemHud`, and the path picker lists Health, MaxHealth and HealthFraction. The #139 Unity test checks sv's generated `WeaveHud.uxml` the same way.
 
 **P6, the v3 reader (`src/Sv.Host/HostParams.cs`).**
 - It takes the same `timelines` JSON as v4, anchors and params only. The v3 pack schema is unchanged, so no PackHash or digest moves.

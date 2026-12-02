@@ -62,14 +62,14 @@ Full detail: plan section 16.
 - #138 (with tl.unity#71 hooks): "Chain…" picker with one Undo step for the tl param, the clip and the pack JSON; template rows in `ColumnsEntityAuthoring`; scrub preview through `TlPreview.PreviewParams`. Green in Unity (EditMode 54/54).
 - #139: `timelines.hud.rows` (owner lane), `<Name>Row` buffers and `ColumnsHudRowsSystem<T>`, plus `WeaveHud.uxml` and `<Name>Row.uxml` with `data-source-type`. Green in Unity (51/51, rows 0 B warm).
 - tl.unity.ui: #1 merged after its first Unity gate; #2 adds `TlUiBufferRows.Target` and the Hud sample's hand and backpack (PlayMode 29/29 twice, UI code 0 B), merged.
-- G3 in Unity with Burst (CI box, 1,048,576 x 4 params, 4 workers): every chunk changed 2.92 ms (gate 0.5 ms, not met); unchanged 0.060 ms.
+- G3 in Unity with Burst (CI box, 1,048,576 x 4 params, 4 workers): every chunk changed 2.904 ms (gate 0.5 ms, not met); a tenth changed 0.321 ms; unchanged 0.058 ms; memory floor of the same bytes 0.339 ms, so the gap is arithmetic.
 - G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers): met for time. A plain project on the params branch is as fast as main (all playing 13.3 and 13.2 ns/entity). Instruction counts not taken.
+- UI Builder picker on screen: `docs/consult/weave-params-ui-builder-picker.png` (tl.unity.ui Hud sample, Unity a22).
 
 ## Still open
-- G3: commit marks from the sv frame, so resolve skips chunks the step did not write (brief section 3).
-- G1b: per-entity fast-path choice in tl core (tl#694 is under review).
+- G3: a faster resolve kernel (the floor is below the gate). Commit marks are not the answer (brief section 3).
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
 - The optional 16-sample `curve`.
 - P7 (latch, pull mode): only on a designer request or a measurement.
-- UI Builder screenshot: the CI box's windowed Editor waits at the new Unity Editor Software Terms dialog (owner to accept).
+- G1b: designed (a per-word chained mask; plain loop over the rest), to build after tl#694 merges. See the brief, section 3.
 - Decisions for the owner: `docs/consult/BRIEF-weave-params-open.md`.
