@@ -95,6 +95,29 @@ namespace Sv.Columns
             return pack;
         }
 
+        public static TimelineGlue ReadTimelines(string json)
+        {
+            var problems = new List<string>();
+            object? root;
+            try
+            {
+                root = new Parser(json).Document();
+            }
+            catch (FormatException error)
+            {
+                throw new PackException(new[] { error.Message });
+            }
+
+            var glue = new TimelineGlue();
+            Timelines(new List<KeyValuePair<string, object?>> { new KeyValuePair<string, object?>("timelines", root) }, glue, problems);
+            if (problems.Count > 0)
+            {
+                throw new PackException(problems);
+            }
+
+            return glue;
+        }
+
         static void Timelines(List<KeyValuePair<string, object?>> top, TimelineGlue glue, List<string> problems)
         {
             if (Field(top, "timelines") == null)
