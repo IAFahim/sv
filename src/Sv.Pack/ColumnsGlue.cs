@@ -228,6 +228,7 @@ namespace Sv.Pack
             if (hud)
             {
                 code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<" + prefix + HudType + ">))]");
+                code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<" + prefix + WeaveHudType + ">))]");
             }
 
             code.Blank();
@@ -278,6 +279,8 @@ namespace Sv.Pack
 
                 first = false;
                 Hud(code, pack);
+                code.Blank();
+                WeaveHud(code, pack);
             }
 
             if (glue.Starts.Count > 0)
@@ -375,7 +378,9 @@ namespace Sv.Pack
             code.Blank();
             code.Line("public string Events => " + Literal(string.Join(",", events)) + ";");
             code.Blank();
-            code.Open("public void Read(in global::Sv.Columns.ColumnView view, int slot, in global::Unity.Collections.FixedList128Bytes<int> lanes, in global::Unity.Collections.FixedList64Bytes<int> events)");
+            code.Line("public string Anchors => \"\";");
+            code.Blank();
+            code.Open(ReadSignature);
             for (var i = 0; i < lanes.Count; i++)
             {
                 code.Line("var lane" + i + " = view.Get(slot, lanes[" + i + "]);");
@@ -405,6 +410,66 @@ namespace Sv.Pack
         }
 
         const string PercentSuffix = "_Percent";
+
+        public const string WeaveHudType = "WeaveHud";
+
+        const string ReadSignature = "public void Read(in global::Sv.Columns.ColumnView view, int slot, in global::Unity.Collections.FixedList128Bytes<int> lanes, in global::Unity.Collections.FixedList64Bytes<int> events, in global::Unity.Collections.FixedList32Bytes<int> anchors)";
+
+        const int MaxHudAnchors = 7;
+
+        static List<ParamAnchor> HudAnchors(ColumnPack pack)
+        {
+            var anchors = new List<ParamAnchor>();
+            foreach (var anchor in pack.Timelines.Anchors)
+            {
+                if (anchor != null && anchor.Pack == null && !string.IsNullOrEmpty(anchor.Name))
+                {
+                    anchors.Add(anchor);
+                }
+            }
+
+            return anchors;
+        }
+
+        static void WeaveHud(CodeWriter code, ColumnPack pack)
+        {
+            var anchors = HudAnchors(pack);
+            code.Line("[global::Unity.Properties.GeneratePropertyBag]");
+            code.Open("public partial struct " + WeaveHudType + " : global::Unity.Entities.IComponentData, global::Sv.Columns.Entities.IColumnsHud");
+            code.Line("public " + HudType + " Self;");
+            foreach (var anchor in anchors)
+            {
+                code.Line("public " + HudType + " " + Pascal(anchor.Name) + ";");
+                code.Line("public bool Has" + Pascal(anchor.Name) + ";");
+            }
+
+            code.Blank();
+            code.Line("public string Lanes => default(" + HudType + ").Lanes;");
+            code.Blank();
+            code.Line("public string Events => default(" + HudType + ").Events;");
+            code.Blank();
+            var lanes = new List<string>();
+            foreach (var anchor in anchors)
+            {
+                lanes.Add(anchor.Lane);
+            }
+
+            code.Line("public string Anchors => " + Literal(string.Join(",", lanes)) + ";");
+            code.Blank();
+            code.Open(ReadSignature);
+            code.Line("Self.Read(view, slot, lanes, events, anchors);");
+            for (var a = 0; a < anchors.Count; a++)
+            {
+                var name = Pascal(anchors[a].Name);
+                code.Line("var at" + a + " = view.Get(slot, anchors[" + a + "]) - 1;");
+                code.Line("Has" + name + " = view.IsAlive(at" + a + ");");
+                code.Line(name + " = default;");
+                code.Line("if (Has" + name + ") " + name + ".Read(view, at" + a + ", lanes, events, anchors);");
+            }
+
+            code.Close();
+            code.Close();
+        }
 
         const int MaxHudLanes = 31;
 
@@ -466,7 +531,29 @@ namespace Sv.Pack
                     problems.Add("timelines.hud: the pack has " + events.Count + " events, at most " + MaxHudEvents + " fit in the hud");
                 }
 
-                var fields = new Dictionary<string, string>(StringComparer.Ordinal) { ["Lanes"] = "a hud member", ["Events"] = "a hud member", ["Read"] = "a hud member" };
+                Claim(WeaveHudType, "the weave hud struct");
+                var anchors = HudAnchors(pack);
+                if (anchors.Count > MaxHudAnchors)
+                {
+                    problems.Add("timelines.hud: the pack has " + anchors.Count + " anchors, at most " + MaxHudAnchors + " fit in the weave hud");
+                }
+
+                var roots = new Dictionary<string, string>(StringComparer.Ordinal) { ["Self"] = "the entity itself", ["Lanes"] = "a hud member", ["Events"] = "a hud member", ["Anchors"] = "a hud member", ["Read"] = "a hud member" };
+                foreach (var anchor in anchors)
+                {
+                    foreach (var field in new[] { Pascal(anchor.Name), "Has" + Pascal(anchor.Name) })
+                    {
+                        if (roots.TryGetValue(field, out var other))
+                        {
+                            problems.Add("timelines.hud: " + other + " and anchor '" + anchor.Name + "' both become the weave hud field " + field + "; rename one");
+                            continue;
+                        }
+
+                        roots[field] = "anchor '" + anchor.Name + "'";
+                    }
+                }
+
+                var fields = new Dictionary<string, string>(StringComparer.Ordinal) { ["Lanes"] = "a hud member", ["Events"] = "a hud member", ["Anchors"] = "a hud member", ["Read"] = "a hud member" };
                 void Field(string field, string owner)
                 {
                     if (fields.TryGetValue(field, out var other))

@@ -36,7 +36,7 @@ namespace Sv.Columns.Entities.Tests
                 DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type> { typeof(ColumnsStepSystem), typeof(ColumnsHudSystem<Hud>) });
                 var manager = world.EntityManager;
                 var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
-                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64, Writers = 1, ResolveParts = 1, Kernel = FrameKernel.Rows });
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 256, Writers = 1, ResolveParts = 1, Kernel = FrameKernel.Rows });
                 var calm = manager.CreateEntity(typeof(ColumnsTemplate), typeof(Hud));
                 manager.SetComponentData(calm, new ColumnsTemplate { Value = pack.Template("dummy") });
                 var hurt = manager.CreateEntity(typeof(ColumnsTemplate), typeof(Hud));
@@ -74,6 +74,66 @@ namespace Sv.Columns.Entities.Tests
                 world.Dispose();
                 blob.Dispose();
             }
+        }
+
+        [Test]
+        public void TheWeaveHudShowsTheEntityAndWhatItsHandAnchorPointsAt()
+        {
+            var json = File.ReadAllText(Path.GetFullPath("Packages/com.sv.columns.entities/Tests/Hud/Pack~/arena-hud.json"));
+            var blob = ColumnsPacks.Create(json);
+            using var pack = PackJson.Read(json).Compile();
+            var world = new World("sv weave hud");
+            try
+            {
+                DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type> { typeof(ColumnsStepSystem), typeof(ColumnsHudSystem<WeaveHud>) });
+                var manager = world.EntityManager;
+                var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 256, Writers = 1, ResolveParts = 1, Kernel = FrameKernel.Rows });
+                var player = manager.CreateEntity(typeof(ColumnsTemplate), typeof(WeaveHud));
+                manager.SetComponentData(player, new ColumnsTemplate { Value = pack.Template("dummy") });
+                var sword = manager.CreateEntity(typeof(ColumnsTemplate));
+                manager.SetComponentData(sword, new ColumnsTemplate { Value = pack.Template("shielded") });
+                manager.AddBuffer<ColumnsLaneValue>(sword).Add(new ColumnsLaneValue { Lane = pack.Lane("Health"), Value = 55 });
+                Frames(world, 2);
+                var shown = manager.GetComponentData<WeaveHud>(player);
+                Assert.AreEqual(100, shown.Self.Health);
+                Assert.IsFalse(shown.HasHand, "HandSlot 0 means no hand");
+                Assert.AreEqual(0, shown.Hand.Health);
+
+                using (var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>()))
+                {
+                    manager.CompleteAllTrackedJobs();
+                    var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+                    host.Complete();
+                    host.World.Set(manager.GetComponentData<ColumnsSlot>(player).Value, pack.Lane("HandSlot"), manager.GetComponentData<ColumnsSlot>(sword).Value + 1);
+                }
+
+                Frames(world, 1);
+                shown = manager.GetComponentData<WeaveHud>(player);
+                Assert.IsTrue(shown.HasHand, "the hand anchor now points at the sword");
+                Assert.AreEqual(55, shown.Hand.Health);
+                Assert.AreEqual(30, shown.Hand.Shield);
+                Assert.AreEqual(0.55f, shown.Hand.Health_Percent, 1e-6f);
+                Assert.AreEqual(100, shown.Self.Health, "the player's own values stay in Self");
+                Assert.AreEqual(55, PropertyContainer.GetValue<WeaveHud, int>(ref shown, new PropertyPath("Hand.Health")), "the path a designer picks in UI Builder");
+            }
+            finally
+            {
+                world.Dispose();
+                blob.Dispose();
+            }
+        }
+
+        static void Frames(World world, int count)
+        {
+            for (var frame = 0; frame < count; frame++)
+            {
+                world.SetTime(new TimeData(frame / 60.0, 1f / 60f));
+                world.GetExistingSystemManaged<SimulationSystemGroup>().Update();
+                world.GetExistingSystemManaged<PresentationSystemGroup>().Update();
+            }
+
+            world.EntityManager.CompleteAllTrackedJobs();
         }
     }
 }

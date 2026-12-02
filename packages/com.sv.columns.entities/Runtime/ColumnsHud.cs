@@ -10,7 +10,9 @@ namespace Sv.Columns.Entities
 
         string Events { get; }
 
-        void Read(in ColumnView view, int slot, in FixedList128Bytes<int> lanes, in FixedList64Bytes<int> events);
+        string Anchors { get; }
+
+        void Read(in ColumnView view, int slot, in FixedList128Bytes<int> lanes, in FixedList64Bytes<int> events, in FixedList32Bytes<int> anchors);
     }
 
     [BurstCompile]
@@ -24,6 +26,7 @@ namespace Sv.Columns.Entities
         ComponentTypeHandle<ColumnsSlot> slotHandle;
         FixedList128Bytes<int> lanes;
         FixedList64Bytes<int> events;
+        FixedList32Bytes<int> anchors;
 
         public int Probe;
 
@@ -60,6 +63,15 @@ namespace Sv.Columns.Entities
                     events.Add(pack.Event(name));
                 }
             }
+
+            anchors.Clear();
+            foreach (var name in shape.Anchors.Split(','))
+            {
+                if (name.Length != 0)
+                {
+                    anchors.Add(pack.Lane(name));
+                }
+            }
         }
 
         public void OnStopRunning(ref SystemState state)
@@ -89,7 +101,7 @@ namespace Sv.Columns.Entities
                     }
 
                     var hud = values[row];
-                    hud.Read(view, slot, lanes, events);
+                    hud.Read(view, slot, lanes, events, anchors);
                     values[row] = hud;
                     Shown++;
                 }

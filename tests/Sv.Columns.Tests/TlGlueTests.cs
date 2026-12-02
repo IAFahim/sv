@@ -134,6 +134,12 @@ public sealed class TlGlueTests
         Assert.Contains("public string Lanes => \"Health,MaxHealth,Shield\";", entities);
         Assert.Contains("public string Events => \"Dead,LowHealth\";", entities);
         Assert.Contains("Health_Percent = lane1 == 0 ? 0f : (float)lane0 / lane1;", entities);
+        Assert.Contains("RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.WeaveHud>))", entities);
+        Assert.Contains("public Hud Self;", entities);
+        Assert.Contains("public Hud Hand;", entities);
+        Assert.Contains("public bool HasHand;", entities);
+        Assert.Contains("public string Anchors => \"HandSlot\";", entities);
+        Assert.Contains("if (HasHand) Hand.Read(view, at0, lanes, events, anchors);", entities);
         Assert.DoesNotContain("ColumnsHudSystem", ColumnsGlue.EmitEntities(PackJson.Read(TestPack()), "Game"));
     }
 
@@ -154,6 +160,15 @@ public sealed class TlGlueTests
         var pack = PackJson.Read(WithTimelines("{ \"hud\": { \"percent\": [[\"Health\", \"MaxHealth\"], [\"Health\", \"Shield\"]] } }"));
         var error = Assert.Throws<PackException>(() => ColumnsGlue.Files(pack, "Game", true));
         Assert.Contains("timelines.hud: percent 'Health' of 'MaxHealth' and percent 'Health' of 'Shield' both become the hud field Health_Percent; rename one", error.Problems);
+    }
+
+    [Fact]
+    public void An_anchor_that_would_share_a_weave_hud_field_is_refused()
+    {
+        var json = WithTimelines("{ \"anchors\": { \"Self\": { \"lane\": \"Shield\" } }, \"hud\": { \"lanes\": [\"Health\"] } }");
+        var pack = PackJson.Read(json);
+        var error = Assert.Throws<PackException>(() => ColumnsGlue.Files(pack, "Game", true));
+        Assert.Contains("timelines.hud: the entity itself and anchor 'Self' both become the weave hud field Self; rename one", error.Problems);
     }
 
     [Fact]
