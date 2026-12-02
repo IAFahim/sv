@@ -329,6 +329,21 @@ namespace Sv.Columns
         public List<string> Lanes { get; } = new List<string>();
 
         public List<HudPercent> Percent { get; } = new List<HudPercent>();
+
+        public List<HudRows> Rows { get; } = new List<HudRows>();
+    }
+
+    public sealed class HudRows
+    {
+        public HudRows(string name, string owner)
+        {
+            Name = name;
+            Owner = owner;
+        }
+
+        public string Name { get; }
+
+        public string Owner { get; }
     }
 
     public sealed class TimelineGlue

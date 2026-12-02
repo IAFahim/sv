@@ -7,6 +7,7 @@ using Unity.Burst;
 using Unity.Core;
 using Unity.Entities;
 using Unity.Properties;
+using UnityEngine.UIElements;
 
 namespace Sv.Columns.Entities.Tests
 {
@@ -121,6 +122,129 @@ namespace Sv.Columns.Entities.Tests
             {
                 world.Dispose();
                 blob.Dispose();
+            }
+        }
+
+        [Test]
+        public void BackpackRowsListEachLiveItemWhoseOwnerLaneHoldsThePlayersSlotAndAllocateNothingWarm()
+        {
+            var json = File.ReadAllText(Path.GetFullPath("Packages/com.sv.columns.entities/Tests/Hud/Pack~/arena-hud.json"));
+            var blob = ColumnsPacks.Create(json);
+            using var pack = PackJson.Read(json).Compile();
+            var world = new World("sv hud rows");
+            try
+            {
+                DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type> { typeof(ColumnsStepSystem), typeof(ColumnsHudRowsSystem<BackpackRow>) });
+                var manager = world.EntityManager;
+                var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 256, Writers = 1, ResolveParts = 1, Kernel = FrameKernel.Rows });
+                Entity Unit(string template, int health)
+                {
+                    var unit = manager.CreateEntity(typeof(ColumnsTemplate));
+                    manager.SetComponentData(unit, new ColumnsTemplate { Value = pack.Template(template) });
+                    manager.AddBuffer<ColumnsLaneValue>(unit).Add(new ColumnsLaneValue { Lane = pack.Lane("Health"), Value = health });
+                    return unit;
+                }
+
+                var one = Unit("dummy", 100);
+                var two = Unit("dummy", 90);
+                manager.AddBuffer<BackpackRow>(one);
+                manager.AddBuffer<BackpackRow>(two);
+                var sword = Unit("shielded", 55);
+                var potion = Unit("dummy", 7);
+                var rock = Unit("dummy", 3);
+                Frames(world, 2);
+                Assert.AreEqual(0, manager.GetBuffer<BackpackRow>(one).Length, "Owner 0 means no owner");
+
+                int SlotOf(Entity entity) => manager.GetComponentData<ColumnsSlot>(entity).Value;
+                void Own(Entity item, Entity owner)
+                {
+                    using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+                    manager.CompleteAllTrackedJobs();
+                    var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+                    host.Complete();
+                    host.World.Set(SlotOf(item), pack.Lane("Owner"), owner == Entity.Null ? 0 : SlotOf(owner) + 1);
+                }
+
+                Own(potion, one);
+                Own(sword, one);
+                Own(rock, two);
+                Frames(world, 1);
+                var rows = manager.GetBuffer<BackpackRow>(one).AsNativeArray().ToArray();
+                Assert.AreEqual(2, rows.Length);
+                CollectionAssert.AreEquivalent(new[] { SlotOf(sword), SlotOf(potion) }, new[] { rows[0].Slot, rows[1].Slot }, "the rows are the player's items");
+                Assert.Less(rows[0].Slot, rows[1].Slot, "rows come in slot order");
+                var shownSword = Array.Find(rows, row => row.Slot == SlotOf(sword));
+                Assert.AreEqual(55, shownSword.Item.Health);
+                Assert.AreEqual(30, shownSword.Item.Shield);
+                Assert.AreEqual(0.55f, shownSword.Item.Health_Percent, 1e-6f);
+                Assert.AreEqual(55, PropertyContainer.GetValue<BackpackRow, int>(ref shownSword, new PropertyPath("Item.Health")), "the path a row template binds");
+                var other = manager.GetBuffer<BackpackRow>(two);
+                Assert.AreEqual(1, other.Length, "each owner lists only its own items");
+                Assert.AreEqual(3, other[0].Item.Health);
+
+                Own(potion, two);
+                Frames(world, 1);
+                Assert.AreEqual(1, manager.GetBuffer<BackpackRow>(one).Length, "an item handed over leaves the first backpack");
+                Assert.AreEqual(2, manager.GetBuffer<BackpackRow>(two).Length);
+
+                Frames(world, 16);
+                var handle = world.GetExistingSystem<ColumnsHudRowsSystem<BackpackRow>>();
+                for (var frame = 0; frame < 8; frame++)
+                {
+                    handle.Update(world.Unmanaged);
+                }
+
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                for (var frame = 0; frame < 32; frame++)
+                {
+                    handle.Update(world.Unmanaged);
+                }
+
+                var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.AreEqual(0L, allocated, "warm row reads allocate nothing");
+                Assert.AreEqual(2, manager.GetBuffer<BackpackRow>(two).Length, "the rows are rebuilt the same each frame");
+                var system = world.Unmanaged.GetUnsafeSystemRef<ColumnsHudRowsSystem<BackpackRow>>(handle);
+                Assert.AreEqual(1, system.Probe, "the row read ran under Burst");
+            }
+            finally
+            {
+                world.Dispose();
+                blob.Dispose();
+            }
+        }
+
+        [Test]
+        public void TheGeneratedWeaveHudScreenNamesItsTypeForUiBuilderAndEverySectionPathResolves()
+        {
+            const string folder = "Assets/WeaveHudScreenTest";
+            Directory.CreateDirectory(folder);
+            try
+            {
+                VisualElement Clone(string file)
+                {
+                    File.Copy(Path.GetFullPath("Packages/com.sv.columns.entities/Tests/Hud/Pack~/" + file), folder + "/" + file, true);
+                    UnityEditor.AssetDatabase.ImportAsset(folder + "/" + file, UnityEditor.ImportAssetOptions.ForceSynchronousImport);
+                    return UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(folder + "/" + file).Instantiate();
+                }
+
+                var screen = Clone("WeaveHud.uxml");
+                Assert.AreEqual(typeof(WeaveHud), screen.Q("weave-hud").dataSourceType, "the root's data-source-type is what UI Builder's path picker lists");
+                var hud = new WeaveHud { HasHand = true };
+                hud.Self.Health = 100;
+                hud.Hand.Health = 55;
+                Assert.AreEqual(100, PropertyContainer.GetValue<WeaveHud, int>(ref hud, new PropertyPath(screen.Q("self").dataSourcePath + ".Health")));
+                Assert.AreEqual(55, PropertyContainer.GetValue<WeaveHud, int>(ref hud, new PropertyPath(screen.Q("hand").dataSourcePath + ".Health")), "Hand.Health resolves from the generated hand section");
+                Assert.IsNotNull(screen.Q<ListView>("backpack"));
+                var row = Clone("BackpackRow.uxml").Q("backpack-row");
+                Assert.AreEqual(typeof(BackpackRow), row.dataSourceType);
+                var item = new BackpackRow();
+                item.Item.Health = 7;
+                Assert.AreEqual(7, PropertyContainer.GetValue<BackpackRow, int>(ref item, new PropertyPath(row.Q("item").dataSourcePath + ".Health")), "a row template binds Item.Health");
+            }
+            finally
+            {
+                UnityEditor.AssetDatabase.DeleteAsset(folder);
             }
         }
 

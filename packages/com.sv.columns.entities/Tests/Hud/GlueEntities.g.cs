@@ -1,5 +1,6 @@
 [assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.Hud>))]
 [assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.WeaveHud>))]
+[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudRowsSystem<global::Sv.Columns.Entities.HudTests.Glue.BackpackRow>))]
 
 namespace Sv.Columns.Entities.HudTests.Glue
 {
@@ -53,6 +54,26 @@ namespace Sv.Columns.Entities.HudTests.Glue
             HasHand = view.IsAlive(at0);
             Hand = default;
             if (HasHand) Hand.Read(view, at0, lanes, events, anchors);
+        }
+    }
+
+    [global::Unity.Properties.GeneratePropertyBag]
+    public partial struct BackpackRow : global::Unity.Entities.IBufferElementData, global::Sv.Columns.Entities.IColumnsHudRow
+    {
+        public Hud Item;
+        public int Slot;
+
+        public string Lanes => default(Hud).Lanes;
+
+        public string Events => default(Hud).Events;
+
+        public string Owner => "Owner";
+
+        public void Read(in global::Sv.Columns.ColumnView view, int slot, in global::Unity.Collections.FixedList128Bytes<int> lanes, in global::Unity.Collections.FixedList64Bytes<int> events)
+        {
+            Slot = slot;
+            Item = default;
+            Item.Read(view, slot, lanes, events, default(global::Unity.Collections.FixedList32Bytes<int>));
         }
     }
 }

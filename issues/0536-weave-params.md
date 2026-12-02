@@ -50,7 +50,8 @@ Full detail: plan section 16.
 - P3:
   - `ColumnsWeaveSystem` is in draft PR #138, green in Unity: G6, Dexterity drives a burn clip.
   - It pins tl.unity to the IAFahim/tl.unity#71 head. Re-pin to tl.unity main after #71 merges.
-- P5: `Hud` and `WeaveHud` (`Self` plus one `Hud` per same-pack anchor) are in PR #137, green in Unity.
+- P4: tl.unity#71 and #138 add chain export and import, the params guide, Play-mode live values, the Weave Overview window and the section 8 item 6 checks.
+- P5: `Hud` and `WeaveHud` (`Self` plus one `Hud` per same-pack anchor) are on main (#137), green in Unity.
 - P6:
   - The v3 reader is `src/Sv.Host/HostParams.cs`, .NET only.
   - Lane scales are folded into term coefficients, and v4's rounding is reused.
@@ -62,3 +63,5 @@ Full detail: plan section 16.
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
 - The optional 16-sample `curve`.
 - The HUD rows for a list of entities (backpack), and the tl.unity.ui sample.
+- "Chain to sv…", template rows in `ColumnsEntityAuthoring`, Undo, and scrub preview (plan section 8 items 1, 2, 4 and 7).
+- Decisions for the owner: `docs/consult/BRIEF-weave-params-open.md`.

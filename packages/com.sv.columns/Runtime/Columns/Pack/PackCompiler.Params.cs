@@ -128,6 +128,16 @@ namespace Sv.Columns
                     LaneOf(percent?.Of!, "timelines.hud.percent");
                 }
 
+                foreach (var rows in glue.Hud.Rows)
+                {
+                    LaneOf(rows?.Owner!, "timelines.hud.rows." + rows?.Name);
+                }
+
+                if (glue.Hud.Rows.Count != 0 && glue.Hud.Lanes.Count == 0 && glue.Hud.Percent.Count == 0)
+                {
+                    Problem("timelines.hud.rows: a row shows the hud lanes of one item; list them in timelines.hud.lanes");
+                }
+
                 paramSources = new ParamSources(names.ToArray(), anchors, rules, atomList.ToArray(), glue.Hud);
             }
 

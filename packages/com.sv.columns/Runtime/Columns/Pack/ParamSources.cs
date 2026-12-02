@@ -279,6 +279,11 @@ namespace Sv.Columns
                 text.Append('\n');
             }
 
+            foreach (var rows in Hud.Rows)
+            {
+                text.Append("hud rows ").Append(rows.Name).Append(": the live entities whose ").Append(rows.Owner).Append(" holds the shown entity's slot + 1\n");
+            }
+
             return text.ToString();
         }
     }

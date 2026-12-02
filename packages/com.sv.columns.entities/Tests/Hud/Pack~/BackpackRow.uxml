@@ -1,0 +1,5 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="backpack-row" data-source-type="Sv.Columns.Entities.HudTests.Glue.BackpackRow, Sv.Columns.Entities.TestHud">
+        <ui:VisualElement name="item" data-source-path="Item" />
+    </ui:VisualElement>
+</ui:UXML>
