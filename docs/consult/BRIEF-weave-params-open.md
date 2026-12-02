@@ -17,12 +17,28 @@ Each item says what blocks it and what decision is needed.
 
 ## 3. Speed gates in Unity (G1, G1b, G3)
 
-- **G3, measured on the CI box** (`ColumnsWeaveTests`, Burst, 1,048,576 entities x 4 params, 4 workers):
-  - every chunk changed: median 2.904 ms. The gate is 0.5 ms, so it is **not met** (.NET was 13 to 17 ms).
-  - a tenth of chunks changed: median 0.321 ms.
-  - unchanged chunks: median 0.058 ms. "Unchanged costs 0" is close but not 0: each chunk still reads its source lanes to compare.
-  - memory floor: median 0.339 ms. A Burst job on 4 workers that moves the same bytes as an every-chunk-changed resolve (source lanes, snapshot, 16 MB of values) and does no math.
-  - The floor is below the gate, so the gap is arithmetic, not bandwidth. The next step is a faster kernel, not commit marks. Commit marks would save at most the 0.058 ms of the unchanged frame and add a correctness risk (a missed mark means a stale value), so I recommend against them.
+- **G3: not met.** Measured on the CI box: Ryzen 5 8500G, 16 MB L3 cache. Test: `ColumnsWeaveTests`, Burst, 1,048,576 entities x 4 params, 4 workers. Medians in ms; the gate is 0.5 ms with every chunk changed.
+
+  | case | before #141 | after #141 |
+  |---|---|---|
+  | fractional rules (3 int, 1 float), every chunk changed | 3.455 | **3.226** |
+  | whole-number int rules, every chunk changed | 2.901 | **0.713** |
+  | whole-number, a tenth of chunks changed | 0.323 | 0.134 |
+  | unchanged chunks | 0.061 | 0.060 |
+  | memory floor: the same bytes moved with no math | 0.345 | 0.320 |
+
+  - Fractional rules are the general case (dex x 0.1 + 5). They stay on the exact micros path, with a 64-bit division for every value, so they are about 10 times the floor.
+  - #141 (merged) adds an exact fast path for rules whose add, factors and bounds are whole numbers.
+    - It sums in whole units, in int32 when the chunk's lane range rules out overflow, and in int64 otherwise.
+    - It writes the rules row-major.
+    - Results are the same as before. That is tested against `ReferenceParams`, and mutants of each new path fail.
+  - Where the 0.713 ms goes, timed separately: the int32 math alone is 0.104 ms. The rest is moving 16 MB of values, plus the lane snapshot, through a 16 MB L3. The 0.320 ms floor reuses its buffers, so it partly stays in cache.
+  - Unchanged chunks cost 0.060 ms, not 0: each chunk still reads its source lanes to compare. Commit marks could remove that read. They would save at most 0.06 ms and add a risk of stale values (a missed mark), so I recommend against them.
+  - Kernel work for G3 stops here.
+  - **Decision needed:**
+    - (a) accept about 3.2 ms per million changed entities for fractional rules (0.36 ms when a tenth change) and 0.7 ms for whole-number rules; or
+    - (b) fund a vectorisable exact rounding for fractional rules, for example a fixed-point multiply that avoids the division. It would need its own proof against `ReferenceParams`;
+    - and either way, decide whether the gate should count changed entities rather than all entities.
 - **G1 in Unity: met for time.** A plain project (nothing chained) is not slower on the params branch.
   - Setup: Unity 7000.0.0a22, Burst, 11 workers, `KindBench` at 1,000,000 entities (the bench's `N` raised from 100,000 in scratch copies only), on the owner's Linux desktop (12 cores, quiet). Two separate projects, tl.unity main 6a9afe9 and params 91b78f1, 3 rounds taken in turn.
   - Medians, main then params: all playing 13.3 and 13.2 ns/entity; a tenth playing 3.8 and 3.7; staggered 13.2 and 13.2; no boundary 13.2 and 13.2 ns/playback. The gate is +2 %.
