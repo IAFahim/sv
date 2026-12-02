@@ -62,6 +62,25 @@ namespace Sv.Columns
         public int SnapshotInts;
     }
 
+    public unsafe struct ParamRun
+    {
+        public ParamTables* Tables;
+        public int* Snapshots;
+        public int* Values;
+        public int Stride;
+        public int Chunks;
+
+        public void Resolve(ColumnView* views, int chunk)
+        {
+            if (Tables == null || Values == null || (uint)chunk >= (uint)Chunks)
+            {
+                return;
+            }
+
+            ParamKernel.ResolveChunk(Tables, views, chunk, Values, Stride, Snapshots + (long)chunk * Tables->SnapshotInts);
+        }
+    }
+
     public static unsafe class ParamKernel
     {
         public const int SnapshotHead = 4;

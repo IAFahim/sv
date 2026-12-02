@@ -202,6 +202,8 @@ namespace Sv.Columns
 
         public IReadOnlyList<int> LayoutOf(int template) => layouts[template];
 
+        public ParamRun Run => new ParamRun { Tables = Tables, Snapshots = snapshots, Values = boundValues, Stride = boundStride, Chunks = chunkCount };
+
         public void Bind(int* values, int stride)
         {
             if (values == null || stride < Stride)
@@ -223,7 +225,6 @@ namespace Sv.Columns
 
         public void Resolve(ColumnView self, ReadOnlySpan<ColumnView> others, int firstChunk, int count)
         {
-            var t = Tables;
             if (boundValues == null)
             {
                 throw new InvalidOperationException("ParamResolver: call Bind before Resolve");
@@ -241,9 +242,10 @@ namespace Sv.Columns
                 views[v + 1] = others[v];
             }
 
+            var run = Run;
             for (var chunk = firstChunk; chunk < firstChunk + count; chunk++)
             {
-                ParamKernel.ResolveChunk(t, views, chunk, boundValues, boundStride, snapshots + (long)chunk * t->SnapshotInts);
+                run.Resolve(views, chunk);
             }
         }
 
