@@ -1,0 +1,7 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="weave-hud" data-source-type="Sv.Columns.Entities.HudTests.Glue.WeaveHud, Sv.Columns.Entities.TestHud">
+        <ui:VisualElement name="self" data-source-path="Self" />
+        <ui:VisualElement name="hand" data-source-path="Hand" />
+        <ui:ListView name="backpack" />
+    </ui:VisualElement>
+</ui:UXML>

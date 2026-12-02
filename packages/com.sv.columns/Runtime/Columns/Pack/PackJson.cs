@@ -263,7 +263,7 @@ namespace Sv.Columns
                 return;
             }
 
-            Known(hud, "pack.timelines.hud", problems, "lanes", "percent");
+            Known(hud, "pack.timelines.hud", problems, "lanes", "percent", "rows");
             glue.Hud.Lanes.AddRange(Names(hud, "lanes", "pack.timelines.hud", problems));
             foreach (var (item, at) in Items(hud, "percent", "pack.timelines.hud", problems))
             {
@@ -274,6 +274,22 @@ namespace Sv.Columns
                 else
                 {
                     problems.Add(at + ": a percent is [\"Lane\", \"OfLane\"]");
+                }
+            }
+
+            if (Field(hud, "rows") == null)
+            {
+                return;
+            }
+
+            foreach (var pair in Object(Field(hud, "rows"), "pack.timelines.hud.rows", problems) ?? new List<KeyValuePair<string, object?>>())
+            {
+                var where = "pack.timelines.hud.rows." + pair.Key;
+                var rows = Object(pair.Value, where, problems);
+                if (rows != null)
+                {
+                    Known(rows, where, problems, "owner");
+                    glue.Hud.Rows.Add(new HudRows(pair.Key, Text(rows, "owner", where, problems) ?? string.Empty));
                 }
             }
         }
