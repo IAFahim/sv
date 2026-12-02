@@ -224,6 +224,99 @@ namespace Sv.Columns.Entities.TlTests
         }
 
         [Test]
+        public void Chain_to_sv_writes_pack_settings_and_clip_and_one_undo_takes_all_three_back()
+        {
+            const string folder = "Assets/WeaveChainTest";
+            const string heat = "heat";
+            var path = folder + "/pack.json";
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(path, Pack());
+            UnityEditor.AssetDatabase.ImportAsset(path, UnityEditor.ImportAssetOptions.ForceSynchronousImport);
+            var pack = UnityEditor.AssetDatabase.LoadAssetAtPath<TextAsset>(path);
+            var clip = ScriptableObject.CreateInstance<TlClip>();
+            made.Add(clip);
+            clip.Data = new Sv_Columns_Entities_TlTests_Glue_FireClip_TlData { Amount = 5 };
+            string paramPath;
+            using (var serialized = new UnityEditor.SerializedObject(clip))
+            {
+                paramPath = serialized.FindProperty("Data").FindPropertyRelative("Amount_Param").propertyPath;
+            }
+
+            var request = new TlClipEditor.TlChainRequest { Clip = clip, ParamPath = paramPath, Field = "Amount", Suggested = TlClipEditor.ParamNameFor("Amount"), Type = global::Tl.ParamType.Int };
+            string ChainedParam() => ((Sv_Columns_Entities_TlTests_Glue_FireClip_TlData)clip.Data).Amount_Param ?? string.Empty;
+            string Disk() => File.ReadAllText(path);
+            string WithoutParams(string json) => ColumnsWeaveChain.WithSource(ColumnsWeaveChain.WithSource(json, heat, "dummy", null), Param, ColumnsWeaveChain.Every, null);
+            try
+            {
+                Assert.AreEqual("amount", request.Suggested);
+                StringAssert.Contains("needs a number source", ColumnsWeaveChain.Chain(request, pack, heat, ColumnsWeaveChain.Every, ColumnsWeaveChain.Condition("Health < 50")));
+                StringAssert.Contains("Nope", ColumnsWeaveChain.Chain(request, pack, heat, ColumnsWeaveChain.Every, ColumnsWeaveChain.Number("self.Nope", "1", "0")));
+                Assert.AreEqual(Pack(), Disk(), "a refused chain writes nothing");
+                Assert.IsFalse(TlProjectSettings.instance.TryParamType(heat, out _));
+
+                Assert.IsNull(ColumnsWeaveChain.Chain(request, pack, heat, "dummy", ColumnsWeaveChain.Number("self.Dexterity", "2", "1")));
+                Assert.AreEqual("{\"terms\":[[\"self.Dexterity\",\"2\"]],\"add\":\"1\"}", ColumnsWeaveChain.SourceOf(Disk(), heat, "dummy"));
+                Assert.AreEqual(WithoutParams(Pack()), WithoutParams(Disk()), "only timelines.params changes");
+                Assert.IsTrue(TlProjectSettings.instance.TryParamType(heat, out var type) && type == global::Tl.ParamType.Int);
+                Assert.AreEqual(heat, ChainedParam());
+
+                UnityEditor.Undo.PerformUndo();
+                Assert.IsNull(ColumnsWeaveChain.SourceOf(Disk(), heat, "dummy"), "undo rewrites the pack file");
+                Assert.IsFalse(TlProjectSettings.instance.TryParamType(heat, out _), "the same undo removes the param");
+                Assert.AreEqual(string.Empty, ChainedParam(), "the same undo unchains the clip");
+
+                UnityEditor.Undo.PerformRedo();
+                Assert.IsNotNull(ColumnsWeaveChain.SourceOf(Disk(), heat, "dummy"));
+                Assert.IsTrue(TlProjectSettings.instance.TryParamType(heat, out _));
+                Assert.AreEqual(heat, ChainedParam());
+
+                Assert.IsNull(ColumnsWeaveChain.Edit(pack, heat, "dummy", ColumnsWeaveChain.Number("self.Dexterity", "3", "0")));
+                Assert.AreEqual("{\"terms\":[[\"self.Dexterity\",\"3\"]]}", ColumnsWeaveChain.SourceOf(Disk(), heat, "dummy"));
+                UnityEditor.Undo.PerformUndo();
+                Assert.AreEqual("{\"terms\":[[\"self.Dexterity\",\"2\"]],\"add\":\"1\"}", ColumnsWeaveChain.SourceOf(Disk(), heat, "dummy"), "a template row edit is undone on its own");
+            }
+            finally
+            {
+                if (TlProjectSettings.instance.TryParamType(heat, out _))
+                {
+                    TlProjectSettings.instance.RemoveParam(heat);
+                }
+
+                UnityEditor.AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void Scrubbing_a_chained_clip_previews_the_units_authored_lanes()
+        {
+            var objects = Objects(Pack(), ("quick", 7));
+            var director = objects[1].GetComponent<PlayableDirector>();
+            int Burned()
+            {
+                var total = 0;
+                Assert.IsTrue(TlPreview.Record(director, (entities, entity, tick) => total = entities.GetComponentData<FireOut>(entity).Value), "the preview did not play the burn timeline");
+                return total;
+            }
+
+            var host = TlPreview.PreviewParams;
+            try
+            {
+                Assert.IsNotNull(host, "sv registers the scrub preview hook when the editor loads");
+                var woven = Burned();
+                TlPreview.PreviewParams = null;
+                TlPreview.Clear();
+                var baked = Burned();
+                Assert.Greater(woven, 0);
+                Assert.AreEqual(baked * 7, woven * BakedAmount, "the preview burns by the unit's Dexterity 7, not the baked " + BakedAmount);
+            }
+            finally
+            {
+                TlPreview.PreviewParams = host;
+                TlPreview.Clear();
+            }
+        }
+
+        [Test]
         public void A_fire_clip_chained_to_burn_hits_each_unit_by_its_own_Dexterity_and_follows_a_change()
         {
             using var baked = new Baked(Objects(Pack(), ("slow", 3), ("quick", 7)));

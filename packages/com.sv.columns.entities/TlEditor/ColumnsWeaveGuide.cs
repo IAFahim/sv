@@ -139,6 +139,11 @@ namespace Sv.Columns.Entities.Timelines
         {
             TlExport.ParamSource = Source;
             TlClipEditor.LiveValue = Live;
+            TlClipEditor.ChainToHost = ColumnsWeaveChain.Open;
+            TlPreview.PreviewParams = ColumnsWeaveChain.Preview;
+            ColumnsEntityAuthoringEditor.Extra = ColumnsWeaveChain.TemplateRows;
+            Undo.undoRedoPerformed -= ColumnsPackEdit.FlushAll;
+            Undo.undoRedoPerformed += ColumnsPackEdit.FlushAll;
         }
 
         public static string? Live(string param)

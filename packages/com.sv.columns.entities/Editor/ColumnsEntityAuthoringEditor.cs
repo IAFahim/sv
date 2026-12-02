@@ -5,8 +5,10 @@ using UnityEngine;
 namespace Sv.Columns.Entities
 {
     [CustomEditor(typeof(ColumnsEntityAuthoring))]
-    sealed class ColumnsEntityAuthoringEditor : Editor
+    public sealed class ColumnsEntityAuthoringEditor : Editor
     {
+        public static Action<ColumnsEntityAuthoring>? Extra;
+
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
@@ -24,6 +26,10 @@ namespace Sv.Columns.Entities
 
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(ColumnsEntityAuthoring.Lanes)), true);
             serializedObject.ApplyModifiedProperties();
+            if (Extra != null && target is ColumnsEntityAuthoring authoring)
+            {
+                Extra(authoring);
+            }
         }
 
         public static void Popup(Rect rect, SerializedProperty property, string[] names)
