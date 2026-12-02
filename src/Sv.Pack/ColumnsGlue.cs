@@ -20,6 +20,37 @@ namespace Sv.Pack
 
         public static string CardCell(string card) => Pascal(card) + CardSuffix;
 
+        public static string DumpParams(string json, string? set, string? ints)
+        {
+            using var pack = PackJson.Read(json).Compile();
+            var sources = pack.Params;
+            var asInt = new HashSet<string>((ints ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+            var kinds = new ParamKind[sources.Names.Count];
+            foreach (var rule in sources.Rules)
+            {
+                kinds[rule.Param] = asInt.Contains(sources.Names[rule.Param]) ? ParamKind.Int : rule.IsBool ? ParamKind.Bool : ParamKind.Float;
+            }
+
+            using var world = new ColumnWorld(pack, Math.Max(1, pack.TemplateNames.Count) * 64);
+            var views = new Dictionary<string, ColumnView>();
+            for (var t = 0; t < pack.TemplateNames.Count; t++)
+            {
+                var slot = world.Spawn(t);
+                foreach (var pair in (set ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var parts = pair.Split('=');
+                    if (parts.Length != 2 || !int.TryParse(parts[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value))
+                    {
+                        throw new ArgumentException("--set takes Lane=whole number pairs, not '" + pair + "'");
+                    }
+
+                    world.Set(slot, pack.Lane(parts[0]), value);
+                }
+            }
+
+            return sources.Dump(pack) + new ReferenceParams(pack, kinds).Dump(world.View, views);
+        }
+
         public static string OutboxCell(string channel) => Pascal(channel) + OutSuffix;
 
         public static string Emit(ColumnPack pack, string rootNamespace, bool entities)

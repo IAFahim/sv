@@ -1,0 +1,360 @@
+using System.Runtime.CompilerServices;
+
+namespace Sv.Columns
+{
+    public struct ParamTermRow
+    {
+        public int Anchor;
+        public int Lane;
+        public long Times;
+    }
+
+    public struct ParamRuleRow
+    {
+        public const int Number = 0;
+        public const int When = 1;
+        public const int Compare = 2;
+
+        public int Kind;
+        public int Output;
+        public int TermFirst;
+        public int TermCount;
+        public int AtomFirst;
+        public int AtomCount;
+        public int HasMin;
+        public int HasMax;
+        public long Add;
+        public long Min;
+        public long Max;
+        public int CompareAnchor;
+        public int CompareLane;
+        public int HasAtLeast;
+        public int HasAtMost;
+        public int AtLeast;
+        public int AtMost;
+    }
+
+    public struct ParamTemplateRow
+    {
+        public int RuleFirst;
+        public int RuleCount;
+        public int SourceFirst;
+        public int SourceCount;
+        public int Anchored;
+    }
+
+    public struct ParamAnchorRow
+    {
+        public int Lane;
+        public int View;
+    }
+
+    public unsafe struct ParamTables
+    {
+        public ParamRuleRow* Rules;
+        public ParamTermRow* Terms;
+        public Atom* Atoms;
+        public ParamTemplateRow* Templates;
+        public int TemplateCount;
+        public ParamAnchorRow* Anchors;
+        public int AnchorCount;
+        public int* Sources;
+        public int SnapshotInts;
+    }
+
+    public static unsafe class ParamKernel
+    {
+        public const int SnapshotHead = 4;
+        const long Micros = 1000000;
+        const ulong Mantissa = 1ul << 23;
+
+        public static void ResolveChunk(ParamTables* tables, ColumnView* views, int chunk, int* values, int stride, int* snapshot)
+        {
+            var self = views[0];
+            var alive = self.ChunkAlive(chunk);
+            if (alive == 0)
+            {
+                return;
+            }
+
+            var template = self.ChunkTemplate(chunk);
+            if ((uint)template >= (uint)tables->TemplateCount)
+            {
+                return;
+            }
+
+            var plan = tables->Templates[template];
+            if (plan.RuleCount == 0 || (snapshot != null && plan.Anchored == 0 && Unchanged(tables, self, chunk, alive, template, plan, snapshot)))
+            {
+                return;
+            }
+
+            var sums = stackalloc long[Law.Rows];
+            var lanes = self.ChunkLane(chunk, 0);
+            var rows = values + (long)chunk * Law.Rows * stride;
+            for (var k = 0; k < plan.RuleCount; k++)
+            {
+                var rule = tables->Rules + plan.RuleFirst + k;
+                var into = rows + k;
+                if (rule->Kind != ParamRuleRow.Number)
+                {
+                    for (var row = 0; row < Law.Rows; row++)
+                    {
+                        if (((alive >> row) & 1ul) != 0)
+                        {
+                            into[(long)row * stride] = (rule->Kind == ParamRuleRow.When ? Holds(tables, rule, lanes, row) : Compares(tables, views, rule, lanes, row)) ? 1 : 0;
+                        }
+                    }
+
+                    continue;
+                }
+
+                var low = rule->HasMin != 0 ? rule->Min : long.MinValue;
+                var high = rule->HasMax != 0 ? rule->Max : long.MaxValue;
+                var asFloat = rule->Output == (int)ParamKind.Float;
+                var add = rule->Add;
+                int* l0 = lanes, l1 = lanes, l2 = lanes, l3 = lanes;
+                long t0 = 0, t1 = 0, t2 = 0, t3 = 0;
+                var anchored = false;
+                for (var t = 0; t < rule->TermCount; t++)
+                {
+                    var term = tables->Terms[rule->TermFirst + t];
+                    anchored |= term.Anchor >= 0;
+                    var lane = lanes + term.Lane * Law.Rows;
+                    switch (t)
+                    {
+                        case 0: l0 = lane; t0 = term.Times; break;
+                        case 1: l1 = lane; t1 = term.Times; break;
+                        case 2: l2 = lane; t2 = term.Times; break;
+                        default: l3 = lane; t3 = term.Times; break;
+                    }
+                }
+
+                if (anchored)
+                {
+                    Sum(tables, views, rule, lanes, sums);
+                }
+                else if (rule->TermCount <= 2)
+                {
+                    for (var row = 0; row < Law.Rows; row++)
+                    {
+                        sums[row] = add + l0[row] * t0 + l1[row] * t1;
+                    }
+                }
+                else
+                {
+                    for (var row = 0; row < Law.Rows; row++)
+                    {
+                        sums[row] = add + l0[row] * t0 + l1[row] * t1 + l2[row] * t2 + l3[row] * t3;
+                    }
+                }
+
+                if (alive == ulong.MaxValue)
+                {
+                    for (var row = 0; row < Law.Rows; row++)
+                    {
+                        var exact = sums[row];
+                        exact = exact > high ? high : exact < low ? low : exact;
+                        into[(long)row * stride] = asFloat ? FloatBits(exact) : IntOf(exact);
+                    }
+
+                    continue;
+                }
+
+                for (var row = 0; row < Law.Rows; row++)
+                {
+                    if (((alive >> row) & 1ul) != 0)
+                    {
+                        var exact = sums[row];
+                        exact = exact > high ? high : exact < low ? low : exact;
+                        into[(long)row * stride] = asFloat ? FloatBits(exact) : IntOf(exact);
+                    }
+                }
+            }
+        }
+
+        static void Sum(ParamTables* tables, ColumnView* views, ParamRuleRow* rule, int* lanes, long* sums)
+        {
+            for (var row = 0; row < Law.Rows; row++)
+            {
+                sums[row] = rule->Add;
+            }
+
+            for (var t = 0; t < rule->TermCount; t++)
+            {
+                var term = tables->Terms[rule->TermFirst + t];
+                if (term.Anchor < 0)
+                {
+                    var lane = lanes + term.Lane * Law.Rows;
+                    for (var row = 0; row < Law.Rows; row++)
+                    {
+                        sums[row] += lane[row] * term.Times;
+                    }
+
+                    continue;
+                }
+
+                var anchor = tables->Anchors[term.Anchor];
+                var slots = lanes + anchor.Lane * Law.Rows;
+                var view = views + anchor.View;
+                for (var row = 0; row < Law.Rows; row++)
+                {
+                    sums[row] += view->Get(unchecked(slots[row] - 1), term.Lane) * term.Times;
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool Holds(ParamTables* tables, ParamRuleRow* rule, int* lanes, int row)
+        {
+            for (var a = 0; a < rule->AtomCount; a++)
+            {
+                if (!Law.AtomHolds(in tables->Atoms[rule->AtomFirst + a], lanes, row))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool Compares(ParamTables* tables, ColumnView* views, ParamRuleRow* rule, int* lanes, int row)
+        {
+            int value;
+            if (rule->CompareAnchor < 0)
+            {
+                value = lanes[rule->CompareLane * Law.Rows + row];
+            }
+            else
+            {
+                var anchor = tables->Anchors[rule->CompareAnchor];
+                value = views[anchor.View].Get(unchecked(lanes[anchor.Lane * Law.Rows + row] - 1), rule->CompareLane);
+            }
+
+            return (rule->HasAtLeast == 0 || value >= rule->AtLeast) && (rule->HasAtMost == 0 || value <= rule->AtMost);
+        }
+
+        static bool Unchanged(ParamTables* tables, ColumnView self, int chunk, ulong alive, int template, ParamTemplateRow plan, int* snapshot)
+        {
+            var differ = snapshot[0] == 1 && snapshot[1] == template && snapshot[2] == unchecked((int)alive) && snapshot[3] == unchecked((int)(alive >> 32)) ? 0ul : 1ul;
+            for (var s = 0; s < plan.SourceCount; s++)
+            {
+                var lane = (ulong*)self.ChunkLane(chunk, tables->Sources[plan.SourceFirst + s]);
+                var kept = (ulong*)(snapshot + SnapshotHead + s * Law.Rows);
+                for (var pair = 0; pair < Law.Rows / 2; pair++)
+                {
+                    differ |= kept[pair] ^ lane[pair];
+                    kept[pair] = lane[pair];
+                }
+            }
+
+            snapshot[0] = 1;
+            snapshot[1] = template;
+            snapshot[2] = unchecked((int)alive);
+            snapshot[3] = unchecked((int)(alive >> 32));
+            return differ == 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int IntOf(long micros)
+        {
+            var whole = micros / Micros;
+            var rest = micros - whole * Micros;
+            var half = rest < 0 ? -rest : rest;
+            if (half > Micros / 2 || (half == Micros / 2 && (whole & 1) != 0))
+            {
+                whole += micros < 0 ? -1 : 1;
+            }
+
+            return whole > int.MaxValue ? int.MaxValue : whole < int.MinValue ? int.MinValue : (int)whole;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int FloatBits(long micros)
+        {
+            if (micros == 0)
+            {
+                return 0;
+            }
+
+            var sign = micros < 0 ? int.MinValue : 0;
+            var magnitude = micros < 0 ? (ulong)(-(micros + 1)) + 1ul : (ulong)micros;
+            var exponent = Length(magnitude) - 43;
+            var quotient = Split(magnitude, exponent, out var twice, out var divisor);
+            if (quotient < Mantissa)
+            {
+                exponent--;
+                quotient = Split(magnitude, exponent, out twice, out divisor);
+            }
+
+            if (twice > divisor || (twice == divisor && (quotient & 1) != 0))
+            {
+                quotient++;
+                if (quotient == Mantissa << 1)
+                {
+                    quotient = Mantissa;
+                    exponent++;
+                }
+            }
+
+            return sign | ((exponent + 150) << 23) | (int)(quotient & (Mantissa - 1));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ulong Split(ulong magnitude, int exponent, out ulong twice, out ulong divisor)
+        {
+            ulong quotient;
+            if (exponent >= 0)
+            {
+                quotient = (magnitude >> exponent) / 1000000ul;
+                divisor = 1000000ul << exponent;
+                twice = (magnitude - quotient * divisor) << 1;
+                return quotient;
+            }
+
+            var scaled = magnitude << -exponent;
+            quotient = scaled / 1000000ul;
+            divisor = 1000000ul;
+            twice = (scaled - quotient * 1000000ul) << 1;
+            return quotient;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static int Length(ulong value)
+        {
+            var length = 1;
+            if (value >= 1ul << 32)
+            {
+                value >>= 32;
+                length += 32;
+            }
+
+            if (value >= 1ul << 16)
+            {
+                value >>= 16;
+                length += 16;
+            }
+
+            if (value >= 1ul << 8)
+            {
+                value >>= 8;
+                length += 8;
+            }
+
+            if (value >= 1ul << 4)
+            {
+                value >>= 4;
+                length += 4;
+            }
+
+            if (value >= 1ul << 2)
+            {
+                value >>= 2;
+                length += 2;
+            }
+
+            return value >= 2ul ? length + 1 : length;
+        }
+    }
+}

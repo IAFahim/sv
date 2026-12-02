@@ -253,6 +253,84 @@ namespace Sv.Columns
         public string Timeline { get; }
     }
 
+    public sealed class ParamAnchor
+    {
+        public ParamAnchor(string name, string lane, string? pack = null)
+        {
+            Name = name;
+            Lane = lane;
+            Pack = pack;
+        }
+
+        public string Name { get; }
+
+        public string Lane { get; }
+
+        public string? Pack { get; }
+    }
+
+    public sealed class ParamTerm
+    {
+        public ParamTerm(string from, string times)
+        {
+            From = from;
+            Times = times;
+        }
+
+        public string From { get; }
+
+        public string Times { get; }
+    }
+
+    public sealed class ParamSource
+    {
+        public ParamSource(string param, string template)
+        {
+            Param = param;
+            Template = template;
+        }
+
+        public string Param { get; }
+
+        public string Template { get; }
+
+        public List<ParamTerm> Terms { get; } = new List<ParamTerm>();
+
+        public string? Add { get; set; }
+
+        public string? Min { get; set; }
+
+        public string? Max { get; set; }
+
+        public Cond? When { get; set; }
+
+        public string? From { get; set; }
+
+        public int? AtLeast { get; set; }
+
+        public int? AtMost { get; set; }
+    }
+
+    public sealed class HudPercent
+    {
+        public HudPercent(string lane, string of)
+        {
+            Lane = lane;
+            Of = of;
+        }
+
+        public string Lane { get; }
+
+        public string Of { get; }
+    }
+
+    public sealed class HudSpec
+    {
+        public List<string> Lanes { get; } = new List<string>();
+
+        public List<HudPercent> Percent { get; } = new List<HudPercent>();
+    }
+
     public sealed class TimelineGlue
     {
         public List<string> Cards { get; } = new List<string>();
@@ -260,6 +338,12 @@ namespace Sv.Columns
         public List<TimelineOutbox> Outbox { get; } = new List<TimelineOutbox>();
 
         public List<TimelineStart> Starts { get; } = new List<TimelineStart>();
+
+        public List<ParamAnchor> Anchors { get; } = new List<ParamAnchor>();
+
+        public List<ParamSource> Params { get; } = new List<ParamSource>();
+
+        public HudSpec Hud { get; } = new HudSpec();
     }
 
     public sealed class ColumnPack

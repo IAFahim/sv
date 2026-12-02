@@ -32,6 +32,7 @@ namespace Sv.Pack
                     case "pack": return PackCommand(new Arguments(args));
                     case "run": return RunCommand(new Arguments(args));
                     case "trace": return TraceCommand(new Arguments(args));
+                    case "params": return ParamsCommand(new Arguments(args));
                     default: return Help();
                 }
             }
@@ -59,6 +60,7 @@ namespace Sv.Pack
             Console.Error.WriteLine("  sv pack <pack.json> --glue tl [--host unity] [--out <dir>] [--namespace <ns>]   (v4 column pack: tl glue only)");
             Console.Error.WriteLine("  sv run <pack> <scenario|folder> [--host reference|compiled] [--kernels <dll>] [--workers <n>] [--parts <n>] [--policy shared|dense]");
             Console.Error.WriteLine("  sv trace <pack> <scenario> [--entity <name>] [--frame <n>]");
+            Console.Error.WriteLine("  sv params dump <pack.json> [--set Lane=v,Lane=v] [--int param,param]   (v4 column pack: one entity per template)");
             return Usage;
         }
 
@@ -180,6 +182,40 @@ namespace Sv.Pack
             Console.Out.WriteLine("sv pack: " + folder + " -> " + output + ", " + (files.Count + 1).ToString(CultureInfo.InvariantCulture)
                 + " files, " + written.ToString(CultureInfo.InvariantCulture) + " written, PackHash " + ScenarioRunner.Hex(plan.Hash));
             return Ok;
+        }
+
+        static int ParamsCommand(Arguments arguments)
+        {
+            var file = arguments.Positional(2);
+            if (arguments.Positional(1) != "dump" || file == null || !ColumnsGlue.IsColumnPack(file))
+            {
+                return Help();
+            }
+
+            try
+            {
+                Console.Out.Write(ColumnsGlue.DumpParams(File.ReadAllText(file), arguments.Option("--set"), arguments.Option("--int")));
+                return Ok;
+            }
+            catch (Sv.Columns.PackException error)
+            {
+                foreach (var problem in error.Problems)
+                {
+                    Console.Error.WriteLine(file + "(0): error SV0902: " + problem);
+                }
+
+                return Failed;
+            }
+            catch (ArgumentException error)
+            {
+                Console.Error.WriteLine("sv params: " + error.Message);
+                return Usage;
+            }
+            catch (KeyNotFoundException error)
+            {
+                Console.Error.WriteLine("sv params: " + error.Message);
+                return Usage;
+            }
         }
 
         static int ColumnPackCommand(string file, string output, string rootNamespace, bool unity, bool glue)

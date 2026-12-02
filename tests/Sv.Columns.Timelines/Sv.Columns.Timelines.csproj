@@ -35,6 +35,10 @@
     <Compile Remove="**/*.cs" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TlPresent)' == 'true' and !Exists('$(TlRoot)/src/Tl.Core/Params.cs')">
+    <Compile Remove="WeaveRollbackTests.cs" />
+  </ItemGroup>
+
   <Import Project="$(TlRoot)/src/Tl.Gen.CSharp/build/Tl.Gen.CSharp.targets" Condition="'$(TlPresent)' == 'true'" />
 
 </Project>

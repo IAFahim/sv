@@ -43,6 +43,11 @@ namespace Sv.Columns.Bench
             }
 
             using var workers = new Workers(threads);
+            if (mode == "params")
+            {
+                return RunParams(Arg(args, 1, 1_000_000), Arg(args, 3, 4), Arg(args, 4, 200), workers);
+            }
+
             if (mode == "ops" || mode == "all")
             {
                 failures += Run("ops", Arg(args, 1, 20_000), Arg(args, 2, 500), 0, threads, frames, workers);
@@ -236,6 +241,96 @@ namespace Sv.Columns.Bench
                 entities, ops, records, lanes, history, threads, world.KernelPath, plainStep, keptStep, keptStep - plainStep, checkpointBytes, logBytes,
                 Median(rewinds), line, allocated, exact ? "bit-identical" : "DIFFERENT"));
             return exact && allocated == 0 ? 0 : 1;
+        }
+
+        const string ParamPack = @"{ ""lanes"": [ { ""name"": ""Dexterity"", ""default"": 10 }, { ""name"": ""ArmorBonus"", ""default"": 0 }, { ""name"": ""Weight"", ""default"": 0 }, { ""name"": ""Health"", ""default"": 100 }, { ""name"": ""MaxHealth"", ""default"": 100 }, { ""name"": ""Flag"", ""default"": 0 } ], ""channels"": [""Hit""], ""templates"": [ { ""name"": ""t0"" } ], ""timelines"": { ""params"": { ""jump"": { ""*"": { ""terms"": [ [""self.Dexterity"", ""0.1""], [""self.ArmorBonus"", ""1""], [""self.Weight"", ""-0.5""] ], ""add"": ""2"", ""clamp"": [""1"", ""12""] } }, ""speed"": { ""*"": { ""terms"": [ [""self.Dexterity"", ""0.035""], [""self.Weight"", ""-0.125""] ], ""add"": ""4.5"" } }, ""charges"": { ""*"": { ""terms"": [ [""self.ArmorBonus"", ""0.5""] ], ""add"": ""1"", ""clamp"": [""0"", ""9""] } }, ""low"": { ""*"": { ""when"": ""Health < 30% of MaxHealth and Flag == 1"" } } } } } ";
+
+        sealed class ParamRun
+        {
+            public ParamResolver Resolver = null!;
+            public ColumnView View;
+            public int Chunks;
+            public int Parts;
+        }
+
+        static int RunParams(int entities, int threads, int frames, Workers workers)
+        {
+            using var pack = PackJson.Read(ParamPack).Compile();
+            var capacity = (entities + Law.Rows - 1) / Law.Rows * Law.Rows;
+            using var world = new ColumnWorld(pack, capacity);
+            var kinds = new[] { ParamKind.Float, ParamKind.Float, ParamKind.Int, ParamKind.Bool };
+            using var resolver = new ParamResolver(pack, kinds, capacity);
+            var seed = 12345u;
+            int Next(int below) { seed = seed * 1664525u + 1013904223u; return (int)((seed >> 8) % (uint)below); }
+            for (var i = 0; i < entities; i++)
+            {
+                var slot = world.Spawn(0);
+                world.Set(slot, 0, Next(200));
+                world.Set(slot, 1, Next(8));
+                world.Set(slot, 2, Next(40));
+                world.Set(slot, 3, Next(101));
+                world.Set(slot, 5, Next(2));
+            }
+
+            var values = (int*)NativeMemory.AlignedAlloc((nuint)capacity * (nuint)resolver.Stride * 4, 64);
+            try
+            {
+                resolver.Bind(values, resolver.Stride);
+                var run = new ParamRun { Resolver = resolver, View = world.View, Chunks = world.View.ChunkCount, Parts = threads };
+                var handle = GCHandle.Alloc(run);
+                try
+                {
+                    var state = (void*)GCHandle.ToIntPtr(handle);
+                    var changed = new double[frames];
+                    var still = new double[frames];
+                    var single = new double[frames];
+                    var clock = new Stopwatch();
+                    for (var f = 0; f < frames; f++)
+                    {
+                        resolver.Invalidate();
+                        clock.Restart();
+                        workers.Run(&ResolveParams, state, threads);
+                        changed[f] = clock.Elapsed.TotalMilliseconds;
+                        clock.Restart();
+                        workers.Run(&ResolveParams, state, threads);
+                        still[f] = clock.Elapsed.TotalMilliseconds;
+                        resolver.Invalidate();
+                        clock.Restart();
+                        resolver.Resolve(world.View, default);
+                        single[f] = clock.Elapsed.TotalMilliseconds;
+                    }
+
+                    var reference = new ReferenceParams(pack, kinds);
+                    var wrong = 0;
+                    for (var slot = 0; slot < entities; slot += 997)
+                    {
+                        for (var p = 0; p < kinds.Length; p++)
+                        {
+                            wrong += reference.Value(world.View, null, slot, p) == values[(long)slot * resolver.Stride + p] ? 0 : 1;
+                        }
+                    }
+
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "params {0} entities x 4: all chunks changed {1:F3} ms on {2} workers (p90 {3:F3}), unchanged {4:F3} ms, 1 worker {5:F3} ms, reference mismatches {6}",
+                        entities, Median(changed), threads, Percentile(changed, 90), Median(still), Median(single), wrong));
+                    return wrong == 0 ? 0 : 1;
+                }
+                finally
+                {
+                    handle.Free();
+                }
+            }
+            finally
+            {
+                NativeMemory.AlignedFree(values);
+            }
+        }
+
+        static void ResolveParams(void* state, int part)
+        {
+            var run = (ParamRun)GCHandle.FromIntPtr((IntPtr)state).Target!;
+            WorkRange.Of(run.Chunks, part, run.Parts, out var from, out var to);
+            run.Resolver.Resolve(run.View, default, from, to - from);
         }
 
         static int[] OnePerChunk(int[] slots)

@@ -24,6 +24,15 @@ namespace Sv.Columns
 
         public int TemplateOf(int slot) => IsAlive(slot) ? ((int*)ChunkTemplates)[slot >> 6] : -1;
 
+        public int ChunkCount => (SlotCount + Law.Rows - 1) / Law.Rows;
+
+        public ulong ChunkAlive(int chunk) => (uint)chunk < (uint)ChunkCount ? ((ulong*)AliveWords)[chunk] : 0ul;
+
+        public int ChunkTemplate(int chunk) => ChunkAlive(chunk) != 0 ? ((int*)ChunkTemplates)[chunk] : -1;
+
+        public int* ChunkLane(int chunk, int lane) =>
+            (uint)chunk < (uint)ChunkCount && (uint)lane < (uint)LaneCount ? (int*)LaneData + (long)chunk * ChunkInts + lane * Law.Rows : null;
+
         public int Get(int slot, int lane) =>
             IsAlive(slot) && (uint)lane < (uint)LaneCount ? ((int*)LaneData)[(long)(slot >> 6) * ChunkInts + lane * Law.Rows + (slot & 63)] : 0;
 

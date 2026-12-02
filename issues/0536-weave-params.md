@@ -1,0 +1,38 @@
+# 0536 Weave params: pack sources, resolve kernel and coupled rollback (P2)
+
+Status: open
+
+Found by: the owner's weave params request, 2026-12-02. Plan: `docs/consult/PLAN-weave-params.md` (P2). tl side: IAFahim/tl#692, PR IAFahim/tl#694.
+
+## What was missing
+A tl clip field can be chained to a param (tl#694), but nothing in sv computed the value.
+
+## Done (P2, .NET)
+- Pack JSON `timelines.anchors`, `timelines.params` and `timelines.hud`: read by `PackJson`, checked by name in `PackCompiler.Params.cs`, kept in `CompiledPack.Params` (`ParamSources`). The compiled sv world does not change (params use their own atom list).
+- Sources per template (`"*"` = every template): a number (up to 4 `self.Lane` or `anchor.Lane` x decimal terms, `add`, `clamp` or `min`/`max`), a condition (`when`, the v4 grammar, own lanes), or a compare (`from` + `atLeast`/`atMost`, one lane, own or anchored).
+- Decimals have at most 6 places, coefficients are within ±1000, add and clamp within ±1e9. The compiler proves the int64 sum cannot overflow.
+- `ParamKernel.ResolveChunk` (Burst-shaped, unmanaged tables) and `ParamResolver` (builds tables, layout per template, checks each param's kind against its source, warns on int saturation, owns the change-skip snapshots).
+  - Float: correctly rounded float of the exact decimal, ties to even, integer-only.
+  - Int: half to even, saturating.
+  - Bool: 0 or 1.
+  - Change-skip compares a chunk's source lanes, alive word and template with a snapshot. It compares values, so it stays right after a rollback. Chunks with anchored sources are never skipped.
+- `ReferenceParams` (BigInteger, walks the `Cond` tree, float by exact distance to neighbours) and `sv params dump <pack.json> [--set Lane=v,..] [--int p,..]`.
+- `ColumnView.ChunkCount`, `ChunkAlive`, `ChunkTemplate`, `ChunkLane` (read-only use).
+- Tests: `tests/Sv.Columns.Tests/ParamTests.cs` (27), `tests/Sv.Columns.Timelines/WeaveRollbackTests.cs` (3, compiled only when the tl checkout has `src/Tl.Core/Params.cs`: run with `TL_ROOT=<tl with #694>`).
+  - Negative controls, each turns a test red: skip ignores lanes, anchored chunks skipped, float ties away from even, int ties away from even, no tl restore on rollback, no resolve.
+
+## Coupled rollback (plan section 7)
+`Weave` in `WeaveRollbackTests.cs` is the host protocol: save the tl `PlaybackImage` at each frame start; to roll back, `World.Rewind(f)` + `players.Restore(image f)`, then step coupled (inputs, resolve, tl tick, kinds, outbox, sv frame), regenerating tl-origin records. The rolled-back run equals a fresh run cell for cell and digest for digest. sv-only `Resimulate()` after the same edit gives a different digest (it replays stale tl records).
+
+## G3 (not met on .NET)
+`Sv.Columns.Bench params 1000000 0 4 200`: 1M entities x 4 params (2 float, 1 int, 1 bool), 4 workers, on a loaded machine (load average 10):
+- all chunks changed: 13 to 17 ms; 1 worker: 37 to 41 ms
+- unchanged: 1.1 to 1.4 ms
+- reference mismatches: 0
+
+Instructions per entity per resolve (`perf stat -e instructions:u`, load-proof): float with 3 terms 127, bool `when` with 2 atoms 95, int with 1 term 66, int add only 58; unchanged: 17 for 3 source lanes, 7 for 1. Exact rounding is most of it; the 0.5 ms target assumed a SIMD-cheap conversion. Unchanged chunks cost a read of their source lanes, not 0: commit marks from the sv frame would make that 0 and are not built.
+
+## Still open
+- G3 in Unity with Burst (P3), and commit marks for a zero-cost skip.
+- `.meta` files for the new `packages/com.sv.columns` sources: written by Unity in `eng/unity-columns-ci.sh` (P3), never by hand.
+- The optional 16-sample `curve` and the v3 reader (P6) are not built.

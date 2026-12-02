@@ -30,7 +30,7 @@ namespace Sv.Columns
         public const string EnteredLane = "@entered";
     }
 
-    internal static unsafe class PackCompiler
+    internal static unsafe partial class PackCompiler
     {
         public static CompiledPack Compile(ColumnPack pack)
         {
@@ -46,7 +46,7 @@ namespace Sv.Columns
             }
         }
 
-        sealed class Scope
+        sealed partial class Scope
         {
             readonly ColumnPack pack;
             readonly List<string> problems = new List<string>();
@@ -228,6 +228,7 @@ namespace Sv.Columns
                 }
 
                 CheckTimelines();
+                CheckParams();
                 return problems.Count == 0;
             }
 
@@ -761,7 +762,7 @@ namespace Sv.Columns
                     into->TimesLaneCount = build.TimesLanes.Count;
                 }
 
-                return new CompiledPack(pack, tables, Names(lanes), Names(channels), Names(kinds), Names(events), Names(templates), Names(cards));
+                return new CompiledPack(pack, tables, Names(lanes), Names(channels), Names(kinds), Names(events), Names(templates), Names(cards)) { Params = paramSources };
             }
 
             static string[] Names(Dictionary<string, int> map)

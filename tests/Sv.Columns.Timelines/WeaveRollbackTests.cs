@@ -1,0 +1,294 @@
+using System.Runtime.InteropServices;
+using Sv.Columns.Timelines.Glue;
+using Tl;
+using Tl.Gen.Tlb;
+using Xunit;
+
+namespace Sv.Columns.Timelines
+{
+    public readonly record struct Command(int Frame, int Who, string What, int Value);
+
+    public sealed unsafe class Weave : IDisposable
+    {
+        public const int Capacity = 1024;
+        public const int Ring = 64;
+        public const int BurnDefault = 20;
+        public const int MendDefault = 15;
+
+        static byte[]? library;
+
+        readonly TimelineWorld timelines;
+        readonly PlaybackTable players;
+        readonly KindStore kinds;
+        readonly ParamTable table;
+        readonly int[] layoutOfTemplate;
+        readonly PlaybackImage[] images = new PlaybackImage[Ring];
+        readonly PoisonCard[] cards;
+        readonly FireOut[] fire;
+        readonly HealingOut[] healing;
+        readonly List<Command> script;
+
+        public Weave(List<Command> script)
+        {
+            this.script = script;
+            var spec = PackJson.Read(Rig.PackText());
+            var burn = new ParamSource("burn", "*") { Add = "2", Min = "0", Max = "40" };
+            burn.Terms.Add(new ParamTerm("self.Health", "0.05"));
+            var mend = new ParamSource("mend", "*") { Add = "5" };
+            mend.Terms.Add(new ParamTerm("self.RegenRate", "1.5"));
+            spec.Timelines.Params.Add(burn);
+            spec.Timelines.Params.Add(mend);
+            Pack = spec.Compile();
+            World = new ColumnWorld(Pack, Capacity, 1, 1, KernelChoice.Best, Ring);
+            timelines = new TimelineWorld(Library());
+            players = new PlaybackTable(Capacity);
+            kinds = new KindStore(timelines, players);
+            Requests = new TimelineRequests(timelines, Pack);
+            var paramKinds = Pack.Params.Names.Select(n => (ParamKind)(byte)timelines.ParamTypeOf(timelines.ParamOf(n))).ToArray();
+            Resolver = new ParamResolver(Pack, paramKinds, Capacity);
+            table = new ParamTable(timelines.ParamCount, Resolver.Stride, Capacity);
+            players.Params = table.Rows;
+            layoutOfTemplate = new int[Pack.TemplateNames.Count];
+            for (var t = 0; t < layoutOfTemplate.Length; t++)
+            {
+                var ids = Resolver.LayoutOf(t).Select(p => (ushort)timelines.ParamOf(Pack.Params.Names[p])).ToArray();
+                layoutOfTemplate[t] = table.AddLayout(ids);
+            }
+
+            Resolver.Bind(table.ValuesOf(0), Resolver.Stride);
+            for (var i = 0; i < Ring; i++)
+            {
+                images[i] = new PlaybackImage();
+            }
+
+            cards = GC.AllocateArray<PoisonCard>(Capacity, true);
+            fire = GC.AllocateArray<FireOut>(Capacity, true);
+            healing = GC.AllocateArray<HealingOut>(Capacity, true);
+        }
+
+        public CompiledPack Pack { get; }
+
+        public ColumnWorld World { get; }
+
+        public ParamResolver Resolver { get; }
+
+        public TimelineRequests Requests { get; }
+
+        public List<Cell> Cells { get; } = new List<Cell>();
+
+        public List<ulong> Digests { get; } = new List<ulong>();
+
+        public int Frame { get; private set; }
+
+        public int Spawn(string template)
+        {
+            var slot = World.Spawn(Pack.Template(template));
+            table.SetLayout(slot, layoutOfTemplate[Pack.Template(template)]);
+            return slot;
+        }
+
+        public int ValueOf(int slot, string param) => table.ValuesOf(slot)[Resolver.LayoutOf(World.View.TemplateOf(slot)).ToList().IndexOf(Pack.Params.IndexOf(param))];
+
+        public void Step()
+        {
+            players.Save(images[Frame % Ring]);
+            foreach (var command in script.Where(c => c.Frame == Frame))
+            {
+                if (command.What.StartsWith("start ", StringComparison.Ordinal))
+                {
+                    players.Start(command.Who, timelines.Find(command.What.Substring(6)));
+                }
+                else
+                {
+                    World.Set(command.Who, Pack.Lane(command.What), command.Value);
+                }
+            }
+
+            Resolver.Resolve(World.View, default);
+            timelines.Tick(players, true);
+            new Tl.Generated.TlAuto_Sv_Columns_Timelines { C0_PoisonCard = cards, C1_FireOut = fire, C2_HealingOut = healing }.Run(timelines, players, true);
+            Drain(MemoryMarshal.Cast<PoisonCard, int>(cards.AsSpan()), Rig.Card);
+            Drain(MemoryMarshal.Cast<FireOut, int>(fire.AsSpan()), Rig.Fire);
+            Drain(MemoryMarshal.Cast<HealingOut, int>(healing.AsSpan()), Rig.Healing);
+            World.Step();
+            Requests.Apply(players, World);
+            Digests.Add(World.Digest());
+            Frame++;
+        }
+
+        public void RollBack(int frame, List<Command> corrected)
+        {
+            World.Rewind(frame);
+            players.Restore(images[frame % Ring]);
+            Cells.RemoveAll(c => c.Frame >= frame);
+            Digests.RemoveRange(frame, Digests.Count - frame);
+            script.Clear();
+            script.AddRange(corrected);
+            Frame = frame;
+        }
+
+        void Drain(Span<int> values, string column)
+        {
+            for (var slot = 0; slot < values.Length; slot++)
+            {
+                if (values[slot] == 0)
+                {
+                    continue;
+                }
+
+                var cell = new Cell(Frame, slot, column, values[slot]);
+                Cells.Add(cell);
+                Rig.Apply(World, Pack, cell);
+                values[slot] = 0;
+            }
+        }
+
+        static byte[] Bytes<T>(T value) where T : unmanaged => MemoryMarshal.AsBytes(new Span<T>(ref value)).ToArray();
+
+        static TypedTrack Track<T>(uint start, uint end, T clip) where T : unmanaged
+        {
+            var track = new TypedTrack { Type = typeof(TlNoSettings<T>) };
+            track.Clips.Add(new TypedClip { Type = typeof(T), Start = start, End = end, Data = Bytes(clip) });
+            return track;
+        }
+
+        public static byte[] Library()
+        {
+            if (library != null)
+            {
+                return library;
+            }
+
+            var made = new List<(TypedTimeline Timeline, string? Param)>
+            {
+                (new TypedTimeline { Name = TimelineCells.Burn, Duration = 4, Tracks = { Track(0u, 4u, new FireClip { Amount = BurnDefault }) } }, "burn"),
+                (new TypedTimeline { Name = TimelineCells.Mend, Duration = 3, Tracks = { Track(0u, 3u, new HealingClip { Amount = MendDefault }) } }, "mend"),
+                (new TypedTimeline { Name = TimelineCells.Poison, Duration = 4, Tracks = { Track(0u, 4u, new PoisonCardClip { Level = TimelineCells.PoisonLevel }) } }, null),
+            };
+            var manifest = LibraryBake.Manifest(made.Select(static t => t.Timeline.Name!).ToList(), new List<string>(), 60);
+            var kindInputs = LibraryBake.Kinds(new[] { typeof(PoisonCardClip).Assembly });
+            var parts = new List<LibraryPart>();
+            foreach (var (timeline, param) in made)
+            {
+                var tlb = LibraryBake.BakeTyped(timeline, manifest);
+                parts.Add(new LibraryPart
+                {
+                    Name = timeline.Name!,
+                    Tlb = tlb,
+                    Kinds = LibraryBake.KindPayload(timeline.Name!, tlb, kindInputs),
+                    Next = (ushort)LibraryAssembler.NextOf(tlb),
+                    Params = param == null ? null : new[] { new LibraryParam { Name = param, Track = 0, ClipStart = 0, FieldOffset = 0, Width = 4 } },
+                });
+            }
+
+            var settings = LibrarySettings.Default;
+            settings.Params = new[] { new LibraryParamDecl { Name = "burn", Type = ParamType.Int }, new LibraryParamDecl { Name = "mend", Type = ParamType.Int } };
+            library = LibraryAssembler.Assemble(parts, 60, settings);
+            return library;
+        }
+
+        public void Dispose()
+        {
+            foreach (var image in images)
+            {
+                image.Dispose();
+            }
+
+            players.Dispose();
+            table.Dispose();
+            Resolver.Dispose();
+            World.Dispose();
+            Pack.Dispose();
+        }
+    }
+
+    public sealed class WeaveRollbackTests
+    {
+        const int Frames = 26;
+        const int Late = 16;
+        const int Back = 4;
+
+        static List<Command> Script(bool corrected)
+        {
+            var script = new List<Command>
+            {
+                new Command(0, 0, "Aim", 2),
+                new Command(0, 1, "Aim", 1),
+                new Command(1, 0, "start burn", 0),
+                new Command(2, 1, "start burn", 0),
+                new Command(6, 1, "RegenRate", corrected ? 9 : 3),
+                new Command(8, 1, "start mend", 0),
+                new Command(9, 0, "start burn", 0),
+                new Command(13, 1, "start burn", 0),
+                new Command(18, 0, "start burn", 0),
+                new Command(19, 1, "start mend", 0),
+            };
+            if (corrected)
+            {
+                script.Add(new Command(5, 0, "Health", 60));
+            }
+
+            return script;
+        }
+
+        static Weave Fresh(bool corrected, int frames)
+        {
+            var weave = new Weave(Script(corrected));
+            Assert.Equal(0, weave.Spawn("dummy"));
+            Assert.Equal(1, weave.Spawn("dummy"));
+            while (weave.Frame < frames)
+            {
+                weave.Step();
+            }
+
+            return weave;
+        }
+
+        [Fact]
+        public void Params_reach_the_clip_and_follow_the_entity()
+        {
+            using var weave = Fresh(true, 3);
+            Assert.Equal(7, weave.ValueOf(0, "burn"));
+            Assert.Equal(5, weave.ValueOf(1, "mend"));
+            Assert.Contains(new Cell(1, 0, Rig.Fire, 7), weave.Cells);
+            Assert.Contains(new Cell(2, 1, Rig.Fire, 7), weave.Cells);
+            Assert.Contains(new Cell(2, 0, Rig.Fire, 7), weave.Cells);
+        }
+
+        [Fact]
+        public void A_coupled_rollback_equals_a_fresh_coupled_run()
+        {
+            using var fresh = Fresh(true, Frames);
+            using var rolled = Fresh(false, Late);
+            Assert.NotEqual(fresh.Digests.Take(Late), rolled.Digests);
+            rolled.RollBack(Back, Script(true));
+            while (rolled.Frame < Frames)
+            {
+                rolled.Step();
+            }
+
+            Assert.Equal(fresh.Cells, rolled.Cells);
+            Assert.Equal(fresh.Digests, rolled.Digests);
+        }
+
+        [Fact]
+        public void Resimulating_sv_alone_replays_stale_timeline_records()
+        {
+            using var fresh = Fresh(true, Late);
+            using var naive = Fresh(false, Late);
+            var inputs = naive.World.Inputs(6);
+            for (var i = 0; i < inputs.ActionCount; i++)
+            {
+                if (inputs.Action(i).Kind == ColumnActionKind.Set && inputs.Action(i).Lane == naive.Pack.Lane("RegenRate"))
+                {
+                    inputs.ReplaceAction(i, ColumnAction.Set(1, naive.Pack.Lane("RegenRate"), 9));
+                }
+            }
+
+            naive.World.Inputs(5).AddAction(ColumnAction.Set(0, naive.Pack.Lane("Health"), 60));
+            naive.World.Resimulate();
+            Assert.True(naive.World.Get(0, naive.Pack.Lane("Health")) > 0 && naive.World.Get(1, naive.Pack.Lane("Health")) > 0);
+            Assert.NotEqual(fresh.World.Digest(), naive.World.Digest());
+        }
+    }
+}

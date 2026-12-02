@@ -39,6 +39,8 @@ namespace Sv.Columns
 
         public ColumnPack Source { get; }
 
+        public ParamSources Params { get; internal set; } = ParamSources.Empty;
+
         internal bool IsDisposed => tables == null;
 
         public PackTables* Tables => tables != null ? tables : throw new ObjectDisposedException(nameof(CompiledPack));

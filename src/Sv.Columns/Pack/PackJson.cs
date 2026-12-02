@@ -108,7 +108,7 @@ namespace Sv.Columns
                 return;
             }
 
-            Known(timelines, "pack.timelines", problems, "cards", "outbox", "starts");
+            Known(timelines, "pack.timelines", problems, "cards", "outbox", "starts", "anchors", "params", "hud");
             glue.Cards.AddRange(Names(timelines, "cards", "pack.timelines", problems));
             foreach (var (item, where) in Items(timelines, "outbox", "pack.timelines", problems))
             {
@@ -129,6 +129,144 @@ namespace Sv.Columns
                     glue.Starts.Add(new TimelineStart(Text(start, "event", where, problems) ?? string.Empty, Text(start, "timeline", where, problems) ?? string.Empty));
                 }
             }
+
+            Anchors(timelines, glue, problems);
+            Params(timelines, glue, problems);
+            Hud(timelines, glue, problems);
+        }
+
+        static void Anchors(List<KeyValuePair<string, object?>> timelines, TimelineGlue glue, List<string> problems)
+        {
+            if (Field(timelines, "anchors") == null)
+            {
+                return;
+            }
+
+            var anchors = Object(Field(timelines, "anchors"), "pack.timelines.anchors", problems);
+            foreach (var pair in anchors ?? new List<KeyValuePair<string, object?>>())
+            {
+                var where = "pack.timelines.anchors." + pair.Key;
+                var anchor = Object(pair.Value, where, problems);
+                if (anchor != null)
+                {
+                    Known(anchor, where, problems, "lane", "pack");
+                    glue.Anchors.Add(new ParamAnchor(pair.Key, Text(anchor, "lane", where, problems) ?? string.Empty, Field(anchor, "pack") != null ? Text(anchor, "pack", where, problems) : null));
+                }
+            }
+        }
+
+        static void Params(List<KeyValuePair<string, object?>> timelines, TimelineGlue glue, List<string> problems)
+        {
+            if (Field(timelines, "params") == null)
+            {
+                return;
+            }
+
+            var paramsByName = Object(Field(timelines, "params"), "pack.timelines.params", problems);
+            foreach (var param in paramsByName ?? new List<KeyValuePair<string, object?>>())
+            {
+                var rows = Object(param.Value, "pack.timelines.params." + param.Key, problems);
+                foreach (var row in rows ?? new List<KeyValuePair<string, object?>>())
+                {
+                    var where = "pack.timelines.params." + param.Key + "." + row.Key;
+                    var body = Object(row.Value, where, problems);
+                    if (body == null)
+                    {
+                        continue;
+                    }
+
+                    Known(body, where, problems, "terms", "add", "clamp", "min", "max", "when", "from", "atLeast", "atMost");
+                    var source = new ParamSource(param.Key, row.Key)
+                    {
+                        Add = Decimal(body, "add", where, problems),
+                        Min = Decimal(body, "min", where, problems),
+                        Max = Decimal(body, "max", where, problems),
+                        When = When(body, "when", where, problems),
+                        From = Field(body, "from") != null ? Text(body, "from", where, problems) : null,
+                        AtLeast = Int(body, "atLeast", where, problems),
+                        AtMost = Int(body, "atMost", where, problems),
+                    };
+                    foreach (var (item, at) in Items(body, "clamp", where, problems))
+                    {
+                        if (source.Min == null)
+                        {
+                            source.Min = DecimalOf(item, at, problems);
+                        }
+                        else if (source.Max == null)
+                        {
+                            source.Max = DecimalOf(item, at, problems);
+                        }
+                        else
+                        {
+                            problems.Add(at + ": clamp is [low, high]");
+                        }
+                    }
+
+                    foreach (var (item, at) in Items(body, "terms", where, problems))
+                    {
+                        if (item is List<object?> term && term.Count == 2 && term[0] is string from)
+                        {
+                            source.Terms.Add(new ParamTerm(from, DecimalOf(term[1], at + "[1]", problems) ?? "0"));
+                        }
+                        else
+                        {
+                            problems.Add(at + ": a term is [\"self.Lane\" or \"anchor.Lane\", \"decimal\"]");
+                        }
+                    }
+
+                    glue.Params.Add(source);
+                }
+            }
+        }
+
+        static void Hud(List<KeyValuePair<string, object?>> timelines, TimelineGlue glue, List<string> problems)
+        {
+            if (Field(timelines, "hud") == null)
+            {
+                return;
+            }
+
+            var hud = Object(Field(timelines, "hud"), "pack.timelines.hud", problems);
+            if (hud == null)
+            {
+                return;
+            }
+
+            Known(hud, "pack.timelines.hud", problems, "lanes", "percent");
+            glue.Hud.Lanes.AddRange(Names(hud, "lanes", "pack.timelines.hud", problems));
+            foreach (var (item, at) in Items(hud, "percent", "pack.timelines.hud", problems))
+            {
+                if (item is List<object?> pair && pair.Count == 2 && pair[0] is string lane && pair[1] is string of)
+                {
+                    glue.Hud.Percent.Add(new HudPercent(lane, of));
+                }
+                else
+                {
+                    problems.Add(at + ": a percent is [\"Lane\", \"OfLane\"]");
+                }
+            }
+        }
+
+        static string? Decimal(List<KeyValuePair<string, object?>> owner, string key, string where, List<string> problems)
+        {
+            var value = Field(owner, key);
+            return value == null ? null : DecimalOf(value, where + "." + key, problems);
+        }
+
+        static string? DecimalOf(object? value, string where, List<string> problems)
+        {
+            if (value is string text)
+            {
+                return text;
+            }
+
+            if (value is long whole)
+            {
+                return whole.ToString(CultureInfo.InvariantCulture);
+            }
+
+            problems.Add(where + ": expected a decimal such as \"0.25\"");
+            return null;
         }
 
         static RuleSpec? Rule(object? item, string where, List<string> problems)
