@@ -351,23 +351,27 @@ namespace Sv.Columns.Entities.TlTests
                 resolver.Bind(table.ValuesOf(0), resolver.Stride);
                 var job = new ColumnsWeaveJob { Run = resolver.Run, View = world.View, Header = table.Rows.Header, LayoutOfTemplate = layoutOfTemplate, SeenAlive = seenAlive, SeenTemplate = seenTemplate, Chunks = chunks };
                 Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = Math.Min(4, Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount);
-                for (var warm = 0; warm < 10; warm++)
+                var warmed = System.Diagnostics.Stopwatch.StartNew();
+                for (var warm = 0; warm < 10 || warmed.ElapsedMilliseconds < 3000; warm++)
                 {
                     Unity.Jobs.IJobParallelForExtensions.Schedule(job, chunks, 16).Complete();
                 }
 
                 var run = resolver.Run;
-                string Timed(bool changed)
+                string Median(double[] times)
+                {
+                    Array.Sort(times);
+                    return "median " + times[times.Length / 2].ToString("F3") + " ms, min " + times[0].ToString("F3") + " ms, p90 " + times[times.Length * 9 / 10].ToString("F3") + " ms";
+                }
+
+                string Timed(int everyNth)
                 {
                     var times = new double[60];
                     for (var at = 0; at < times.Length; at++)
                     {
-                        if (changed)
+                        for (var c = 0; everyNth > 0 && c < chunks; c += everyNth)
                         {
-                            for (var c = 0; c < chunks; c++)
-                            {
-                                run.Snapshots[(long)c * run.Tables->SnapshotInts] = 0;
-                            }
+                            run.Snapshots[(long)c * run.Tables->SnapshotInts] = 0;
                         }
 
                         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -375,13 +379,45 @@ namespace Sv.Columns.Entities.TlTests
                         times[at] = clock.Elapsed.TotalMilliseconds;
                     }
 
-                    Array.Sort(times);
-                    return "median " + times[times.Length / 2].ToString("F3") + " ms, min " + times[0].ToString("F3") + " ms, p90 " + times[times.Length * 9 / 10].ToString("F3") + " ms";
+                    return Median(times);
                 }
 
-                var unchanged = Timed(false);
-                var changed = Timed(true);
-                Debug.Log("SVCOLUMNS G3 weave resolve, " + count + " entities x " + names.Length + " params, " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers, Burst " + BurstCompiler.IsEnabled + ": every chunk changed " + changed + "; unchanged " + unchanged + " (gate 0.5 ms; CI runner, not a quiet machine)");
+                var unchanged = Timed(0);
+                var changed = Timed(1);
+                var tenth = Timed(10);
+                var source = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
+                var kept = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
+                var written = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * names.Length * 4, 64, Unity.Collections.Allocator.Persistent);
+                string floor;
+                try
+                {
+                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(source, (long)count * 4);
+                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(kept, (long)count * 4);
+                    var bytes = new G3FloorJob { Source = source, Kept = kept, Written = written, Params = names.Length };
+                    var warmedBytes = System.Diagnostics.Stopwatch.StartNew();
+                    for (var warm = 0; warm < 10 || warmedBytes.ElapsedMilliseconds < 3000; warm++)
+                    {
+                        Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
+                    }
+
+                    var times = new double[60];
+                    for (var at = 0; at < times.Length; at++)
+                    {
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
+                        times[at] = clock.Elapsed.TotalMilliseconds;
+                    }
+
+                    floor = Median(times);
+                }
+                finally
+                {
+                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(source, Unity.Collections.Allocator.Persistent);
+                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(kept, Unity.Collections.Allocator.Persistent);
+                    Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(written, Unity.Collections.Allocator.Persistent);
+                }
+
+                Debug.Log("SVCOLUMNS G3 weave resolve, " + count + " entities x " + names.Length + " params, " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers, Burst " + BurstCompiler.IsEnabled + ": every chunk changed " + changed + "; a tenth of chunks changed " + tenth + "; unchanged " + unchanged + "; memory floor (the bytes an all-changed resolve moves, no math) " + floor + " (gate 0.5 ms; CI runner, not a quiet machine)");
                 var layout = resolver.LayoutOf(template);
                 int SlotOf(string param)
                 {
@@ -525,6 +561,38 @@ namespace Sv.Columns.Entities.TlTests
             {
                 World.Dispose();
                 blobs.Dispose();
+            }
+        }
+    }
+
+    [BurstCompile(CompileSynchronously = true)]
+    unsafe struct G3FloorJob : Unity.Jobs.IJobParallelFor
+    {
+        [Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* Source;
+        [Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* Kept;
+        [Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* Written;
+        public int Params;
+
+        public void Execute(int chunk)
+        {
+            var first = (long)chunk * Law.Rows;
+            var source = Source + first;
+            var kept = Kept + first;
+            var written = Written + first * Params;
+            var differ = 0;
+            for (var row = 0; row < Law.Rows; row++)
+            {
+                differ |= source[row] ^ kept[row];
+                kept[row] = source[row];
+            }
+
+            for (var row = 0; row < Law.Rows; row++)
+            {
+                var value = source[row] + differ;
+                for (var p = 0; p < Params; p++)
+                {
+                    written[row * Params + p] = value;
+                }
             }
         }
     }
