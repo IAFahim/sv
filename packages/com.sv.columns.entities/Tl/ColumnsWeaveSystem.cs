@@ -46,7 +46,7 @@ namespace Sv.Columns.Entities.Timelines
 
         public ParamResolver Resolver => resolver;
 
-        public static ColumnsWeave Create(CompiledPack pack, int capacity, global::Tl.Unity.KindIndex library, List<string> problems)
+        public static ColumnsWeave? Create(CompiledPack pack, int capacity, global::Tl.Unity.KindIndex library, List<string> problems)
         {
             var names = pack.Params.Names;
             if (names.Count == 0)
@@ -258,7 +258,7 @@ namespace Sv.Columns.Entities.Timelines
         }
 
         ColumnsWeave WeaveOf(EntityManager manager) =>
-            (ColumnsWeave)GCHandle.FromIntPtr(manager.GetComponentData<ColumnsWeaveHandle>(weaves.GetSingletonEntity()).Value).Target;
+            (ColumnsWeave)GCHandle.FromIntPtr(manager.GetComponentData<ColumnsWeaveHandle>(weaves.GetSingletonEntity()).Value).Target!;
 
         bool Create(EntityManager manager, global::Tl.Unity.KindIndex library)
         {
