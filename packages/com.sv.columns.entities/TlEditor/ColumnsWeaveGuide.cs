@@ -82,7 +82,7 @@ namespace Sv.Columns.Entities.Timelines
         {
             scroll = EditorGUILayout.BeginScrollView(scroll);
             var any = false;
-            foreach (var world in Object.FindObjectsByType<ColumnsWorldAuthoring>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            foreach (var world in Object.FindObjectsByType<ColumnsWorldAuthoring>(FindObjectsInactive.Include))
             {
                 if (world.Pack == null)
                 {
@@ -170,7 +170,7 @@ namespace Sv.Columns.Entities.Timelines
         {
             var parts = new List<string>();
             var seen = new HashSet<TextAsset>();
-            foreach (var world in Object.FindObjectsByType<ColumnsWorldAuthoring>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            foreach (var world in Object.FindObjectsByType<ColumnsWorldAuthoring>(FindObjectsInactive.Include))
             {
                 if (world.Pack == null || !seen.Add(world.Pack))
                 {
