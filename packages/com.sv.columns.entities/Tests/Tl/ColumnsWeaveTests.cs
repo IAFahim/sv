@@ -251,8 +251,8 @@ namespace Sv.Columns.Entities.TlTests
                 Assert.AreEqual("amount", request.Suggested);
                 var guarded = ColumnsWeaveChain.WithSource(Pack(), "warded", ColumnsWeaveChain.Every, ColumnsWeaveChain.Condition("Health < 50 and Shield > 0"));
                 StringAssert.Contains("\"when\": \"Health < 50 and Shield > 0\"", guarded, "conditions keep < and > as typed");
-                StringAssert.Contains("needs a number source", ColumnsWeaveChain.Chain(request, pack, heat, ColumnsWeaveChain.Every, ColumnsWeaveChain.Condition("Health < 50")));
-                StringAssert.Contains("Nope", ColumnsWeaveChain.Chain(request, pack, heat, ColumnsWeaveChain.Every, ColumnsWeaveChain.Number("self.Nope", "1", "0")));
+                StringAssert.Contains("needs a number source", ColumnsWeaveChain.Chain(request, pack, heat, ColumnsWeaveChain.Every, ColumnsWeaveChain.Condition("Health < 50")) ?? "accepted");
+                StringAssert.Contains("Nope", ColumnsWeaveChain.Chain(request, pack, heat, ColumnsWeaveChain.Every, ColumnsWeaveChain.Number("self.Nope", "1", "0")) ?? "accepted");
                 Assert.AreEqual(Pack(), Disk(), "a refused chain writes nothing");
                 Assert.IsFalse(TlProjectSettings.instance.TryParamType(heat, out _));
 

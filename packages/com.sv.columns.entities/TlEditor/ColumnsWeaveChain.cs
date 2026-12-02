@@ -69,6 +69,18 @@ namespace Sv.Columns.Entities.Timelines
             return root.ToJsonString(Layout) + "\n";
         }
 
+        static JsonObject Child(JsonObject parent, string name)
+        {
+            if (parent[name] is JsonObject existing)
+            {
+                return existing;
+            }
+
+            var made = new JsonObject();
+            parent[name] = made;
+            return made;
+        }
+
         public static string? SourceOf(string packJson, string param, string template) =>
             ((JsonNode.Parse(packJson) as JsonObject)?["timelines"]?["params"]?[param]?[template])?.ToJsonString(Line);
 
@@ -118,9 +130,9 @@ namespace Sv.Columns.Entities.Timelines
             {
                 isBool = IsBool(source);
             }
-            catch (JsonException error)
+            catch (JsonException bad)
             {
-                return error.Message;
+                return bad.Message;
             }
 
             if (isBool != (request.Type == global::Tl.ParamType.Bool))
@@ -138,9 +150,9 @@ namespace Sv.Columns.Entities.Timelines
             {
                 json = WithSource(ColumnsPackEdit.Text(pack), param, template, source);
             }
-            catch (Exception error) when (error is JsonException || error is ArgumentException)
+            catch (Exception invalid) when (invalid is JsonException || invalid is ArgumentException)
             {
-                return "the pack file is not valid JSON: " + error.Message;
+                return "the pack file is not valid JSON: " + invalid.Message;
             }
 
             problem = Problem(json, param, request.Type);
@@ -241,6 +253,30 @@ namespace Sv.Columns.Entities.Timelines
             PopupWindow.Show(request.Button, new ChainPopup(request, OpenPacks()));
         }
 
+        static string? namesOf;
+        static readonly List<string> Names = new List<string>();
+
+        static IReadOnlyList<string> ParamNames(string json)
+        {
+            if (json == namesOf)
+            {
+                return Names;
+            }
+
+            namesOf = json;
+            Names.Clear();
+            try
+            {
+                using var compiled = PackJson.Read(json).Compile();
+                Names.AddRange(compiled.Params.Names);
+            }
+            catch (PackException)
+            {
+            }
+
+            return Names;
+        }
+
         internal static void TemplateRows(ColumnsEntityAuthoring authoring)
         {
             var pack = authoring.World != null ? authoring.World.Pack : null;
@@ -250,53 +286,41 @@ namespace Sv.Columns.Entities.Timelines
             }
 
             var json = ColumnsPackEdit.Text(pack);
-            CompiledPack compiled;
-            try
-            {
-                compiled = PackJson.Read(json).Compile();
-            }
-            catch (PackException)
+            var names = ParamNames(json);
+            if (names.Count == 0)
             {
                 return;
             }
 
-            using (compiled)
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Params of template " + authoring.Template, EditorStyles.boldLabel);
+            var key = "sv.weave.rows." + AssetDatabase.GetAssetPath(pack) + "." + authoring.Template;
+            foreach (var param in names)
             {
-                if (compiled.Params.Names.Count == 0)
+                var own = SourceOf(json, param, authoring.Template);
+                var shared = SourceOf(json, param, Every);
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    return;
+                    EditorGUILayout.LabelField(new GUIContent(param, own != null ? "This template's own source." : shared != null ? "The source every template shares. Type here to give this template its own." : "No source: the clip plays its default."), GUILayout.Width(110));
+                    var typed = EditorGUILayout.DelayedTextField(own ?? shared ?? string.Empty);
+                    if (typed != (own ?? shared ?? string.Empty))
+                    {
+                        SessionState.SetString(key + "." + param, Edit(pack, param, authoring.Template, string.IsNullOrWhiteSpace(typed) ? null : typed) ?? string.Empty);
+                    }
+
+                    using (new EditorGUI.DisabledScope(own == null))
+                    {
+                        if (GUILayout.Button(new GUIContent("Remove", "Remove this template's own source; the shared one, if any, applies again."), GUILayout.Width(64)))
+                        {
+                            SessionState.SetString(key + "." + param, Edit(pack, param, authoring.Template, null) ?? string.Empty);
+                        }
+                    }
                 }
 
-                EditorGUILayout.Space();
-                EditorGUILayout.LabelField("Params of template " + authoring.Template, EditorStyles.boldLabel);
-                var key = "sv.weave.rows." + AssetDatabase.GetAssetPath(pack) + "." + authoring.Template;
-                foreach (var param in compiled.Params.Names)
+                var problem = SessionState.GetString(key + "." + param, string.Empty);
+                if (problem.Length > 0)
                 {
-                    var own = SourceOf(json, param, authoring.Template);
-                    var shared = SourceOf(json, param, Every);
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        EditorGUILayout.LabelField(new GUIContent(param, own != null ? "This template's own source." : shared != null ? "The source every template shares. Type here to give this template its own." : "No source: the clip plays its default."), GUILayout.Width(110));
-                        var typed = EditorGUILayout.DelayedTextField(own ?? shared ?? string.Empty);
-                        if (typed != (own ?? shared ?? string.Empty))
-                        {
-                            SessionState.SetString(key + "." + param, Edit(pack, param, authoring.Template, string.IsNullOrWhiteSpace(typed) ? null : typed) ?? string.Empty);
-                        }
-
-                        using (new EditorGUI.DisabledScope(own == null))
-                        {
-                            if (GUILayout.Button(new GUIContent("Remove", "Remove this template's own source; the shared one, if any, applies again."), GUILayout.Width(64)))
-                            {
-                                SessionState.SetString(key + "." + param, Edit(pack, param, authoring.Template, null) ?? string.Empty);
-                            }
-                        }
-                    }
-
-                    var problem = SessionState.GetString(key + "." + param, string.Empty);
-                    if (problem.Length > 0)
-                    {
-                        EditorGUILayout.HelpBox(problem, MessageType.Warning);
-                    }
+                    EditorGUILayout.HelpBox(problem, MessageType.Warning);
                 }
             }
         }
