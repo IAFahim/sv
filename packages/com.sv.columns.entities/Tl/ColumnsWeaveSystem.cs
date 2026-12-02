@@ -280,7 +280,7 @@ namespace Sv.Columns.Entities.Timelines
             var entity = manager.CreateEntity(typeof(ColumnsWeaveHandle), typeof(global::Tl.Unity.TimelineParams));
             manager.SetName(entity, "sv weave params");
             manager.SetComponentData(entity, new ColumnsWeaveHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(weave)) });
-            manager.SetComponentData(entity, new global::Tl.Unity.TimelineParams { Rows = weave.Rows });
+            manager.SetComponentData(entity, global::Tl.Unity.TimelineParams.For(library, weave.Rows));
             return true;
         }
     }

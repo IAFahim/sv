@@ -12,6 +12,7 @@
         "Tl.Core",
         "Tl.Unity",
         "Tl.Unity.Tracks",
+        "Tl.Unity.Tracks.Editor",
         "Unity.Burst",
         "Unity.Collections",
         "Unity.Entities",
