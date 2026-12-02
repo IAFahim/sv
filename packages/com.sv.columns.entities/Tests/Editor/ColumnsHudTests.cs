@@ -201,7 +201,8 @@ namespace Sv.Columns.Entities.Tests
                     handle.Update(world.Unmanaged);
                 }
 
-                Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before, "warm row reads allocate nothing");
+                var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.AreEqual(0L, allocated, "warm row reads allocate nothing");
                 Assert.AreEqual(2, manager.GetBuffer<BackpackRow>(two).Length, "the rows are rebuilt the same each frame");
                 var system = world.Unmanaged.GetUnsafeSystemRef<ColumnsHudRowsSystem<BackpackRow>>(handle);
                 Assert.AreEqual(1, system.Probe, "the row read ran under Burst");
