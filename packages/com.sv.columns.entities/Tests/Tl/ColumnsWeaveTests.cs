@@ -289,6 +289,116 @@ namespace Sv.Columns.Entities.TlTests
         }
 
         [Test]
+        public unsafe void G3_resolving_four_params_for_a_million_entities_on_four_workers_is_timed()
+        {
+            var json = Pack();
+            var names = new[] { "g3_a", "g3_b", "g3_c", "g3_d" };
+            for (var p = 0; p < names.Length; p++)
+            {
+                json = ColumnsWeaveChain.WithSource(json, names[p], ColumnsWeaveChain.Every, ColumnsWeaveChain.Number("self.Dexterity", (p + 2).ToString(System.Globalization.CultureInfo.InvariantCulture), "1"));
+            }
+
+            using var pack = PackJson.Read(json).Compile();
+            const int count = 1 << 20;
+            using var world = new ColumnWorld(pack, count);
+            var template = pack.Template("dummy");
+            for (var i = 0; i < count; i++)
+            {
+                world.Spawn(template);
+            }
+
+            var dexterity = pack.Lane("Dexterity");
+            for (var slot = 0; slot < count; slot += count / 64)
+            {
+                world.Set(slot, dexterity, slot % 97);
+            }
+
+            var paramCount = pack.Params.Names.Count;
+            var kinds = new ParamKind[paramCount];
+            for (var p = 0; p < paramCount; p++)
+            {
+                kinds[p] = ParamKind.Int;
+            }
+
+            using var resolver = new ParamResolver(pack, kinds, count);
+            using var table = new global::Tl.ParamTable(paramCount, Math.Max(1, resolver.Stride), count);
+            var templates = pack.TemplateNames.Count;
+            var chunks = (count + Law.Rows - 1) / Law.Rows;
+            var layoutOfTemplate = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc(templates * sizeof(int), 4, Unity.Collections.Allocator.Persistent);
+            var seenAlive = (ulong*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc(chunks * sizeof(ulong), 8, Unity.Collections.Allocator.Persistent);
+            var seenTemplate = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc(chunks * sizeof(int), 4, Unity.Collections.Allocator.Persistent);
+            var workers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+            try
+            {
+                for (var t = 0; t < templates; t++)
+                {
+                    var slots = resolver.LayoutOf(t);
+                    var paramOfSlot = new ushort[slots.Count];
+                    for (var s = 0; s < slots.Count; s++)
+                    {
+                        paramOfSlot[s] = (ushort)slots[s];
+                    }
+
+                    layoutOfTemplate[t] = slots.Count == 0 ? 0 : table.AddLayout(paramOfSlot);
+                }
+
+                for (var c = 0; c < chunks; c++)
+                {
+                    seenAlive[c] = 0;
+                    seenTemplate[c] = -2;
+                }
+
+                resolver.Bind(table.ValuesOf(0), resolver.Stride);
+                var job = new ColumnsWeaveJob { Run = resolver.Run, View = world.View, Header = table.Rows.Header, LayoutOfTemplate = layoutOfTemplate, SeenAlive = seenAlive, SeenTemplate = seenTemplate, Chunks = chunks };
+                Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = Math.Min(4, Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount);
+                for (var warm = 0; warm < 10; warm++)
+                {
+                    Unity.Jobs.IJobParallelForExtensions.Schedule(job, chunks, 16).Complete();
+                }
+
+                var times = new double[60];
+                for (var run = 0; run < times.Length; run++)
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    Unity.Jobs.IJobParallelForExtensions.Schedule(job, chunks, 16).Complete();
+                    times[run] = clock.Elapsed.TotalMilliseconds;
+                }
+
+                Array.Sort(times);
+                Debug.Log("SVCOLUMNS G3 weave resolve, " + count + " entities x " + names.Length + " params, " + Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers, Burst " + BurstCompiler.IsEnabled + ": median " + times[times.Length / 2].ToString("F3") + " ms, min " + times[0].ToString("F3") + " ms, p90 " + times[times.Length * 9 / 10].ToString("F3") + " ms (gate 0.5 ms; CI runner, not a quiet machine)");
+                var layout = resolver.LayoutOf(template);
+                int SlotOf(string param)
+                {
+                    for (var s = 0; s < layout.Count; s++)
+                    {
+                        if (layout[s] == pack.Params.IndexOf(param))
+                        {
+                            return s;
+                        }
+                    }
+
+                    return -1;
+                }
+
+                for (var slot = 0; slot < count; slot += count / 64)
+                {
+                    var values = table.ValuesOf(slot);
+                    for (var p = 0; p < names.Length; p++)
+                    {
+                        Assert.AreEqual((p + 2) * (slot % 97) + 1, values[SlotOf(names[p])], names[p] + " at slot " + slot);
+                    }
+                }
+            }
+            finally
+            {
+                Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = workers;
+                Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(layoutOfTemplate, Unity.Collections.Allocator.Persistent);
+                Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(seenAlive, Unity.Collections.Allocator.Persistent);
+                Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(seenTemplate, Unity.Collections.Allocator.Persistent);
+            }
+        }
+
+        [Test]
         public void Scrubbing_a_chained_clip_previews_the_units_authored_lanes()
         {
             var objects = Objects(Pack(), ("quick", 7));
