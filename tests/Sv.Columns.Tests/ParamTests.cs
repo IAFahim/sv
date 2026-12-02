@@ -63,6 +63,15 @@ public sealed unsafe class ParamTests
     }
 
     [Fact]
+    public void SourceNamesEachTemplateForTheGuide()
+    {
+        using var hero = PackJson.Read(Hero).Compile();
+        var sources = hero.Params;
+        Assert.Equal("player: number = clamp(2 + 0.1 x self.Dexterity + 1 x self.ArmorBonus - 0.5 x self.Weight, 1, 12); other templates: no source, the clip's default", sources.Source(hero, sources.IndexOf("jump_height")));
+        Assert.Equal("every template: bool = eq(CanGoBack, 1)", sources.Source(hero, sources.IndexOf("can_come_back")));
+    }
+
+    [Fact]
     public void PlanExampleResolvesToExactValues()
     {
         using var hero = PackJson.Read(Hero).Compile();

@@ -1,0 +1,28 @@
+{
+    "name": "Sv.Columns.Entities.Tl.Editor",
+    "rootNamespace": "Sv.Columns.Entities.Timelines",
+    "references": [
+        "Sv.Columns",
+        "Sv.Columns.Entities.Authoring",
+        "Tl.Unity.Tracks.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "SV_TL_UNITY"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.tl.unity",
+            "expression": "0.0.0",
+            "define": "SV_TL_UNITY"
+        }
+    ],
+    "noEngineReferences": false
+}

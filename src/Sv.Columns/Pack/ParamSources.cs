@@ -219,6 +219,33 @@ namespace Sv.Columns
             return every;
         }
 
+        public string Source(CompiledPack pack, int param)
+        {
+            var specific = false;
+            foreach (var rule in Rules)
+            {
+                specific |= rule.Param == param && rule.Template >= 0;
+            }
+
+            var parts = new List<string>();
+            var every = false;
+            foreach (var rule in Rules)
+            {
+                if (rule.Param == param)
+                {
+                    every |= rule.Template < 0;
+                    parts.Add((rule.Template >= 0 ? pack.TemplateNames[rule.Template] : specific ? "other templates" : "every template") + ": " + rule.Text(Anchors));
+                }
+            }
+
+            if (!every)
+            {
+                parts.Add("other templates: no source, the clip's default");
+            }
+
+            return string.Join("; ", parts);
+        }
+
         public string Dump(CompiledPack pack)
         {
             var text = new StringBuilder();

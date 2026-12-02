@@ -193,6 +193,21 @@ namespace Sv.Columns.Entities.TlTests
         }
 
         [Test]
+        public void The_tl_params_guide_shows_each_params_sv_source()
+        {
+            Assert.AreEqual("no sv pack in the open scenes", ColumnsWeaveGuide.Source(Param));
+            var pack = new TextAsset(Pack()) { name = "arena-weave" };
+            made.Add(pack);
+            var world = new GameObject("World");
+            made.Add(world);
+            world.AddComponent<ColumnsWorldAuthoring>().Pack = pack;
+            Assert.AreEqual("sv pack arena-weave: every template: number = 0 + 1 x self.Dexterity", ColumnsWeaveGuide.Source(Param));
+            Assert.IsNull(ColumnsWeaveGuide.Source("missing"), "a param the pack does not source");
+            Assert.IsNotNull(TlExport.ParamSource, "sv fills the guide's source column when the editor loads");
+            StringAssert.Contains("| burn | int | no clip, so a source for it changes nothing | sv pack arena-weave: every template: number = 0 + 1 x self.Dexterity |", TlExport.ParamsGuide(Array.Empty<TimelineAsset>()));
+        }
+
+        [Test]
         public void A_fire_clip_chained_to_burn_hits_each_unit_by_its_own_Dexterity_and_follows_a_change()
         {
             using var baked = new Baked(Objects(Pack(), ("slow", 3), ("quick", 7)));
