@@ -61,6 +61,7 @@ namespace Sv.Pack
             Console.Error.WriteLine("  sv run <pack> <scenario|folder> [--host reference|compiled] [--kernels <dll>] [--workers <n>] [--parts <n>] [--policy shared|dense]");
             Console.Error.WriteLine("  sv trace <pack> <scenario> [--entity <name>] [--frame <n>]");
             Console.Error.WriteLine("  sv params dump <pack.json> [--set Lane=v,Lane=v] [--int param,param]   (v4 column pack: one entity per template)");
+            Console.Error.WriteLine("  sv params dump <v3 pack folder> --params <params.json> [--set Lane=v,Lane=v] [--int param,param]   (v3 pack: one entity per template)");
             return Usage;
         }
 
@@ -187,13 +188,27 @@ namespace Sv.Pack
         static int ParamsCommand(Arguments arguments)
         {
             var file = arguments.Positional(2);
-            if (arguments.Positional(1) != "dump" || file == null || !ColumnsGlue.IsColumnPack(file))
+            var v3 = file != null && Directory.Exists(file);
+            var paramsFile = arguments.Option("--params");
+            if (arguments.Positional(1) != "dump" || file == null || (v3 ? paramsFile == null : !ColumnsGlue.IsColumnPack(file)))
             {
                 return Help();
             }
 
             try
             {
+                if (v3)
+                {
+                    var plan = Plan(PackFolder.Read(file), file, "text");
+                    if (plan == null)
+                    {
+                        return Failed;
+                    }
+
+                    Console.Out.Write(HostParamsDump.Dump(plan, File.ReadAllText(paramsFile!), arguments.Option("--set"), arguments.Option("--int")));
+                    return Ok;
+                }
+
                 Console.Out.Write(ColumnsGlue.DumpParams(File.ReadAllText(file), arguments.Option("--set"), arguments.Option("--int")));
                 return Ok;
             }

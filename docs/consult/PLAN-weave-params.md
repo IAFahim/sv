@@ -416,3 +416,77 @@ What changed from the plan, on purpose, and what the gates measured.
   - Call `Bind` again after `ParamTable.Resize`. Without it, the test host crashes.
   - Re-derive param layouts from the view after `Rewind` (`SyncLayouts`).
   - Coupled rollback: rewind sv and restore tl, then step coupled and regenerate tl records. sv-only `Resimulate()` replays stale records and differs.
+
+## 16. As built (P3 to P6, 2026-12-02)
+
+**Where each part is, and what blocks merging.**
+
+| Part | Where | State |
+|---|---|---|
+| P1 tl core | IAFahim/tl#694 | green, waits for a review by another agent (tl rule: no self-approval) |
+| P3, P4 tl.unity | IAFahim/tl.unity#71 | green in Unity 7000.0.0a23; merges after tl#694 |
+| P3 sv weave system | IAFahim/sv#138 (draft) | green in Unity; pins tl.unity to the #71 head, moves to main after #71 |
+| P5 sv HUD data | IAFahim/sv#137 | green in Unity |
+| P5 tl.unity.ui | tl.unity.ui branch `feat/entity-data` | not run in Unity yet (no CI there, local Unity was busy) |
+| P6 v3 reader | sv main | .NET only |
+
+**P3, Unity runtime.**
+- tl.unity: the singleton `TimelineParams { Rows, Stamp }`. Each generated kind job reads its rows through `TimelineParams.Of`. Each entity gets a `TimelineParamRow`.
+- The stamp is per library build (`KindIndex.Stamp`). Rows stamped for an older build are ignored, so entities play the baked values. This closes the one-tick window after a hot swap.
+- Chained kinds leave the span, pulse, dense and fused tables (`KindIndex.PerEntity`), as on .NET.
+- Gather cost (section 14): rows are indexed by sv slot. An entity's `TimelineParamRow` is its `ColumnsSlot`.
+- sv: `ColumnsWeaveSystem` in `ColumnsEventGroup` resolves the pack's params per chunk into tl's `ParamTable`. It rebuilds when the library generation changes. It is hand-written, not generated.
+- Same-pack anchors only in Unity. An anchor into another pack is refused with a message.
+- Gates:
+
+  | Gate | Result |
+  |---|---|
+  | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
+  | Params tests | 6 of 6 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
+  | G1, G1b, G3 in Unity | not measured |
+
+**P4, editor.**
+- Built:
+  - Params in Project Settings > Tl: add, remove and type. Names are checked: a to z, 0 to 9 and `_`, not starting with a digit, at most 60 bytes.
+  - The hidden `_Param` sibling on generated clip mirrors, drawn as a popup beside the field. A chained field shows "(default)".
+  - HelpBox warnings for a missing param or the wrong type.
+  - The packer warns and the clip plays its baked value.
+- Not built:
+  - "Chain to sv…" through a registered hook
+  - Play-mode live values
+  - scrub preview
+  - the Weave overview
+  - the guide table
+  - the TlExport JSON round trip of `{"param", "default"}`
+
+**P5, UI.**
+- sv generates `Hud` per pack: listed lanes as int, `<Lane>_Percent` as a 0..1 float, and events as bool. All have `[GeneratePropertyBag]`.
+- sv generates `WeaveHud`: `Self`, plus one `Hud` per same-pack anchor and a `Has<Anchor>` flag. A designer binds `Hand.Health` or `Self.Health` in UI Builder. `ColumnsHudSystem<T>` fills them in Burst after the step.
+- tl.unity.ui `TlUiEntityData<T>`:
+  - shows one entity's data. With `Panel` and `ContainerId`, one panel shows several entities (the player, the hand, the backpack).
+  - warns when a binding is TwoWay or ToSource, because the UI never writes game values.
+- Not built:
+  - HUD rows for a list of entities (the backpack)
+  - `data-source-type` guidance
+  - the "hand and backpack HUD" sample
+  - the UI Builder screenshot gate
+
+**P6, the v3 reader (`src/Sv.Host/HostParams.cs`).**
+- It takes the same `timelines` JSON as v4, anchors and params only. The v3 pack schema is unchanged, so no PackHash or digest moves.
+- Scale inside the math:
+  - Each term's times are divided by the lane's scale when the JSON is compiled.
+  - Times finer than the lane keeps are refused by name, for example "Crit keeps 4 decimals (scale 10000), so its times can have at most 2".
+  - The sum stays in exact micros, and v4's `ParamKernel.IntOf` and `FloatBits` round it once. There is one rounding law for v3 and v4.
+- Literals in `when` and in compares are scaled to the lane. Two lanes are compared at their common scale. `below()` needs both lanes at one scale.
+- Events are read as levels. `entered` is refused, because v3 does not keep the entering frame per slot.
+- An anchor lane holds slot + 1, as in v4. 0, or a dead slot, reads 0. This differs from v3's outbox target lane, where 0 means the row itself.
+- Only the Live bit counts. Dying slots are not read.
+- Proof (`tests/Sv.Host.Tests/HostParamsTests.cs`):
+  - The reader equals a BigInteger rational reference on random worlds with extreme lanes, dead slots and anchors.
+  - Digests are equal with the reader on and off.
+  - Resolving allocates 0 B once warm.
+  - Refusals are by name.
+- Preview: `sv params dump <v3 pack folder> --params p.json [--set Lane=v] [--int p]`.
+- .NET only. It is kept out of `com.sv.engine`, like `ColumnRunner.cs`, because v3 has no Entities host.
+
+**P7.** Not built (optional).

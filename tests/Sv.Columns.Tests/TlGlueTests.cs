@@ -118,6 +118,60 @@ public sealed class TlGlueTests
     }
 
     [Fact]
+    public void A_hud_becomes_one_struct_with_its_lanes_percents_and_the_pack_events()
+    {
+        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json")));
+        pack.Compile().Dispose();
+        var entities = ColumnsGlue.EmitEntities(pack, "Sv.Columns.Entities.HudTests");
+        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/Hud/GlueEntities.g.cs"), entities);
+        Assert.Contains("RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.Hud>))", entities);
+        Assert.Contains("[global::Unity.Properties.GeneratePropertyBag]", entities);
+        Assert.Contains("public int Health;", entities);
+        Assert.Contains("public int Shield;", entities);
+        Assert.Contains("public float Health_Percent;", entities);
+        Assert.Contains("public bool Dead;", entities);
+        Assert.Contains("public bool LowHealth;", entities);
+        Assert.Contains("public string Lanes => \"Health,MaxHealth,Shield\";", entities);
+        Assert.Contains("public string Events => \"Dead,LowHealth\";", entities);
+        Assert.Contains("Health_Percent = lane1 == 0 ? 0f : (float)lane0 / lane1;", entities);
+        Assert.Contains("RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.WeaveHud>))", entities);
+        Assert.Contains("public Hud Self;", entities);
+        Assert.Contains("public Hud Hand;", entities);
+        Assert.Contains("public bool HasHand;", entities);
+        Assert.Contains("public string Anchors => \"HandSlot\";", entities);
+        Assert.Contains("if (HasHand) Hand.Read(view, at0, lanes, events, anchors);", entities);
+        Assert.DoesNotContain("ColumnsHudSystem", ColumnsGlue.EmitEntities(PackJson.Read(TestPack()), "Game"));
+    }
+
+    [Fact]
+    public void A_percent_of_a_lane_the_hud_does_not_list_reads_it_without_a_field()
+    {
+        var pack = PackJson.Read(WithTimelines("{ \"hud\": { \"percent\": [[\"Shield\", \"MaxHealth\"]] } }"));
+        var entities = ColumnsGlue.EmitEntities(pack, "Game");
+        Assert.Contains("public string Lanes => \"Shield,MaxHealth\";", entities);
+        Assert.Contains("Shield_Percent = lane1 == 0 ? 0f : (float)lane0 / lane1;", entities);
+        Assert.DoesNotContain("public int Shield;", entities);
+        Assert.DoesNotContain("public int MaxHealth;", entities);
+    }
+
+    [Fact]
+    public void Two_percents_of_one_lane_would_share_a_field_so_they_are_refused()
+    {
+        var pack = PackJson.Read(WithTimelines("{ \"hud\": { \"percent\": [[\"Health\", \"MaxHealth\"], [\"Health\", \"Shield\"]] } }"));
+        var error = Assert.Throws<PackException>(() => ColumnsGlue.Files(pack, "Game", true));
+        Assert.Contains("timelines.hud: percent 'Health' of 'MaxHealth' and percent 'Health' of 'Shield' both become the hud field Health_Percent; rename one", error.Problems);
+    }
+
+    [Fact]
+    public void An_anchor_that_would_share_a_weave_hud_field_is_refused()
+    {
+        var json = WithTimelines("{ \"anchors\": { \"Self\": { \"lane\": \"Shield\" } }, \"hud\": { \"lanes\": [\"Health\"] } }");
+        var pack = PackJson.Read(json);
+        var error = Assert.Throws<PackException>(() => ColumnsGlue.Files(pack, "Game", true));
+        Assert.Contains("timelines.hud: the entity itself and anchor 'Self' both become the weave hud field Self; rename one", error.Problems);
+    }
+
+    [Fact]
     public void A_pack_without_timelines_emits_empty_glue_and_reads_as_before()
     {
         var arena = PackJson.Read(File.ReadAllText(Repo("packs/columns/arena.json")));

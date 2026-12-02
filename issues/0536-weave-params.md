@@ -45,7 +45,20 @@ A tl clip field can be chained to a param (tl#694), but nothing in sv computed t
 
 Instructions per entity per resolve (`perf stat -e instructions:u`, load-proof): float with 3 terms 127, bool `when` with 2 atoms 95, int with 1 term 66, int add only 58; unchanged: 17 for 3 source lanes, 7 for 1. Exact rounding is most of it; the 0.5 ms target assumed a SIMD-cheap conversion. Unchanged chunks cost a read of their source lanes, not 0: commit marks from the sv frame would make that 0 and are not built.
 
+## P3 to P6 (2026-12-02)
+Full detail: plan section 16.
+- P3:
+  - `ColumnsWeaveSystem` is in draft PR #138, green in Unity: G6, Dexterity drives a burn clip.
+  - It pins tl.unity to the IAFahim/tl.unity#71 head. Re-pin to tl.unity main after #71 merges.
+- P5: `Hud` and `WeaveHud` (`Self` plus one `Hud` per same-pack anchor) are in PR #137, green in Unity.
+- P6:
+  - The v3 reader is `src/Sv.Host/HostParams.cs`, .NET only.
+  - Lane scales are folded into term coefficients, and v4's rounding is reused.
+  - It is proven against a BigInteger reference (`HostParamsTests`).
+  - Preview: `sv params dump <v3 folder> --params`.
+
 ## Still open
-- G3 in Unity with Burst (P3), and commit marks for a zero-cost skip.
-- `.meta` files for the new `packages/com.sv.columns` sources: written by Unity in `eng/unity-columns-ci.sh` (P3), never by hand.
-- The optional 16-sample `curve` and the v3 reader (P6) are not built.
+- G1, G1b and G3 in Unity with Burst: not measured. Commit marks for a zero-cost skip are not built.
+- Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
+- The optional 16-sample `curve`.
+- The HUD rows for a list of entities (backpack), and the tl.unity.ui sample.

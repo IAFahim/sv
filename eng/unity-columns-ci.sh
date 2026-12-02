@@ -38,7 +38,7 @@ fi
 tl_root="${TL_UNITY_ROOT:-}"
 tl_commit="$(sed -n 's/^tl.unity=//p' "$root/eng/tl-plain.stamp" 2>/dev/null)"
 if [ -z "$tl_root" ] && [ -n "$tl_commit" ]; then
-  tl_root="${SV_TL_UNITY_COLUMNS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/sv-tl-unity-columns}"
+  tl_root="${SV_TL_UNITY_COLUMNS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/sv-tl-unity-columns}-$tl_commit"
   if [ "$(git -C "$tl_root" rev-parse HEAD 2>/dev/null)" != "$tl_commit" ]; then
     mkdir -p "$tl_root"
     git -C "$tl_root" init -q \
