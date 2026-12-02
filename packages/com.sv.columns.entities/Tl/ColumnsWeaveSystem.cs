@@ -277,6 +277,17 @@ namespace Sv.Columns.Entities.Timelines
                 return false;
             }
 
+            foreach (var warning in weave.Resolver.Warnings)
+            {
+                UnityEngine.Debug.LogWarning("sv weave: " + warning);
+            }
+
+            var unfed = library.ParamCount - host.World.Pack.Params.Names.Count;
+            if (unfed > 0)
+            {
+                UnityEngine.Debug.LogWarning("sv weave: " + unfed + " of the tl library's " + library.ParamCount + " params have no source in this sv pack, so every entity plays their baked values");
+            }
+
             var entity = manager.CreateEntity(typeof(ColumnsWeaveHandle), typeof(global::Tl.Unity.TimelineParams));
             manager.SetName(entity, "sv weave params");
             manager.SetComponentData(entity, new ColumnsWeaveHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(weave)) });
