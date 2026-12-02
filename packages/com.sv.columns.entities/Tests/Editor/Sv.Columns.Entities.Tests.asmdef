@@ -9,6 +9,7 @@
         "Sv.Columns.Entities",
         "Sv.Columns.Entities.Authoring",
         "Sv.Columns.Entities.TestGlue",
+        "Sv.Columns.Entities.TestHud",
         "Unity.Burst",
         "Unity.Collections",
         "Unity.Entities",

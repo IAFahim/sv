@@ -224,6 +224,12 @@ namespace Sv.Pack
                 code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsOutboxSystem<" + prefix + OutboxCell(outbox.Channel) + ">))]");
             }
 
+            var hud = HasHud(pack);
+            if (hud)
+            {
+                code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<" + prefix + HudType + ">))]");
+            }
+
             code.Blank();
             code.Open("namespace " + rootNamespace + ".Glue");
             var first = true;
@@ -263,6 +269,17 @@ namespace Sv.Pack
                 code.Close();
             }
 
+            if (hud)
+            {
+                if (!first)
+                {
+                    code.Blank();
+                }
+
+                first = false;
+                Hud(code, pack);
+            }
+
             if (glue.Starts.Count > 0)
             {
                 if (!first)
@@ -284,6 +301,114 @@ namespace Sv.Pack
             code.Close();
             return code.ToString();
         }
+
+        public const string HudType = "Hud";
+
+        public static bool HasHud(ColumnPack pack) => pack.Timelines.Hud.Lanes.Count > 0 || pack.Timelines.Hud.Percent.Count > 0;
+
+        static List<string> HudLanes(ColumnPack pack)
+        {
+            var lanes = new List<string>();
+            foreach (var lane in pack.Timelines.Hud.Lanes)
+            {
+                if (!lanes.Contains(lane))
+                {
+                    lanes.Add(lane);
+                }
+            }
+
+            foreach (var percent in pack.Timelines.Hud.Percent)
+            {
+                foreach (var lane in new[] { percent.Lane, percent.Of })
+                {
+                    if (!lanes.Contains(lane))
+                    {
+                        lanes.Add(lane);
+                    }
+                }
+            }
+
+            return lanes;
+        }
+
+        static List<string> HudEvents(ColumnPack pack)
+        {
+            var events = new List<string>();
+            foreach (var rule in pack.Rules)
+            {
+                if (rule is EventRule named && !events.Contains(named.Name))
+                {
+                    events.Add(named.Name);
+                }
+            }
+
+            return events;
+        }
+
+        static void Hud(CodeWriter code, ColumnPack pack)
+        {
+            var hud = pack.Timelines.Hud;
+            var lanes = HudLanes(pack);
+            var events = HudEvents(pack);
+            code.Line("[global::Unity.Properties.GeneratePropertyBag]");
+            code.Open("public partial struct " + HudType + " : global::Unity.Entities.IComponentData, global::Sv.Columns.Entities.IColumnsHud");
+            foreach (var lane in hud.Lanes)
+            {
+                if (lanes.IndexOf(lane) == hud.Lanes.IndexOf(lane))
+                {
+                    code.Line("public int " + Pascal(lane) + ";");
+                }
+            }
+
+            foreach (var percent in hud.Percent)
+            {
+                code.Line("public float " + Pascal(percent.Lane) + PercentSuffix + ";");
+            }
+
+            foreach (var name in events)
+            {
+                code.Line("public bool " + Pascal(name) + ";");
+            }
+
+            code.Blank();
+            code.Line("public string Lanes => " + Literal(string.Join(",", lanes)) + ";");
+            code.Blank();
+            code.Line("public string Events => " + Literal(string.Join(",", events)) + ";");
+            code.Blank();
+            code.Open("public void Read(in global::Sv.Columns.ColumnView view, int slot, in global::Unity.Collections.FixedList128Bytes<int> lanes, in global::Unity.Collections.FixedList64Bytes<int> events)");
+            for (var i = 0; i < lanes.Count; i++)
+            {
+                code.Line("var lane" + i + " = view.Get(slot, lanes[" + i + "]);");
+            }
+
+            foreach (var lane in hud.Lanes)
+            {
+                if (lanes.IndexOf(lane) == hud.Lanes.IndexOf(lane))
+                {
+                    code.Line(Pascal(lane) + " = lane" + lanes.IndexOf(lane) + ";");
+                }
+            }
+
+            foreach (var percent in hud.Percent)
+            {
+                var of = "lane" + lanes.IndexOf(percent.Of);
+                code.Line(Pascal(percent.Lane) + PercentSuffix + " = " + of + " == 0 ? 0f : (float)lane" + lanes.IndexOf(percent.Lane) + " / " + of + ";");
+            }
+
+            for (var e = 0; e < events.Count; e++)
+            {
+                code.Line(Pascal(events[e]) + " = view.Event(slot, events[" + e + "]);");
+            }
+
+            code.Close();
+            code.Close();
+        }
+
+        const string PercentSuffix = "_Percent";
+
+        const int MaxHudLanes = 31;
+
+        const int MaxHudEvents = 15;
 
         public static List<string> Problems(ColumnPack pack)
         {
@@ -323,6 +448,53 @@ namespace Sv.Pack
                 foreach (var type in new[] { OutboxCell(outbox.Channel), name + FeedSuffix, name + ClipSuffix, name + TrackSuffix })
                 {
                     Claim(type, owner);
+                }
+            }
+
+            if (HasHud(pack))
+            {
+                Claim(HudType, "the hud struct");
+                var lanes = HudLanes(pack);
+                var events = HudEvents(pack);
+                if (lanes.Count > MaxHudLanes)
+                {
+                    problems.Add("timelines.hud: " + lanes.Count + " lanes are read, at most " + MaxHudLanes + " fit");
+                }
+
+                if (events.Count > MaxHudEvents)
+                {
+                    problems.Add("timelines.hud: the pack has " + events.Count + " events, at most " + MaxHudEvents + " fit in the hud");
+                }
+
+                var fields = new Dictionary<string, string>(StringComparer.Ordinal) { ["Lanes"] = "a hud member", ["Events"] = "a hud member", ["Read"] = "a hud member" };
+                void Field(string field, string owner)
+                {
+                    if (fields.TryGetValue(field, out var other))
+                    {
+                        if (other != owner)
+                        {
+                            problems.Add("timelines.hud: " + other + " and " + owner + " both become the hud field " + field + "; rename one");
+                        }
+
+                        return;
+                    }
+
+                    fields[field] = owner;
+                }
+
+                foreach (var lane in pack.Timelines.Hud.Lanes)
+                {
+                    Field(Pascal(lane), "lane '" + lane + "'");
+                }
+
+                foreach (var percent in pack.Timelines.Hud.Percent)
+                {
+                    Field(Pascal(percent.Lane) + PercentSuffix, "percent '" + percent.Lane + "' of '" + percent.Of + "'");
+                }
+
+                foreach (var name in events)
+                {
+                    Field(Pascal(name), "event '" + name + "'");
                 }
             }
 
