@@ -8,6 +8,7 @@
         "Sv.Columns.Entities.Editor",
         "Sv.Columns.Entities.Tl",
         "Tl.Core",
+        "Tl.Unity",
         "Tl.Unity.Tracks.Editor",
         "Unity.Collections",
         "Unity.Entities"
@@ -16,7 +17,7 @@
         "Editor"
     ],
     "excludePlatforms": [],
-    "allowUnsafeCode": false,
+    "allowUnsafeCode": true,
     "overrideReferences": false,
     "precompiledReferences": [],
     "autoReferenced": true,

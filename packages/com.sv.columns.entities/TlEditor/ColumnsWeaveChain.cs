@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Tl.Unity;
@@ -16,7 +17,9 @@ namespace Sv.Columns.Entities.Timelines
     {
         public const string Every = "*";
 
-        static readonly JsonSerializerOptions Layout = new JsonSerializerOptions { WriteIndented = true };
+        static readonly JsonSerializerOptions Layout = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+        static readonly JsonSerializerOptions Line = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
         public static string Number(string lane, string times, string add)
         {
@@ -26,10 +29,10 @@ namespace Sv.Columns.Entities.Timelines
                 source["add"] = add.Trim();
             }
 
-            return source.ToJsonString();
+            return source.ToJsonString(Line);
         }
 
-        public static string Condition(string when) => new JsonObject { ["when"] = when }.ToJsonString();
+        public static string Condition(string when) => new JsonObject { ["when"] = when }.ToJsonString(Line);
 
         public static bool IsBool(string source) => JsonNode.Parse(source) is JsonObject body && (body["when"] != null || body["from"] != null);
 
@@ -67,7 +70,7 @@ namespace Sv.Columns.Entities.Timelines
         }
 
         public static string? SourceOf(string packJson, string param, string template) =>
-            ((JsonNode.Parse(packJson) as JsonObject)?["timelines"]?["params"]?[param]?[template])?.ToJsonString();
+            ((JsonNode.Parse(packJson) as JsonObject)?["timelines"]?["params"]?[param]?[template])?.ToJsonString(Line);
 
         public static ParamKind KindOf(global::Tl.ParamType type) =>
             type == global::Tl.ParamType.Bool ? ParamKind.Bool : type == global::Tl.ParamType.Int ? ParamKind.Int : ParamKind.Float;
@@ -95,6 +98,10 @@ namespace Sv.Columns.Entities.Timelines
             catch (PackException error)
             {
                 return string.Join("\n", error.Problems);
+            }
+            catch (Exception error) when (error is KeyNotFoundException || error is ArgumentException)
+            {
+                return error.Message;
             }
         }
 
@@ -126,7 +133,16 @@ namespace Sv.Columns.Entities.Timelines
                 return "'" + param + "' is already a " + declared + " param; " + request.Field + " needs a " + request.Type + " one";
             }
 
-            var json = WithSource(ColumnsPackEdit.Text(pack), param, template, source);
+            string json;
+            try
+            {
+                json = WithSource(ColumnsPackEdit.Text(pack), param, template, source);
+            }
+            catch (Exception error) when (error is JsonException || error is ArgumentException)
+            {
+                return "the pack file is not valid JSON: " + error.Message;
+            }
+
             problem = Problem(json, param, request.Type);
             if (problem != null)
             {
@@ -160,7 +176,7 @@ namespace Sv.Columns.Entities.Timelines
             {
                 json = WithSource(ColumnsPackEdit.Text(pack), param, template, source);
             }
-            catch (JsonException error)
+            catch (Exception error) when (error is JsonException || error is ArgumentException)
             {
                 return error.Message;
             }
