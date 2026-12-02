@@ -255,6 +255,10 @@ namespace Sv.Columns.Entities.TlTests
                 Step(world, BurnTicks + 6);
                 Assert.AreEqual(100 - BurnTicks * 3 - BurnTicks * 10, Lane(manager, slow, "Health"), "after Dexterity became 10 the next burn should hit 10 a tick");
                 Assert.AreEqual(100 - BurnTicks * 7, Lane(manager, quick, "Health"), "the other unit is untouched");
+                var live = ColumnsWeaveGuide.Live(Param);
+                StringAssert.Contains(": burn = 10 <- 0 + 1 x Dexterity 10", live, "the clip Inspector's live line for the slow unit");
+                StringAssert.Contains(": burn = 7 <- 0 + 1 x Dexterity 7", live);
+                Assert.IsNull(ColumnsWeaveGuide.Live("missing"));
             }
             finally
             {

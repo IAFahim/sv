@@ -18,14 +18,19 @@ namespace Sv.Columns.Entities.Timelines
     {
         readonly ParamResolver resolver;
         readonly global::Tl.ParamTable table;
+        readonly CompiledPack pack;
+        readonly ParamKind[] kinds;
+        ReferenceParams? reference;
         int* layoutOfTemplate;
         ulong* seenAlive;
         int* seenTemplate;
 
-        ColumnsWeave(ParamResolver resolver, global::Tl.ParamTable table, int[] layouts, int chunks)
+        ColumnsWeave(ParamResolver resolver, global::Tl.ParamTable table, int[] layouts, int chunks, CompiledPack pack, ParamKind[] kinds)
         {
             this.resolver = resolver;
             this.table = table;
+            this.pack = pack;
+            this.kinds = kinds;
             Chunks = chunks;
             layoutOfTemplate = (int*)UnsafeUtility.Malloc(Math.Max(1, layouts.Length) * sizeof(int), 16, Allocator.Persistent);
             for (var t = 0; t < layouts.Length; t++)
@@ -111,7 +116,49 @@ namespace Sv.Columns.Entities.Timelines
                 layouts[t] = table.AddLayout(paramOfSlot);
             }
 
-            return new ColumnsWeave(resolver, table, layouts, (capacity + Law.Rows - 1) / Law.Rows);
+            return new ColumnsWeave(resolver, table, layouts, (capacity + Law.Rows - 1) / Law.Rows, pack, kinds);
+        }
+
+        public string? Explain(ColumnView view, string param, int limit)
+        {
+            var index = pack.Params.IndexOf(param);
+            if (index < 0)
+            {
+                return null;
+            }
+
+            reference ??= new ReferenceParams(pack, kinds);
+            var text = new System.Text.StringBuilder();
+            var shown = 0;
+            var more = 0;
+            for (var chunk = 0; chunk < view.ChunkCount; chunk++)
+            {
+                var alive = view.ChunkAlive(chunk);
+                for (var row = 0; row < Law.Rows && alive != 0; row++)
+                {
+                    if ((alive >> row & 1ul) == 0)
+                    {
+                        continue;
+                    }
+
+                    var slot = chunk * Law.Rows + row;
+                    if (shown == limit)
+                    {
+                        more++;
+                        continue;
+                    }
+
+                    text.Append(shown == 0 ? string.Empty : "\n").Append("entity ").Append(slot).Append(' ').Append(pack.TemplateNames[view.TemplateOf(slot)]).Append(": ").Append(reference.Explain(view, null, slot, index));
+                    shown++;
+                }
+            }
+
+            if (more > 0)
+            {
+                text.Append("\nand ").Append(more).Append(" more");
+            }
+
+            return shown == 0 ? "no live sv entity" : text.ToString();
         }
 
         public ColumnsWeaveJob Job(ColumnView view) => new ColumnsWeaveJob
