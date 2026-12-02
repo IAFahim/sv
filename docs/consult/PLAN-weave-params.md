@@ -424,8 +424,8 @@ What changed from the plan, on purpose, and what the gates measured.
 | Part | Where | State |
 |---|---|---|
 | P1 tl core | IAFahim/tl#694 | green, waits for a review by another agent (tl rule: no self-approval) |
-| P3, P4 tl.unity | IAFahim/tl.unity#71 | green in Unity 7000.0.0a23 at 7404270; merges after tl#694 |
-| P3, P4 sv weave system and editor glue | IAFahim/sv#138 (draft) | green in Unity at 96cd096; pins tl.unity to the #71 head, moves to main after #71 |
+| P3, P4 tl.unity | IAFahim/tl.unity#71 | green in Unity 7000.0.0a23 at 5ff5144; merges after tl#694 |
+| P3, P4 sv weave system and editor glue | IAFahim/sv#138 (draft) | green in Unity at 6bf54c9 (EditMode 51 of 51, no own warnings); pins tl.unity to the #71 head, moves to main after #71 |
 | P5 sv HUD data | sv main (#137 merged) | green in Unity |
 | P5 tl.unity.ui | IAFahim/tl.unity.ui#1 (draft) | never compiled in Unity yet (no CI there, local Unity was busy) |
 | P6 v3 reader | sv main | .NET only |
@@ -455,7 +455,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   - The packer warns and the clip plays its baked value.
   - Tl > Export writes a chained field as `{"param", "default"}` and declares the params in `tl.project.json`, only when some clip is chained, so plain projects stay readable by the plain tl tools. Tl > Import strips the chains before the plain reader, adds the params to Project Settings > Tl and sets the mirror's `_Param` field. Export, import and export again give the same files (`ParamsTests`).
   - Tl > Export Library keeps the chain in the `.tlib` for the .NET host. Tl > Export Scene works with a chained project, and the scene runner plays it (`ParamsTests`). Before this, scene export threw on the `params` key.
-  - Item 3, live values: in Play mode a chained field shows up to eight live entities with their value and why, for example `entity 0 dummy: burn = 10 <- 0 + 1 x Dexterity 10`. tl.unity draws it through the `TlClipEditor.LiveValue` hook, and sv's editor glue (`TlEditor/ColumnsWeaveGuide.cs`) fills it from `ReferenceParams.Explain` (`ColumnsWeaveTests`).
+  - Item 3, live values: in Play mode a chained field shows up to eight live entities with their value and why, for example `entity 0 dummy: burn = 10 <- 0 + 1 x Dexterity 10`. The text refreshes four times a second, because the host syncs jobs to read it. tl.unity draws it through the `TlClipEditor.LiveValue` hook, and sv's editor glue (`TlEditor/ColumnsWeaveGuide.cs`) fills it from `ReferenceParams.Explain` (`ColumnsWeaveTests`).
   - Item 5, the overview: Window > sv > Weave Overview. It puts params down the side and templates across the top. Each cell is the template's rule or `default`, and problems are marked. It is read only.
   - Item 6, checks:
     - Export and Export Library warn about a declared param that no clip chains.
@@ -463,6 +463,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
     - It also logs the resolver's int saturation warnings, which were dropped in Unity before.
     - The overview marks bool and number mismatches.
     - A chained field on a precombined kind (Associative or Combine) says that it plays per entity. tl already routes such a kind to its per-entity path.
+  - The plain tl tools (`tools/Tl.Bake`) still refuse a project with `params` ("unknown project property 'params'"). `tools/Tl.Params` strips them, as P2 decided; the message does not point there yet.
   - Item 8, the guide: Tl > Export Params Guide writes a markdown table of each param: its type, every clip field chained to it with its baked default, and its sv source per template. sv fills the source column through `TlExport.ParamSource`.
 - Not built:
   - "Chain to sv…" (item 1), the rows in `ColumnsEntityAuthoring` (item 2) and Undo (item 7). These write the pack JSON from the editor; see the brief.

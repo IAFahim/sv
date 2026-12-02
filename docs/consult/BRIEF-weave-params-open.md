@@ -9,15 +9,13 @@ Each item says what blocks it and what decision is needed.
 - **What blocks it:** tl's AGENTS.md says the implementer does not approve its own PR. The owner said to launch no more agents.
 - **Decision needed:** who reviews #694, or whether the owner waives the rule for it. Until then #71 and #138 stay open and green.
 
-## 2. Backpack rows in the HUD
+## 2. Backpack rows in the HUD (decided, not built)
 
 - **Today:** v4 anchors are single slots. An anchor lane holds slot + 1 (0 = none). So `WeaveHud` shows `Self` and one `Hud` per anchor (the hand), but not a list (the backpack).
-- **What's missing:** `TlUiBufferRows` needs a list of item entities. sv has no "contains" relation to read that list from.
-- **Options:**
-  - a. Items carry an `Owner` lane (slot + 1). Rows are the live entities whose `Owner` is the player. This is one scan per chunk, and it needs a filter in the HUD system.
-  - b. A fixed set of anchor lanes, `Bag0` to `BagN`. This needs nothing new, but caps the backpack size.
-  - c. A real list or relation in sv. This is new engine work.
-- **Decision needed:** which one. b ships today. a fits the "world never knows adapters" rule best.
+- **Decision: items carry an `Owner` lane** (slot + 1). The backpack rows are the live entities whose `Owner` is the player's slot.
+  - Why: it keeps the world unaware of adapters, it has no size cap, and the HUD system can scan per chunk in Burst.
+  - Rejected: fixed `Bag0` to `BagN` anchor lanes, which cap the backpack size. Also rejected: a new list relation in sv, which is engine work for one view.
+- **Why it is not built:** the UI half (`TlUiBufferRows` over those entities) lives in tl.unity.ui, which cannot be compiled here yet (item 4).
 
 ## 3. Speed gates in Unity (G1, G1b, G3)
 
