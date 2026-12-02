@@ -399,41 +399,55 @@ namespace Sv.Columns.Entities.TlTests
                 var changed = Timed(1);
                 var tenth = Timed(10);
                 var floor = "not timed";
+                var compute = "not timed";
+                var place = "not timed";
                 if (withFloor)
                 {
+                    string TimeJob(Func<Unity.Jobs.JobHandle> schedule)
+                    {
+                        var warmed = System.Diagnostics.Stopwatch.StartNew();
+                        for (var warm = 0; warm < 10 || warmed.ElapsedMilliseconds < 3000; warm++)
+                        {
+                            schedule().Complete();
+                        }
+
+                        var samples = new double[60];
+                        for (var at = 0; at < samples.Length; at++)
+                        {
+                            var clock = System.Diagnostics.Stopwatch.StartNew();
+                            schedule().Complete();
+                            samples[at] = clock.Elapsed.TotalMilliseconds;
+                        }
+
+                        return Median(samples);
+                    }
+
                     var source = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
                     var kept = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * 4, 64, Unity.Collections.Allocator.Persistent);
                     var written = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * names.Length * 4, 64, Unity.Collections.Allocator.Persistent);
+                    var staged = (int*)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Malloc((long)count * names.Length * 4, 64, Unity.Collections.Allocator.Persistent);
                     try
                     {
                         Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(source, (long)count * 4);
                         Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(kept, (long)count * 4);
+                        Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(staged, (long)count * names.Length * 4);
                         var bytes = new G3FloorJob { Source = source, Kept = kept, Written = written, Params = names.Length };
-                        var warmedBytes = System.Diagnostics.Stopwatch.StartNew();
-                        for (var warm = 0; warm < 10 || warmedBytes.ElapsedMilliseconds < 3000; warm++)
-                        {
-                            Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
-                        }
-
-                        var times = new double[60];
-                        for (var at = 0; at < times.Length; at++)
-                        {
-                            var clock = System.Diagnostics.Stopwatch.StartNew();
-                            Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16).Complete();
-                            times[at] = clock.Elapsed.TotalMilliseconds;
-                        }
-
-                        floor = Median(times);
+                        floor = TimeJob(() => Unity.Jobs.IJobParallelForExtensions.Schedule(bytes, chunks, 16));
+                        var math = new G3ComputeJob { Source = source, Staged = staged };
+                        compute = TimeJob(() => Unity.Jobs.IJobParallelForExtensions.Schedule(math, chunks, 16));
+                        var rows = new G3PlaceJob { Staged = staged, Written = written };
+                        place = TimeJob(() => Unity.Jobs.IJobParallelForExtensions.Schedule(rows, chunks, 16));
                     }
                     finally
                     {
                         Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(source, Unity.Collections.Allocator.Persistent);
                         Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(kept, Unity.Collections.Allocator.Persistent);
                         Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(written, Unity.Collections.Allocator.Persistent);
+                        Unity.Collections.LowLevel.Unsafe.UnsafeUtility.Free(staged, Unity.Collections.Allocator.Persistent);
                     }
                 }
 
-                result = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers: every chunk changed " + changed + "; a tenth of chunks changed " + tenth + "; unchanged " + unchanged + "; memory floor (the bytes an all-changed resolve moves, no math) " + floor;
+                result = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + " workers: every chunk changed " + changed + "; a tenth of chunks changed " + tenth + "; unchanged " + unchanged + "; memory floor (the bytes an all-changed resolve moves, no math) " + floor + "; parts of a whole-number resolve on their own: int32 math for 4 params into a contiguous buffer " + compute + ", row-major write of 4 params " + place;
                 var layout = resolver.LayoutOf(template);
                 int SlotOf(string param)
                 {
@@ -614,6 +628,50 @@ namespace Sv.Columns.Entities.TlTests
                 {
                     written[row * Params + p] = value;
                 }
+            }
+        }
+    }
+
+    [BurstCompile(CompileSynchronously = true)]
+    unsafe struct G3ComputeJob : Unity.Jobs.IJobParallelFor
+    {
+        [Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* Source;
+        [Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* Staged;
+
+        public void Execute(int chunk)
+        {
+            var source = Source + (long)chunk * Law.Rows;
+            var staged = Staged + (long)chunk * 4 * Law.Rows;
+            for (var p = 0; p < 4; p++)
+            {
+                var times = p + 2;
+                var into = staged + p * Law.Rows;
+                for (var row = 0; row < Law.Rows; row++)
+                {
+                    var sum = 1 + source[row] * times;
+                    into[row] = sum > int.MaxValue - 1 ? int.MaxValue - 1 : sum < int.MinValue + 1 ? int.MinValue + 1 : sum;
+                }
+            }
+        }
+    }
+
+    [BurstCompile(CompileSynchronously = true)]
+    unsafe struct G3PlaceJob : Unity.Jobs.IJobParallelFor
+    {
+        [Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* Staged;
+        [Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* Written;
+
+        public void Execute(int chunk)
+        {
+            var staged = Staged + (long)chunk * 4 * Law.Rows;
+            var written = Written + (long)chunk * Law.Rows * 4;
+            for (var row = 0; row < Law.Rows; row++)
+            {
+                var into = written + row * 4;
+                into[0] = staged[row];
+                into[1] = staged[Law.Rows + row];
+                into[2] = staged[2 * Law.Rows + row];
+                into[3] = staged[3 * Law.Rows + row];
             }
         }
     }
