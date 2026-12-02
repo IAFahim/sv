@@ -84,6 +84,12 @@ cat > "$probe/Assets/SvColumnsBench/Editor/SvColumnsBench.Editor.asmdef" <<'JSON
 }
 JSON
 printf '%s\n' '-nullable:enable' > "$probe/Assets/SvColumnsBench/Editor/csc.rsp"
+state="$probe/sv-ci.state"
+if [ "$(cat "$state" 2>/dev/null)" != "${tl_commit:-none} done" ]; then
+  echo "probe Library reset: the last run was '$(cat "$state" 2>/dev/null || echo unknown)', this one is '${tl_commit:-none}'"
+  rm -rf "$probe/Library"
+fi
+echo "${tl_commit:-none} running" > "$state"
 status=0
 counts() { echo "errorCS=$(grep -c 'error CS' "$1" 2>/dev/null) warningCS=$(grep -c 'warning CS' "$1" 2>/dev/null) errorBC=$(grep -c 'error BC' "$1" 2>/dev/null)"; }
 burst_gate() {
@@ -147,6 +153,7 @@ PY
     *) echo "unknown step $step" >&2; status=1 ;;
   esac
 done
+echo "${tl_commit:-none} done" > "$state"
 metas=$(cd "$root" && git ls-files --others --exclude-standard -- 'packages/com.sv.columns/*.meta' 'packages/com.sv.columns/**/*.meta' 'packages/com.sv.columns.entities/*.meta' 'packages/com.sv.columns.entities/**/*.meta')
 if [ -n "$metas" ]; then
   mkdir -p "$out/metas"

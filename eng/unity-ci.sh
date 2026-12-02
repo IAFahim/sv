@@ -87,6 +87,12 @@ cat > "$probe/Assets/SvBench/Editor/SvBench.Editor.asmdef" <<'JSON'
 }
 JSON
 cp "$root/packages/com.sv.unity.v4/Runtime/csc.rsp" "$probe/Assets/SvBench/Editor/csc.rsp"
+state="$probe/sv-ci.state"
+if [ "$(cat "$state" 2>/dev/null)" != "${tl_commit:-none} done" ]; then
+  echo "probe Library reset: the last run was '$(cat "$state" 2>/dev/null || echo unknown)', this one is '${tl_commit:-none}'"
+  rm -rf "$probe/Library"
+fi
+echo "${tl_commit:-none} running" > "$state"
 status=0
 counts() { echo "errorCS=$(grep -c 'error CS' "$1" 2>/dev/null) warningCS=$(grep -c 'warning CS' "$1" 2>/dev/null) errorBC=$(grep -c 'error BC' "$1" 2>/dev/null)"; }
 for step in $steps; do
@@ -125,6 +131,7 @@ for step in $steps; do
     *) echo "unknown step $step" >&2; status=1 ;;
   esac
 done
+echo "${tl_commit:-none} done" > "$state"
 metas=$(cd "$root" && git ls-files --others --exclude-standard -- 'packages/*.meta')
 if [ -n "$metas" ]; then
   mkdir -p "$out/metas"
