@@ -427,7 +427,7 @@ What changed from the plan, on purpose, and what the gates measured.
 | P3, P4 tl.unity | IAFahim/tl.unity#71 | green in Unity 7000.0.0a23; merges after tl#694 |
 | P3 sv weave system | IAFahim/sv#138 (draft) | green in Unity; pins tl.unity to the #71 head, moves to main after #71 |
 | P5 sv HUD data | IAFahim/sv#137 | green in Unity |
-| P5 tl.unity.ui | tl.unity.ui branch `feat/entity-data` | not run in Unity yet (no CI there, local Unity was busy) |
+| P5 tl.unity.ui | IAFahim/tl.unity.ui#1 (draft) | not run in Unity yet (no CI there, local Unity was busy) |
 | P6 v3 reader | sv main | .NET only |
 
 **P3, Unity runtime.**
@@ -451,13 +451,13 @@ What changed from the plan, on purpose, and what the gates measured.
   - The hidden `_Param` sibling on generated clip mirrors, drawn as a popup beside the field. A chained field shows "(default)".
   - HelpBox warnings for a missing param or the wrong type.
   - The packer warns and the clip plays its baked value.
+  - Tl > Export writes a chained field as `{"param", "default"}` and declares the params in `tl.project.json`, only when some clip is chained, so plain projects stay readable by the plain tl tools. Tl > Import strips the chains before the plain reader, adds the params to Project Settings > Tl and sets the mirror's `_Param` field. Export, import and export again give the same files (`ParamsTests`).
 - Not built:
   - "Chain to sv…" through a registered hook
   - Play-mode live values
   - scrub preview
   - the Weave overview
   - the guide table
-  - the TlExport JSON round trip of `{"param", "default"}`
 
 **P5, UI.**
 - sv generates `Hud` per pack: listed lanes as int, `<Lane>_Percent` as a 0..1 float, and events as bool. All have `[GeneratePropertyBag]`.
