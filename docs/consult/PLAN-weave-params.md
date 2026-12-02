@@ -445,7 +445,9 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   |---|---|
   | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
   | Params tests | 8 of 8 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
-  | G1, G1b, G3 in Unity | not measured |
+  | G3 in Unity | not met: every chunk changed, median 2.904 ms for 1,048,576 entities x 4 params on 4 workers with Burst (gate 0.5 ms); a tenth changed 0.321 ms; unchanged 0.058 ms; memory floor of the same bytes 0.339 ms. CI box, `ColumnsWeaveTests`. The gap is arithmetic, so the kernel must get faster; see the brief. |
+  | G1 in Unity | met for time: 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. Instructions not counted in Unity. |
+  | G1b | not met on .NET (+18 to 20 %); not measured in Unity |
 
 **P4, editor.**
 - Built:
@@ -465,9 +467,15 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
     - A chained field on a precombined kind (Associative or Combine) says that it plays per entity. tl already routes such a kind to its per-entity path.
   - The plain tl tools (`tools/Tl.Bake`) still refuse a project with `params` ("unknown project property 'params'"). `tools/Tl.Params` strips them, as P2 decided; the message does not point there yet.
   - Item 8, the guide: Tl > Export Params Guide writes a markdown table of each param: its type, every clip field chained to it with its baked default, and its sv source per template. sv fills the source column through `TlExport.ParamSource`.
-- Not built:
-  - "Chain to sv…" (item 1), the rows in `ColumnsEntityAuthoring` (item 2) and Undo (item 7). These write the pack JSON from the editor; see the brief.
-  - Scrub preview (item 4)
+  - Item 1, "Chain…": a button beside a chainable clip field opens sv's picker (tl.unity `TlClipEditor.ChainToHost`, sv `TlEditor/ColumnsWeaveChain.cs`). It offers:
+    - the pack, from the open scenes
+    - the template, or every template
+    - the param name, suggested in snake_case from the field
+    - a number source (a lane of the entity or an anchor, times, plus) or, for a bool field, a condition
+    One Undo step adds the tl param, chains the clip and writes `timelines.params` in the pack JSON. Nothing else in the JSON changes; conditions keep `<` as typed. A source that the resolver rejects writes nothing, and the picker shows why.
+  - Item 2, rows: the `ColumnsEntityAuthoring` Inspector lists the template's params with their source, editable, and Remove for the template's own source.
+  - Item 7, Undo: the pack JSON stays the source of truth. `ColumnsPackEdit` holds it under Undo and writes the file again after undo and redo. Params in Project Settings > Tl are undoable too.
+  - Item 4, scrub preview: scrubbing a timeline on a `ColumnsEntityAuthoring` resolves its template and authored lanes into the preview entity (tl.unity `TlPreview.PreviewParams`). `ColumnsWeaveTests` checks that a preview burns by the unit's Dexterity 7, not the baked 20.
 
 **P5, UI.**
 - sv generates `Hud` per pack: listed lanes as int, `<Lane>_Percent` as a 0..1 float, and events as bool. All have `[GeneratePropertyBag]`.
@@ -475,11 +483,10 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
 - tl.unity.ui `TlUiEntityData<T>`:
   - shows one entity's data. With `Panel` and `ContainerId`, one panel shows several entities (the player, the hand, the backpack).
   - warns when a binding is TwoWay or ToSource, because the UI never writes game values.
-- Not built:
-  - HUD rows for a list of entities (the backpack)
-  - `data-source-type` guidance
-  - the "hand and backpack HUD" sample
-  - the UI Builder screenshot gate
+- HUD rows (IAFahim/sv#139): `timelines.hud.rows` names a list and its owner lane. Items carry the owner's slot + 1. The glue generates `<Name>Row : IBufferElementData` (`Item`, the pack's `Hud`, and `Slot`) and `ColumnsHudRowsSystem<T>`, which fills each owner's buffer in slot order, in Burst, with 0 B warm. Cost: owners x slots per frame.
+- `data-source-type`: with one `.asmdef` in the glue folder, the glue also writes `WeaveHud.uxml` (root `data-source-type` = `WeaveHud`, one section per anchor, a ListView per rows entry) and `<Name>Row.uxml`. Without one it warns SV0903. A Unity test imports the screen, checks `dataSourceType` and resolves `Hand.Health` and `Item.Health`.
+- tl.unity.ui (IAFahim/tl.unity.ui#2): `TlUiBufferRows.Target`, and the Hud sample's hand and backpack: Hand View with Target, Backpack Rows with Target, Hud Focus setting both, and Swap. Passed in Unity 7000.0.0a23 (EditMode 10/10, PlayMode 29/29 twice, UI code 0 B) and merged (70b2b41).
+- UI Builder picker on screen (G6): `docs/consult/weave-params-ui-builder-picker.png`. tl.unity.ui's Hud sample on Unity a22: the hand label's text binding inherits `HudSample.ItemHud`, and the path picker lists Health, MaxHealth and HealthFraction. The #139 Unity test checks sv's generated `WeaveHud.uxml` the same way.
 
 **P6, the v3 reader (`src/Sv.Host/HostParams.cs`).**
 - It takes the same `timelines` JSON as v4, anchors and params only. The v3 pack schema is unchanged, so no PackHash or digest moves.
@@ -499,4 +506,4 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
 - Preview: `sv params dump <v3 pack folder> --params p.json [--set Lane=v] [--int p]`.
 - .NET only. It is kept out of `com.sv.engine`, like `ColumnRunner.cs`, because v3 has no Entities host.
 
-**P7.** Not built (optional).
+**P7.** Not built. The plan makes it conditional: a latch only if designers ask for "frozen at clip start", and a pull mode only if a measurement asks for one. Neither has happened. A latch also changes tl core, which is under review in tl#694.

@@ -58,10 +58,18 @@ Full detail: plan section 16.
   - It is proven against a BigInteger reference (`HostParamsTests`).
   - Preview: `sv params dump <v3 folder> --params`.
 
+## Editor, rows and gates (2026-12-02, later)
+- #138 (with tl.unity#71 hooks): "Chain…" picker with one Undo step for the tl param, the clip and the pack JSON; template rows in `ColumnsEntityAuthoring`; scrub preview through `TlPreview.PreviewParams`. Green in Unity (EditMode 54/54).
+- #139: `timelines.hud.rows` (owner lane), `<Name>Row` buffers and `ColumnsHudRowsSystem<T>`, plus `WeaveHud.uxml` and `<Name>Row.uxml` with `data-source-type`. Green in Unity (51/51, rows 0 B warm).
+- tl.unity.ui: #1 merged after its first Unity gate; #2 adds `TlUiBufferRows.Target` and the Hud sample's hand and backpack (PlayMode 29/29 twice, UI code 0 B), merged.
+- G3 in Unity with Burst (CI box, 1,048,576 x 4 params, 4 workers): every chunk changed 2.904 ms (gate 0.5 ms, not met); a tenth changed 0.321 ms; unchanged 0.058 ms; memory floor of the same bytes 0.339 ms, so the gap is arithmetic.
+- G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers): met for time. A plain project on the params branch is as fast as main (all playing 13.3 and 13.2 ns/entity). Instruction counts not taken.
+- UI Builder picker on screen: `docs/consult/weave-params-ui-builder-picker.png` (tl.unity.ui Hud sample, Unity a22).
+
 ## Still open
-- G1, G1b and G3 in Unity with Burst: not measured. Commit marks for a zero-cost skip are not built.
+- G3: a faster resolve kernel (the floor is below the gate). Commit marks are not the answer (brief section 3).
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
 - The optional 16-sample `curve`.
-- The HUD rows for a list of entities (backpack), and the tl.unity.ui sample.
-- "Chain to sv…", template rows in `ColumnsEntityAuthoring`, Undo, and scrub preview (plan section 8 items 1, 2, 4 and 7).
+- P7 (latch, pull mode): only on a designer request or a measurement.
+- G1b: designed (a per-word chained mask; plain loop over the rest), to build after tl#694 merges. See the brief, section 3.
 - Decisions for the owner: `docs/consult/BRIEF-weave-params-open.md`.
