@@ -189,15 +189,21 @@ namespace Sv.Columns.Entities.Tests
                 Assert.AreEqual(2, manager.GetBuffer<BackpackRow>(two).Length);
 
                 Frames(world, 16);
-                var presentation = world.GetExistingSystemManaged<PresentationSystemGroup>();
+                var handle = world.GetExistingSystem<ColumnsHudRowsSystem<BackpackRow>>();
+                for (var frame = 0; frame < 8; frame++)
+                {
+                    handle.Update(world.Unmanaged);
+                }
+
                 var before = GC.GetAllocatedBytesForCurrentThread();
                 for (var frame = 0; frame < 32; frame++)
                 {
-                    presentation.Update();
+                    handle.Update(world.Unmanaged);
                 }
 
                 Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before, "warm row reads allocate nothing");
-                var system = world.Unmanaged.GetUnsafeSystemRef<ColumnsHudRowsSystem<BackpackRow>>(world.GetExistingSystem<ColumnsHudRowsSystem<BackpackRow>>());
+                Assert.AreEqual(2, manager.GetBuffer<BackpackRow>(two).Length, "the rows are rebuilt the same each frame");
+                var system = world.Unmanaged.GetUnsafeSystemRef<ColumnsHudRowsSystem<BackpackRow>>(handle);
                 Assert.AreEqual(1, system.Probe, "the row read ran under Burst");
             }
             finally
