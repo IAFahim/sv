@@ -58,10 +58,18 @@ Full detail: plan section 16.
   - It is proven against a BigInteger reference (`HostParamsTests`).
   - Preview: `sv params dump <v3 folder> --params`.
 
+## Editor, rows and gates (2026-12-02, later)
+- #138 (with tl.unity#71 hooks): "Chain…" picker with one Undo step for the tl param, the clip and the pack JSON; template rows in `ColumnsEntityAuthoring`; scrub preview through `TlPreview.PreviewParams`. Green in Unity (EditMode 54/54).
+- #139: `timelines.hud.rows` (owner lane), `<Name>Row` buffers and `ColumnsHudRowsSystem<T>`, plus `WeaveHud.uxml` and `<Name>Row.uxml` with `data-source-type`. Green in Unity (51/51, rows 0 B warm).
+- tl.unity.ui: #1 merged after its first Unity gate; #2 adds `TlUiBufferRows.Target` and the Hud sample's hand and backpack (PlayMode 29/29 twice, UI code 0 B), merged.
+- G3 in Unity with Burst (CI box, 1,048,576 x 4 params, 4 workers): every chunk changed 2.92 ms (gate 0.5 ms, not met); unchanged 0.060 ms.
+- G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers): met for time. A plain project on the params branch is as fast as main (all playing 13.3 and 13.2 ns/entity). Instruction counts not taken.
+
 ## Still open
-- G1, G1b and G3 in Unity with Burst: not measured. Commit marks for a zero-cost skip are not built.
+- G3: commit marks from the sv frame, so resolve skips chunks the step did not write (brief section 3).
+- G1b: per-entity fast-path choice in tl core (tl#694 is under review).
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
 - The optional 16-sample `curve`.
-- The HUD rows for a list of entities (backpack), and the tl.unity.ui sample.
-- "Chain to sv…", template rows in `ColumnsEntityAuthoring`, Undo, and scrub preview (plan section 8 items 1, 2, 4 and 7).
+- P7 (latch, pull mode): only on a designer request or a measurement.
+- UI Builder screenshot: the CI box's windowed Editor waits at the new Unity Editor Software Terms dialog (owner to accept).
 - Decisions for the owner: `docs/consult/BRIEF-weave-params-open.md`.
