@@ -18,11 +18,24 @@ A tl clip field can be chained to a param (tl#694), but nothing in sv computed t
   - Change-skip compares a chunk's source lanes, alive word and template with a snapshot. It compares values, so it stays right after a rollback. Chunks with anchored sources are never skipped.
 - `ReferenceParams` (BigInteger, walks the `Cond` tree, float by exact distance to neighbours) and `sv params dump <pack.json> [--set Lane=v,..] [--int p,..]`.
 - `ColumnView.ChunkCount`, `ChunkAlive`, `ChunkTemplate`, `ChunkLane` (read-only use).
-- Tests: `tests/Sv.Columns.Tests/ParamTests.cs` (27), `tests/Sv.Columns.Timelines/WeaveRollbackTests.cs` (3, compiled only when the tl checkout has `src/Tl.Core/Params.cs`: run with `TL_ROOT=<tl with #694>`).
-  - Negative controls, each turns a test red: skip ignores lanes, anchored chunks skipped, float ties away from even, int ties away from even, no tl restore on rollback, no resolve.
+- Tests: `tests/Sv.Columns.Tests/ParamTests.cs` (32), `tests/Sv.Columns.Timelines/WeaveRollbackTests.cs` (4, compiled only when the tl checkout has `src/Tl.Core/Params.cs`: run with `TL_ROOT=<tl with #694>`).
+  - `ParamTests` covers full and part chunks with 1, 2, 3 and 4 terms against the reference, and checks that chunk split, order and 4 threads give the same rows.
+  - Negative controls, each turns a test red:
+    - skip ignores lanes (before and after the XOR rewrite)
+    - anchored chunks skipped
+    - float ties away from even
+    - int ties away from even
+    - the 4th term dropped
+    - 3 terms on the 2-term path
+    - the full-chunk path without a floor
+    - no tl restore on rollback
+    - no resolve
+    - no layout sync after rewind
+    - no rebind after `Resize` (the test host crashes)
+- The sv integration suites pass with `TL_ROOT` at tl#694 as well (Twin 32, NorthStar3 24, Columns.Timelines 9, Web 6).
 
 ## Coupled rollback (plan section 7)
-`Weave` in `WeaveRollbackTests.cs` is the host protocol: save the tl `PlaybackImage` at each frame start; to roll back, `World.Rewind(f)` + `players.Restore(image f)`, then step coupled (inputs, resolve, tl tick, kinds, outbox, sv frame), regenerating tl-origin records. The rolled-back run equals a fresh run cell for cell and digest for digest. sv-only `Resimulate()` after the same edit gives a different digest (it replays stale tl records).
+`Weave` in `WeaveRollbackTests.cs` is the host protocol: save the tl `PlaybackImage` at each frame start; to roll back, `World.Rewind(f)` + `players.Restore(image f)`, then step coupled (inputs, resolve, tl tick, kinds, outbox, sv frame), regenerating tl-origin records. The rolled-back run equals a fresh run cell for cell, digest for digest and layout for layout, with a spawn and a despawn that exist only in the original script. Param layouts are host state: re-derive them from the view after `Rewind` (`SyncLayouts`), and call `Bind` again after `ParamTable.Resize`. sv-only `Resimulate()` after the same edit gives a different digest (it replays stale tl records).
 
 ## G3 (not met on .NET)
 `Sv.Columns.Bench params 1000000 0 4 200`: 1M entities x 4 params (2 float, 1 int, 1 bool), 4 workers, on a loaded machine (load average 10):

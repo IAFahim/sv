@@ -98,6 +98,15 @@ namespace Sv.Columns.Timelines
                 {
                     players.Start(command.Who, timelines.Find(command.What.Substring(6)));
                 }
+                else if (command.What.StartsWith("spawn ", StringComparison.Ordinal))
+                {
+                    Spawn(command.What.Substring(6));
+                }
+                else if (command.What == "despawn")
+                {
+                    World.Despawn(command.Who);
+                    table.SetLayout(command.Who, 0);
+                }
                 else
                 {
                     World.Set(command.Who, Pack.Lane(command.What), command.Value);
@@ -116,10 +125,30 @@ namespace Sv.Columns.Timelines
             Frame++;
         }
 
+        public int Bound => table.Rows.Bound;
+
+        public int[] Layouts => Enumerable.Range(0, 8).Select(slot => table.Rows.Header->Layouts[slot]).ToArray();
+
+        public void SyncLayouts()
+        {
+            var view = World.View;
+            for (var slot = 0; slot < Capacity; slot++)
+            {
+                table.SetLayout(slot, view.IsAlive(slot) ? layoutOfTemplate[view.TemplateOf(slot)] : 0);
+            }
+        }
+
+        public void Grow(int entities)
+        {
+            table.Resize(entities);
+            Resolver.Bind(table.ValuesOf(0), Resolver.Stride);
+        }
+
         public void RollBack(int frame, List<Command> corrected)
         {
             World.Rewind(frame);
             players.Restore(images[frame % Ring]);
+            SyncLayouts();
             Cells.RemoveAll(c => c.Frame >= frame);
             Digests.RemoveRange(frame, Digests.Count - frame);
             script.Clear();
@@ -226,6 +255,13 @@ namespace Sv.Columns.Timelines
             if (corrected)
             {
                 script.Add(new Command(5, 0, "Health", 60));
+                script.Add(new Command(12, 2, "start burn", 0));
+            }
+            else
+            {
+                script.Add(new Command(7, 0, "spawn dummy", 0));
+                script.Add(new Command(8, 3, "start burn", 0));
+                script.Add(new Command(10, 2, "despawn", 0));
             }
 
             return script;
@@ -236,6 +272,7 @@ namespace Sv.Columns.Timelines
             var weave = new Weave(Script(corrected));
             Assert.Equal(0, weave.Spawn("dummy"));
             Assert.Equal(1, weave.Spawn("dummy"));
+            Assert.Equal(2, weave.Spawn("dummy"));
             while (weave.Frame < frames)
             {
                 weave.Step();
@@ -269,6 +306,35 @@ namespace Sv.Columns.Timelines
 
             Assert.Equal(fresh.Cells, rolled.Cells);
             Assert.Equal(fresh.Digests, rolled.Digests);
+            Assert.Equal(fresh.Bound, rolled.Bound);
+            Assert.Equal(fresh.Layouts, rolled.Layouts);
+            Assert.Contains(fresh.Cells, c => c.Slot == 2 && c.Column == Rig.Fire);
+            Assert.Equal(3, rolled.Bound);
+        }
+
+        [Fact]
+        public void Growing_the_param_table_and_binding_again_keeps_every_value()
+        {
+            using var fresh = Fresh(true, Frames);
+            var grown = new Weave(Script(true));
+            using (grown)
+            {
+                Assert.Equal(0, grown.Spawn("dummy"));
+                Assert.Equal(1, grown.Spawn("dummy"));
+                Assert.Equal(2, grown.Spawn("dummy"));
+                while (grown.Frame < Frames)
+                {
+                    if (grown.Frame == 7)
+                    {
+                        grown.Grow(Weave.Capacity * 2);
+                    }
+
+                    grown.Step();
+                }
+
+                Assert.Equal(fresh.Cells, grown.Cells);
+                Assert.Equal(fresh.Digests, grown.Digests);
+            }
         }
 
         [Fact]

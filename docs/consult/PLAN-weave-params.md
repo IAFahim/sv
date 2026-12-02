@@ -371,3 +371,48 @@ G0 runs in scratch and is reversible, so it needs no yes (rule 15). It runs next
 - **Converters.** Chaining is undocumented in Unity, so the HUD data delivers display-ready types. Revisit if Unity 7 documents chaining.
 - **Live spans.** If designers expect "frozen at jump start", the latch moves earlier.
 - **Coupled-rollback memory.** Rewinding tl needs a tl save per frame in the window, or a snapshot plus replay. sv's guide puts H = 32 at 1M entities at about 5 GB for sv alone. Measure the tl side in P2, or scope rollback to smaller worlds (a match, not a whole MMO shard).
+
+## 15. As built (P1 and P2, 2026-12-02)
+
+What changed from the plan, on purpose, and what the gates measured.
+
+**P1, tl (IAFahim/tl#694, issue tl#692).**
+- Plain and bound twins. Every generated kind method and event loop comes twice: the plain copy is main's code, and the bound copy patches chained clips. A never-taken call in the hot `Run` cost about 4%, so no bind code is in the plain copy.
+- Bound kinds opt out of the span and pulse value tables and dense mode, for every entity (`KindStore.BoundKinds`, from `TimelineWorld.Chains(pairKey)`). This is G1b's cost.
+- `ParamRows` holds a `ParamHeader*`, so a copy stays right after `AddLayout` and `Resize`.
+- The JSON front end is a separate `tools/Tl.Params` package. The budget waiver was not assumed.
+- The `when` grammar was not extended. An anchored bool is a single-lane compare (`from` + `atLeast`/`atMost`).
+- Gates:
+
+  | Gate | Result |
+  |---|---|
+  | G1 | instructions per tick vs main: +0.018% to −0.08% |
+  | G1b | not met: +17.9% / +20.1% (bound kinds lose tables for all entities) |
+  | G4 | 0 B |
+  | G5 | byte-identical |
+
+**P2, sv (issue 0536).**
+- Change-skip compares each chunk's source lanes, alive word and template with a snapshot. It does not use commit marks.
+  - It is right after a rollback, because it compares values.
+  - It is not free: an unchanged chunk costs a read of its source lanes, 1.1 to 1.4 ms per 1M entities x 4 params on 4 workers.
+  - Commit marks from the sv frame would make that 0; they are not built.
+- Exact math: integer-only float rounding (ties to even) and int rounding (half to even, saturating). Measured cost per entity per param:
+
+  | Param | Instructions |
+  |---|---|
+  | float, 3 terms | 127 |
+  | bool `when` | 95 |
+  | int, 1 term | 66 |
+  | int, add only | 58 |
+
+- G3 is not met on .NET.
+  - 1M x 4 params, 4 workers, on a loaded machine: 13 to 17 ms with every chunk changed, 1.1 to 1.4 ms unchanged.
+  - The 0.5 ms target assumed a SIMD-cheap conversion.
+  - The Unity Burst number comes with P3.
+- `min` and `max` are the two ends of `clamp`. The 16-sample `curve` is not built.
+- An empty or dead anchor reads 0.
+- Host contracts, all shown in `tests/Sv.Columns.Timelines/WeaveRollbackTests.cs`:
+  - Each param's kind comes from the tl declaration (`ParamResolver(pack, kinds, capacity)`).
+  - Call `Bind` again after `ParamTable.Resize`. Without it, the test host crashes.
+  - Re-derive param layouts from the view after `Rewind` (`SyncLayouts`).
+  - Coupled rollback: rewind sv and restore tl, then step coupled and regenerate tl records. sv-only `Resimulate()` replays stale records and differs.

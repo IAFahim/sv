@@ -129,6 +129,7 @@ public sealed unsafe class ParamTests
     [InlineData("\"params\": { \"p\": { \"*\": { \"when\": \"Mana > 0\" } } }", "unknown lane 'Mana'")]
     [InlineData("\"params\": { \"p\": { \"*\": { \"from\": \"self.Health\" } } }", "needs atLeast, atMost or both")]
     [InlineData("\"hud\": { \"lanes\": [\"Mana\"] }", "timelines.hud.lanes: unknown lane 'Mana'")]
+    [InlineData("\"curve\": [1, 2]", "weave params use the keys anchors, params and hud")]
     public void BadSourcesAreNamed(string timelines, string expected)
     {
         var json = "{ \"lanes\": [ { \"name\": \"Health\", \"default\": 10 } ], \"channels\": [\"Hit\"], \"templates\": [ { \"name\": \"player\" } ], \"timelines\": { " + timelines + " } }";
@@ -294,6 +295,117 @@ public sealed unsafe class ParamTests
                 }
             }
         }
+    }
+
+    const string Shapes = """
+        {
+          "lanes": [ { "name": "A", "default": 1 }, { "name": "B", "default": 2 }, { "name": "C", "default": 3 }, { "name": "D", "default": 4 }, { "name": "E", "default": 5 } ],
+          "channels": ["Hit"],
+          "templates": [ { "name": "full" }, { "name": "part" } ],
+          "timelines": { "params": {
+            "one": { "*": { "terms": [ ["self.A", "0.5"] ] } },
+            "two": { "*": { "terms": [ ["self.A", "1.25"], ["self.B", "-3"] ], "add": "0.5" } },
+            "three": { "*": { "terms": [ ["self.A", "0.1"], ["self.B", "0.01"], ["self.C", "-7.5"] ], "clamp": ["-500000000", "500000000"] } },
+            "four": { "*": { "terms": [ ["self.A", "1"], ["self.B", "2"], ["self.C", "3"], ["self.D", "-0.000001"] ], "add": "-1.5" } },
+            "flat": { "*": { "add": "2.5" } },
+            "fourf": { "*": { "terms": [ ["self.A", "0.3"], ["self.B", "0.7"], ["self.C", "-0.9"], ["self.D", "999.999999"] ], "max": "1000" } }
+          } }
+        }
+        """;
+
+    static readonly ParamKind[] ShapeKinds = { ParamKind.Int, ParamKind.Float, ParamKind.Int, ParamKind.Int, ParamKind.Int, ParamKind.Float };
+
+    [Theory]
+    [InlineData(21ul)]
+    [InlineData(22ul)]
+    [InlineData(23ul)]
+    public void FullChunksAndEveryTermCountMatchReference(ulong seed)
+    {
+        using var pack = PackJson.Read(Shapes).Compile();
+        using var world = new ColumnWorld(pack, 64 * 6);
+        using var resolver = new ParamResolver(pack, ShapeKinds, world.Capacity);
+        var reference = new ReferenceParams(pack, ShapeKinds);
+        var dice = new Dice(seed);
+        var slots = new List<int>();
+        for (var i = 0; i < 64 * 2 + 9; i++)
+        {
+            slots.Add(world.Spawn(pack.Template("full")));
+        }
+
+        for (var i = 0; i < 40; i++)
+        {
+            slots.Add(world.Spawn(pack.Template("part")));
+        }
+
+        var values = new int[world.Capacity * resolver.Stride];
+        fixed (int* rows = values)
+        {
+            resolver.Bind(rows, resolver.Stride);
+            for (var round = 0; round < 4; round++)
+            {
+                foreach (var slot in slots)
+                {
+                    for (var lane = 0; lane < 5; lane++)
+                    {
+                        if (round == 0 || dice.Chance(15))
+                        {
+                            world.Set(slot, lane, Value(dice));
+                        }
+                    }
+                }
+
+                resolver.Resolve(world.View, default);
+                foreach (var slot in slots)
+                {
+                    for (var p = 0; p < ShapeKinds.Length; p++)
+                    {
+                        Assert.True(reference.Value(world.View, null, slot, p) == rows[slot * resolver.Stride + p], "seed " + seed + " round " + round + " slot " + slot + " param " + pack.Params.Names[p]);
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void ChunkSplitOrderAndThreadsDoNotChangeRows()
+    {
+        using var pack = PackJson.Read(Shapes).Compile();
+        using var world = new ColumnWorld(pack, 64 * 40);
+        var dice = new Dice(77);
+        for (var i = 0; i < 64 * 30 + 17; i++)
+        {
+            var slot = world.Spawn(dice.Next(2));
+            for (var lane = 0; lane < 5; lane++)
+            {
+                world.Set(slot, lane, Value(dice));
+            }
+        }
+
+        using var whole = new ParamResolver(pack, ShapeKinds, world.Capacity);
+        using var split = new ParamResolver(pack, ShapeKinds, world.Capacity);
+        using var threaded = new ParamResolver(pack, ShapeKinds, world.Capacity);
+        var a = new int[world.Capacity * whole.Stride];
+        var b = new int[world.Capacity * whole.Stride];
+        var c = new int[world.Capacity * whole.Stride];
+        fixed (int* ra = a, rb = b, rc = c)
+        {
+            whole.Bind(ra, whole.Stride);
+            split.Bind(rb, split.Stride);
+            threaded.Bind(rc, threaded.Stride);
+            whole.Resolve(world.View, default);
+            var chunks = world.View.ChunkCount;
+            var cuts = new[] { 0, 1, 2, 7, 8, 19, 33, chunks };
+            for (var i = cuts.Length - 2; i >= 0; i--)
+            {
+                split.Resolve(world.View, default, cuts[i], cuts[i + 1] - cuts[i]);
+            }
+
+            var view = world.View;
+            Parallel.For(0, chunks, new ParallelOptions { MaxDegreeOfParallelism = 4 }, chunk => threaded.Resolve(view, default, chunk, 1));
+        }
+
+        Assert.Equal(a, b);
+        Assert.Equal(a, c);
     }
 
     [Fact]

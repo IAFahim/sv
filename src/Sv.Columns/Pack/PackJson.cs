@@ -108,7 +108,15 @@ namespace Sv.Columns
                 return;
             }
 
-            Known(timelines, "pack.timelines", problems, "cards", "outbox", "starts", "anchors", "params", "hud");
+            foreach (var pair in timelines)
+            {
+                if (Array.IndexOf(new[] { "cards", "outbox", "starts", "anchors", "params", "hud" }, pair.Key) < 0)
+                {
+                    problems.Add("pack.timelines: unknown key '" + pair.Key + "' (expected cards, outbox, starts)");
+                    problems.Add("pack.timelines: weave params use the keys anchors, params and hud");
+                }
+            }
+
             glue.Cards.AddRange(Names(timelines, "cards", "pack.timelines", problems));
             foreach (var (item, where) in Items(timelines, "outbox", "pack.timelines", problems))
             {
