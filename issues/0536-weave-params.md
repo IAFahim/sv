@@ -71,5 +71,5 @@ Full detail: plan section 16.
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
 - The optional 16-sample `curve`.
 - P7 (latch, pull mode): only on a designer request or a measurement.
-- G1b: on .NET met when no entity has params (+111.5 % / +101.0 % to +0.0 %), IAFahim/tl#695 stacked on tl#694. Mixed worlds still +99 % / +83 % for entities without params, mostly the fused run; the fix needs a tl `src` budget raise (the reviewer's call). Unity: not done. See the brief, section 3.
+- G1b: on .NET met when no entity has params (+0.0 %), IAFahim/tl#695 stacked on tl#694 (per-word mask `ParamHeader.Words`, tl `src` budget 562,000 B). Entities without params in a mixed world: +2.3 % / +3.5 % (0.1 % bound), +5.8 % / +8.4 % (half), not met there. Unity port in progress. See the brief, section 3.
 - Decisions taken 2026-12-03: `docs/consult/BRIEF-weave-params-open.md`, section 0. tl#694 still needs one reviewer.
