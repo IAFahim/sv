@@ -3,11 +3,25 @@
 Date: 2026-12-02. Plan: `docs/consult/PLAN-weave-params.md`. Section 16 says what is built.
 Each item says what blocks it and what decision is needed.
 
+## 0. Decisions taken (2026-12-03)
+
+The owner handed the open decisions to the agent on 2026-12-03 ("take decisions for me"). Taken:
+
+- **G3:** accepted as measured. It is not met as written. The gate now counts changed entities, by this decision. Net of the 0.060 ms that unchanged chunks cost, 0.5 ms covers about 1 in 7 entities changing for fractional rules ((0.5 - 0.060) / (3.226 - 0.060) = 0.14) and about 2 in 3 for whole-number rules ((0.5 - 0.060) / (0.713 - 0.060) = 0.67). A vectorisable exact rounding (option b) is not funded. No more kernel work.
+- **G1b:** build it now, as a PR stacked on tl#694. tl's AGENTS.md allows stacked review, and a #694 reviewer would flag the +18 to 20 % anyway.
+- **Re-pin:** when tl#694 merges, merge tl.unity#71, re-pin sv#138 to tl.unity main, and merge it. Any session that sees the merge does this.
+- **tl#694 review:** still needs one reviewer. The implementer does not approve it, and no new agent is started (owner rule).
+- **Windows Unity runs:** skipped. A seat costs money. Linux CI covers the Unity gates; windows-latest covers .NET determinism.
+- **CI box terms dialog:** left unaccepted. It only stops a windowed a23 Editor, and nothing needs one now.
+- **Second-agent rerun:** dropped. The recipe stays in section 3.
+- **Where gates run:** relative gates (G1, G1b, G2) on the owner's quiet Linux desktop under `bench.lock` and `unity.lock`; G3 on the CI box, as before.
+- **tl.unity.ui CI job:** not added. It stays local-only; the Unity gate is run by hand before each merge.
+
 ## 1. Who reviews tl#694
 
 - **The chain:** IAFahim/tl#694 (P1, tl core), then IAFahim/tl.unity#71, then IAFahim/sv#138, which re-pins to tl.unity main.
 - **What blocks it:** tl's AGENTS.md says the implementer does not approve its own PR. The owner said to launch no more agents.
-- **Decision needed:** who reviews #694, or whether the owner waives the rule for it. Until then #71 and #138 stay open and green.
+- **Decided (2026-12-03):** it waits for one reviewer. Until then #71 and #138 stay open and green.
 
 ## 2. Backpack rows in the HUD (built)
 
@@ -17,7 +31,7 @@ Each item says what blocks it and what decision is needed.
 
 ## 3. Speed gates in Unity (G1, G1b, G3)
 
-- **G3: not met.** Measured on the CI box: Ryzen 5 8500G, 16 MB L3 cache. Test: `ColumnsWeaveTests`, Burst, 1,048,576 entities x 4 params, 4 workers. Medians in ms; the gate is 0.5 ms with every chunk changed.
+- **G3: not met as written; accepted on the owner's delegation (2026-12-03, section 0).** Measured on the CI box: Ryzen 5 8500G, 16 MB L3 cache. Test: `ColumnsWeaveTests`, Burst, 1,048,576 entities x 4 params, 4 workers. Medians in ms; the gate is 0.5 ms with every chunk changed.
 
   | case | before #141 | after #141 |
   |---|---|---|
@@ -36,11 +50,8 @@ Each item says what blocks it and what decision is needed.
   - Where the 0.713 ms goes is not attributed. Timed separately: the floor is 0.320 ms and the int32 math alone is 0.104 ms, which together make about 0.43 ms. The other 0.28 ms is unexplained. Candidates: the world's chunk lane layout, and the snapshot pass.
   - Unchanged chunks cost 0.060 ms, not 0: each chunk still reads its source lanes to compare. Commit marks could remove that read. They would save at most 0.06 ms and add a risk of stale values (a missed mark), so I recommend against them.
   - Kernel work for G3 stops here.
-  - **Decision needed:**
-    - (a) accept about 3.2 ms per million changed entities for fractional rules (0.36 ms when a tenth change) and 0.7 ms for whole-number rules; or
-    - (b) fund a vectorisable exact rounding for fractional rules, for example a fixed-point multiply that avoids the division. It would need its own proof against `ReferenceParams`;
-    - and either way, decide whether the gate should count changed entities rather than all entities.
-- **G1 in Unity: met, for time and instructions.** A plain project (nothing chained) is not slower on the params branch and runs the same instructions.
+  - **Decided (2026-12-03):** (a) accept about 3.2 ms per million changed entities for fractional rules (0.36 ms when a tenth change) and 0.7 ms for whole-number rules. The gate counts changed entities. Not taken: (b) a vectorisable exact rounding, for example a fixed-point multiply that avoids the division.
+- **G1 in Unity: instructions met; time met at 11 workers; one-thread row B +7.6 % still open.** A plain project (nothing chained) runs the same instructions on the params branch. These numbers are for tl.unity params head 91b78f1. G1b changes the same loop, so G1 is measured again after G1b, with row B on one thread over 5 or more rounds.
   - Setup: Unity 7000.0.0a22, Burst, 11 workers, `KindBench` at 1,000,000 entities (the bench's `N` raised from 100,000 in scratch copies only), on the owner's Linux desktop (12 cores, quiet). Two separate projects, tl.unity main 6a9afe9 and params 91b78f1, 3 rounds taken in turn.
   - Medians, main then params: all playing 13.3 and 13.2 ns/entity; a tenth playing 3.8 and 3.7; staggered 13.2 and 13.2; no boundary 13.2 and 13.2 ns/playback. The gate is +2 %.
   - At 100,000 entities: 14.0 and 13.5; 2.7 and 2.7; 13.2 and 13.0; 12.9 and 13.0.
@@ -48,9 +59,9 @@ Each item says what blocks it and what decision is needed.
   - Means, main then params: all playing 253.811 G and 253.809 G (-0.001 %); a tenth playing 42.706 G and 42.705 G (0.000 %); staggered 253.921 G and 253.833 G (-0.034 %); no boundary 253.908 G and 254.034 G (+0.050 %). Rounds differ by up to 0.063 %. The gate is +2 %.
   - One-thread times from the same run, for the record: all playing 76.7 and 76.6 ns/entity; staggered 75.5 and 76.5; no boundary 77.3 and 78.9; a tenth playing 23.6 and 25.4 (+7.6 %). The tenth-playing gap has equal instructions, so it is not extra work. The time gate is judged on the 3-round 11-worker run above (3.8 and 3.7). To check it, rerun row B on one thread with more rounds.
   - Not done: a23. The CI box was not usable: another service there took 2 to 3 cores, and switching one project between tl.unity revisions crashed Unity (segfaults, false "compiler errors").
-- **Not done for any Unity gate:**
+- **Skipped by decision (2026-12-03), for every Unity gate:**
   - Windows. The Unity licence covers two machines and three use it; the last Windows Unity job (sv `windows-player`, 2026-12-01) ended with exit 198, no licence.
-  - A second agent rerunning the headline numbers (plan section 11, rule 16), because the owner said to launch no more agents. The recipe is below, so it is one step for whoever reruns.
+  - A second agent rerunning the headline numbers (plan section 11, rule 16). The owner said to launch no more agents. The recipe is below, so it is one step for whoever reruns.
 - **Rerun recipe:**
   - Take `_work/unity.lock` first (owner rule 6).
   - G1 in Unity, time: make two scratch projects with the manifest of the local tl.unity probe, `com.tl.unity` pointing at `git archive` copies of tl.unity main and of the params head. In both copies set `const int N = 1000000;` in `Tests/Kinds/Bench/KindBench.cs`. Import each project once. Then run 3 rounds in turn: `Unity -batchmode -quit -projectPath <project> -executeMethod KindGame.KindBench.RunBatch -kindsBench <log>`, and compare the medians of rows A, B, C and D.
@@ -59,15 +70,15 @@ Each item says what blocks it and what decision is needed.
 - **G1b:** not met on .NET (+18 to 20 %), because a kind fed by params loses its tables and dense rows for all entities.
   - The fix, designed and ready to build once tl#694 merges: per word of 64 entities, keep a mask of the entities that play a chained timeline for the kind, updated when playback starts or stops. The generated kind loop runs the plain path over `active & ~chained` and the bound twin over `active & chained`. Tables, dense rows and pulse hits stay on for the plain entities. The cost is one load and one AND per 64 entities.
   - It touches `KindStore` (drop the per-kind `_boundKinds` gating), both generators (`Tl.Gen.CSharp` `SystemEmitter` and `Tl.Gen.Unity`), and needs G1, G1b and G2 measured again on .NET with the tl#692 method, then in Unity.
-  - Not stacked on #694 now, because it changes the same core files that are under review.
-- **Decision still open:** whether CI numbers are enough or the gates wait for a quiet machine.
+  - **Decided (2026-12-03):** build it now, as a PR stacked on #694, although it changes the same core files.
+- **Decided (2026-12-03):** relative gates run on the quiet desktop, G3 on the CI box.
 
 ## 4. tl.unity.ui gate (done)
 
 - IAFahim/tl.unity.ui#1 passed the gate on Unity 7000.0.0a23 (llm box): compile clean, EditMode 10/10, PlayMode 28/28 twice. It is merged.
 - The sample tests need each sample's **Build** item first. Headless, that is `<Sample>Builder.BuildHeadless`.
 - IAFahim/tl.unity.ui#2 (Target, hand and backpack) passed the same gate: compile clean, all 5 samples built, EditMode 10/10, PlayMode 29/29 twice, Hud UI code 0 B. It is merged (70b2b41).
-- **Decision still open:** add a CI job like tl.unity's, or keep this repo local-only.
+- **Decided (2026-12-03):** no CI job for now; the repo stays local-only.
 
 ## 5. Editor items (built)
 
@@ -75,7 +86,7 @@ Each item says what blocks it and what decision is needed.
 - **UI Builder picker: shown** in `docs/consult/weave-params-ui-builder-picker.png`.
   - What it shows: tl.unity.ui's Hud sample in UI Builder (Unity 7000.0.0a22, on a hidden X display on the owner's desktop). The `handHealth` label's text binding inherits the data source type `HudSample.ItemHud` from the hand section, and its path picker lists Health, MaxHealth and HealthFraction.
   - The sample's struct has the shape sv generates. sv's own generated `WeaveHud.uxml` is checked by the #139 Unity test, not pictured.
-  - On the CI box a windowed a23 Editor still stops at the new Unity Editor Software Terms dialog. Accepting it is the owner's call.
+  - On the CI box a windowed a23 Editor still stops at the new Unity Editor Software Terms dialog. Left unaccepted by decision (section 0): nothing needs a windowed Editor there now.
 
 ## 6. P7 (not built)
 

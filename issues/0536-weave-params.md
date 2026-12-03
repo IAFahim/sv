@@ -63,13 +63,13 @@ Full detail: plan section 16.
 - #139: `timelines.hud.rows` (owner lane), `<Name>Row` buffers and `ColumnsHudRowsSystem<T>`, plus `WeaveHud.uxml` and `<Name>Row.uxml` with `data-source-type`. Green in Unity (51/51, rows 0 B warm).
 - tl.unity.ui: #1 merged after its first Unity gate; #2 adds `TlUiBufferRows.Target` and the Hud sample's hand and backpack (PlayMode 29/29 twice, UI code 0 B), merged.
 - G3 in Unity with Burst (CI box, 1,048,576 x 4 params, 4 workers), every chunk changed: fractional rules 3.226 ms, whole-number int rules 0.713 ms after #141 (was 2.901). The gate is 0.5 ms, so it is not met. A tenth changed: 0.134 ms. Unchanged: 0.060 ms. Floor: 0.320 ms.
-- G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers): met. A plain project on the params branch is as fast as main (all playing 13.3 and 13.2 ns/entity). Instructions (one thread, `perf stat` around the measured steps, 2 rounds): -0.034 % to +0.050 % against main in all four rows; the gate is +2 %.
+- G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers), for tl.unity 91b78f1: time met at 11 workers (all playing 13.3 and 13.2 ns/entity). Instructions met (one thread, `perf stat` around the measured steps, 2 rounds): -0.034 % to +0.050 % against main in all four rows; the gate is +2 %. One-thread time for a tenth playing is +7.6 % with equal instructions: still open, measured again after G1b.
 - UI Builder picker on screen: `docs/consult/weave-params-ui-builder-picker.png` (tl.unity.ui Hud sample, Unity a22).
 
 ## Still open
-- G3: the owner decides between accepting the measured cost and funding a vectorisable exact rounding for fractional rules (brief section 3). Kernel work stopped after #141.
+- G3: not met as written; accepted as measured on the owner's delegation (2026-12-03). The gate counts changed entities. Kernel work stopped after #141.
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
 - The optional 16-sample `curve`.
 - P7 (latch, pull mode): only on a designer request or a measurement.
-- G1b: designed (a per-word chained mask; plain loop over the rest), to build after tl#694 merges. See the brief, section 3.
-- Decisions for the owner: `docs/consult/BRIEF-weave-params-open.md`.
+- G1b: designed (a per-word chained mask; plain loop over the rest). Being built now as a PR stacked on tl#694 (decision 2026-12-03). See the brief, section 3.
+- Decisions taken 2026-12-03: `docs/consult/BRIEF-weave-params-open.md`, section 0. tl#694 still needs one reviewer.
