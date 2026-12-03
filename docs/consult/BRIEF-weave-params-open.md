@@ -51,7 +51,7 @@ The owner handed the open decisions to the agent on 2026-12-03 ("take decisions 
   - Unchanged chunks cost 0.060 ms, not 0: each chunk still reads its source lanes to compare. Commit marks could remove that read. They would save at most 0.06 ms and add a risk of stale values (a missed mark), so I recommend against them.
   - Kernel work for G3 stops here.
   - **Decided (2026-12-03):** (a) accept about 3.2 ms per million changed entities for fractional rules (0.36 ms when a tenth change) and 0.7 ms for whole-number rules. The gate counts changed entities. Not taken: (b) a vectorisable exact rounding, for example a fixed-point multiply that avoids the division.
-- **G1 in Unity: instructions met; time met at 11 workers; one-thread row B +7.6 % still open.** A plain project (nothing chained) runs the same instructions on the params branch. These numbers are for tl.unity params head 91b78f1. G1b changes the same loop, so G1 is measured again after G1b, with row B on one thread over 5 or more rounds.
+- **G1 in Unity: instructions met; time met at 11 workers; one-thread row B +7.6 % still open.** A plain project (nothing chained) runs the same instructions on the params branch. These numbers are for tl.unity params head 91b78f1. Row B stays open until the Unity G1b port changes that loop; then G1 is measured again, with row B on one thread over 5 or more rounds.
   - Setup: Unity 7000.0.0a22, Burst, 11 workers, `KindBench` at 1,000,000 entities (the bench's `N` raised from 100,000 in scratch copies only), on the owner's Linux desktop (12 cores, quiet). Two separate projects, tl.unity main 6a9afe9 and params 91b78f1, 3 rounds taken in turn.
   - Medians, main then params: all playing 13.3 and 13.2 ns/entity; a tenth playing 3.8 and 3.7; staggered 13.2 and 13.2; no boundary 13.2 and 13.2 ns/playback. The gate is +2 %.
   - At 100,000 entities: 14.0 and 13.5; 2.7 and 2.7; 13.2 and 13.0; 12.9 and 13.0.
@@ -73,9 +73,10 @@ The owner handed the open decisions to the agent on 2026-12-03 ("take decisions 
     - no entity bound: `loop` +111.5 % to +0.0 %, `act` +101.0 % to +0.0 %;
     - half bound: +129.4 % to +116.6 %, +115.5 % to +100.5 %;
     - every entity bound: +134.5 % to +133.7 %, +118.6 % to +118.3 %.
-  - G1 (KindShape, nothing chained) against tl#694: +0.023 %, +0.51 % (spread 1.5 %), -0.043 %, same hashes.
+  - G1 (KindShape, nothing chained) against tl#694, instructions only: +0.023 %, +0.51 % (spread 1.5 %), -0.043 %, same hashes. Time not measured.
+  - G2 (a bound visit over the per-entity path, `chained-all` against `rebaked-off`): `loop` +22.7 % to +22.3 %, `act` +5.7 % to +5.6 %. Unchanged, and `loop` is still over the +15 % gate: entities with params never go dense. tl#694's other G2 measure (against the same library's plain path) no longer applies, because that path now has its tables.
   - In a mixed world, entities without params still cost about +99 % (`loop`) and +83 % (`act`). About 95 % of that is the fused run falling back to per-kind loops. The fix (the fused run skips entities with a layout; the bound copies run for only those) needs about 600 bytes of generator source, more than the 258 left. A budget raise is the tl reviewer's call, listed in tl#695.
-  - Unity: not done, by decision (2026-12-03). tl.unity gates fed kinds in its own `KindIndex` (`ChainedKinds`) and generators. The port waits for the tl#695 review, because the mixed-world fix (if the budget raise is granted) changes the design Unity must copy. It then goes in a tl.unity PR stacked on #71. tl#695 CI is green.
+  - Unity: not done, by decision (2026-12-03). tl.unity gates fed kinds in its own `KindIndex` (`ChainedKinds`) and generators. The port waits for the tl#695 review, because its core approach is not reviewed yet; a mixed-world fused step, if the budget raise is granted, would come on top. It then goes in a tl.unity PR stacked on #71. tl#695 CI is green.
 - **Decided (2026-12-03):** relative gates run on the quiet desktop, G3 on the CI box.
 
 ## 4. tl.unity.ui gate (done)

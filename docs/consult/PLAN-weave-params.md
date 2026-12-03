@@ -388,7 +388,8 @@ What changed from the plan, on purpose, and what the gates measured.
   | Gate | Result |
   |---|---|
   | G1 | instructions per tick vs main: +0.018% to −0.08% |
-  | G1b | not met: +17.9% / +20.1% (bound kinds lose tables for all entities) |
+  | G1b | not met: +17.9% / +20.1% (bound kinds lose tables for all entities). tl#695: met when no entity has params |
+  | G2 | over the per-entity path (tl#695 bench, `chained-all` vs `rebaked-off`): `loop` +22.3 %, `act` +5.6 %; `loop` is over +15 % (entities with params never go dense) |
   | G4 | 0 B |
   | G5 | byte-identical |
 
@@ -447,7 +448,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
   | Params tests | 8 of 8 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
   | G3 in Unity | not met as written; accepted as measured (decision 2026-12-03; the gate counts changed entities). 1,048,576 entities x 4 params, 4 workers, Burst, CI box, `ColumnsWeaveTests`, every chunk changed (gate 0.5 ms): fractional rules 3.226 ms; whole-number int rules 0.713 ms after #141 (2.901 before), with small lane values (the int32 path; large-value chunks use the int64 loop, untimed with row-major writes). A tenth changed: 0.134 ms (whole-number). Unchanged: 0.060 ms. Memory floor: 0.320 ms. Decision in the brief, sections 0 and 3. |
-  | G1 in Unity | instructions met; time met at 11 workers; one-thread row B +7.6 % open. For tl.unity 91b78f1, measured again after G1b. 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. One thread, 2 rounds: a tenth playing 23.6 and 25.4 ns/entity (+7.6 %, equal instructions). Instructions (2026-12-03, one thread, `perf stat -e instructions:u` around the measured steps only, mean of 2 rounds): all playing -0.001 %, a tenth playing 0.000 %, staggered -0.034 %, no boundary +0.050 %; rounds differ by up to 0.063 %. |
+  | G1 in Unity | instructions met; time met at 11 workers; one-thread row B +7.6 % open. For tl.unity 91b78f1; measured again after the Unity G1b port. 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. One thread, 2 rounds: a tenth playing 23.6 and 25.4 ns/entity (+7.6 %, equal instructions). Instructions (2026-12-03, one thread, `perf stat -e instructions:u` around the measured steps only, mean of 2 rounds): all playing -0.001 %, a tenth playing 0.000 %, staggered -0.034 %, no boundary +0.050 %; rounds differ by up to 0.063 %. |
   | G1b | .NET: met when no entity has params (IAFahim/tl#695: +111.5 % / +101.0 % to +0.0 % on `benchmarks/ParamsFed`); a mixed world still +99 % / +83 % for entities without params (fused runs; needs a tl `src` budget raise). Not measured in Unity. |
 
 **P4, editor.**
