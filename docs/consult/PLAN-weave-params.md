@@ -389,7 +389,7 @@ What changed from the plan, on purpose, and what the gates measured.
   |---|---|
   | G1 | instructions per tick vs main: +0.018% to −0.08% |
   | G1b | not met: +17.9% / +20.1% (bound kinds lose tables for all entities). tl#695: met when no entity has params |
-  | G2 | over the per-entity path (tl#695 bench, `chained-all` vs `rebaked-off`): `loop` +22.3 %, `act` +5.6 %; `loop` is over +15 % (entities with params never go dense) |
+  | G2 | over the per-entity path (tl#695 bench, `chained-all` vs `rebaked-off`): `loop` +22.3 %, `act` +5.6 %; `loop` is over +15 %; cause not known yet (not dense mode: the baseline has none) |
   | G4 | 0 B |
   | G5 | byte-identical |
 
