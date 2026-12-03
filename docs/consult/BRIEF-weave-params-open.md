@@ -9,8 +9,10 @@ The owner handed the open decisions to the agent on 2026-12-03 ("take decisions 
 
 - **G3:** accepted as measured. It is not met as written. The gate now counts changed entities, by this decision. Net of the 0.060 ms that unchanged chunks cost, 0.5 ms covers about 1 in 7 entities changing for fractional rules ((0.5 - 0.060) / (3.226 - 0.060) = 0.14) and about 2 in 3 for whole-number rules ((0.5 - 0.060) / (0.713 - 0.060) = 0.67). A vectorisable exact rounding (option b) is not funded. No more kernel work.
 - **G1b:** build it now, as a PR stacked on tl#694. tl's AGENTS.md allows stacked review, and a #694 reviewer would flag the +18 to 20 % anyway. Built: IAFahim/tl#695 (section 3). Owner, later on 2026-12-03: full access and budget to finish (tl `src` budget raised to 562,000 B).
-- **Re-pin:** when tl#694 merges, merge tl.unity#71, re-pin sv#138 to tl.unity main, and merge it. Any session that sees the merge does this.
-- **tl#694 review:** still needs one reviewer. The implementer does not approve it, and no new agent is started (owner rule).
+- **G1b in a mixed world:** accepted as measured. With no entity holding params it is met (+0.0 %), so a plain project pays nothing. Entities without params in a world where some have them cost +2.3 % / +3.5 % (`loop` / `act`, 0.1 % bound) and +6.3 % / +7.1 % (half bound), against the +2 % gate (IAFahim/tl#695 at fd82d3a4, the merged head). That cost is the mask and the separate bound pass that keep fed kinds on their tables; nothing cheaper is known. Unity (tl.unity#72): row B -1.5 %.
+- **G2 `loop`:** accepted as measured: +25.1 % against the +15 % gate (`act` +7.7 %, met). It was +22.3 % before #695 and is not dense mode; the cause is open in IAFahim/tl#697, to be worked on only when a game measures it.
+- **Re-pin:** when tl#694 merges, merge tl.unity#71, re-pin sv#138 to tl.unity main, and merge it. Any session that sees the merge does this. tl#695 merged into the branch (f3263997) and tl#694 into tl main (6604e4aa) on 2026-12-03.
+- **tl#694 review:** done. A reviewer agent's verdict was "merge both" (#694 and #695); merged with merge commits after all five CI jobs passed.
 - **Windows Unity runs:** skipped. A seat costs money. Linux CI covers the Unity gates; windows-latest covers .NET determinism.
 - **CI box terms dialog:** left unaccepted. It only stops a windowed a23 Editor, and nothing needs one now.
 - **Second-agent rerun:** dropped. The recipe stays in section 3.
