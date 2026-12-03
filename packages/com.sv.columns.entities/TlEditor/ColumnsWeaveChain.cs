@@ -13,6 +13,7 @@ using UnityEngine.Playables;
 
 namespace Sv.Columns.Entities.Timelines
 {
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class ColumnsWeaveChain
     {
         public const string Every = "*";

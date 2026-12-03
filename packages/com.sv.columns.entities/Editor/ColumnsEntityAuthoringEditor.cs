@@ -5,6 +5,7 @@ using UnityEngine;
 namespace Sv.Columns.Entities
 {
     [CustomEditor(typeof(ColumnsEntityAuthoring))]
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class ColumnsEntityAuthoringEditor : Editor
     {
         public static Action<ColumnsEntityAuthoring>? Extra;
