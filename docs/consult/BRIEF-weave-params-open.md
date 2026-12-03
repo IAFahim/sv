@@ -75,7 +75,7 @@ The owner handed the open decisions to the agent on 2026-12-03 ("take decisions 
     - every entity bound: +134.5 % to +133.7 %, +118.6 % to +118.3 %.
   - G1 (KindShape, nothing chained) against tl#694: +0.023 %, +0.51 % (spread 1.5 %), -0.043 %, same hashes.
   - In a mixed world, entities without params still cost about +99 % (`loop`) and +83 % (`act`). About 95 % of that is the fused run falling back to per-kind loops. The fix (the fused run skips entities with a layout; the bound copies run for only those) needs about 600 bytes of generator source, more than the 258 left. A budget raise is the tl reviewer's call, listed in tl#695.
-  - Unity: not done. tl.unity gates fed kinds in its own `KindIndex` (`ChainedKinds`) and generators; the same change goes in a tl.unity PR stacked on #71.
+  - Unity: not done, by decision (2026-12-03). tl.unity gates fed kinds in its own `KindIndex` (`ChainedKinds`) and generators. The port waits for the tl#695 review, because the mixed-world fix (if the budget raise is granted) changes the design Unity must copy. It then goes in a tl.unity PR stacked on #71. tl#695 CI is green.
 - **Decided (2026-12-03):** relative gates run on the quiet desktop, G3 on the CI box.
 
 ## 4. tl.unity.ui gate (done)
