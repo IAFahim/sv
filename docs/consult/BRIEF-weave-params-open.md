@@ -8,7 +8,7 @@ Each item says what blocks it and what decision is needed.
 The owner handed the open decisions to the agent on 2026-12-03 ("take decisions for me"). Taken:
 
 - **G3:** accepted as measured. It is not met as written. The gate now counts changed entities, by this decision. Net of the 0.060 ms that unchanged chunks cost, 0.5 ms covers about 1 in 7 entities changing for fractional rules ((0.5 - 0.060) / (3.226 - 0.060) = 0.14) and about 2 in 3 for whole-number rules ((0.5 - 0.060) / (0.713 - 0.060) = 0.67). A vectorisable exact rounding (option b) is not funded. No more kernel work.
-- **G1b:** build it now, as a PR stacked on tl#694. tl's AGENTS.md allows stacked review, and a #694 reviewer would flag the +18 to 20 % anyway.
+- **G1b:** build it now, as a PR stacked on tl#694. tl's AGENTS.md allows stacked review, and a #694 reviewer would flag the +18 to 20 % anyway. Built: IAFahim/tl#695 (section 3).
 - **Re-pin:** when tl#694 merges, merge tl.unity#71, re-pin sv#138 to tl.unity main, and merge it. Any session that sees the merge does this.
 - **tl#694 review:** still needs one reviewer. The implementer does not approve it, and no new agent is started (owner rule).
 - **Windows Unity runs:** skipped. A seat costs money. Linux CI covers the Unity gates; windows-latest covers .NET determinism.
@@ -67,10 +67,15 @@ The owner handed the open decisions to the agent on 2026-12-03 ("take decisions 
   - G1 in Unity, time: make two scratch projects with the manifest of the local tl.unity probe, `com.tl.unity` pointing at `git archive` copies of tl.unity main and of the params head. In both copies set `const int N = 1000000;` in `Tests/Kinds/Bench/KindBench.cs`. Import each project once. Then run 3 rounds in turn: `Unity -batchmode -quit -projectPath <project> -executeMethod KindGame.KindBench.RunBatch -kindsBench <log>`, and compare the medians of rows A, B, C and D.
   - G1 in Unity, instructions: in the same scratch copies, make `KindBench` write `enable` before and `disable` after the measured steps to a FIFO, and wait for the ack. Run each row under `perf stat -e instructions:u -x, --control fifo:<ctl>,<ack> -D -1 -- Unity ...` with 0 job workers.
   - G3: run sv's `sv Unity columns` workflow on #138 (a push, or `gh workflow run unity-columns.yml --ref feat/0536-weave-unity`) and read the `SVCOLUMNS G3` line.
-- **G1b:** not met on .NET (+18 to 20 %), because a kind fed by params loses its tables and dense rows for all entities.
-  - The fix, designed and ready to build once tl#694 merges: per word of 64 entities, keep a mask of the entities that play a chained timeline for the kind, updated when playback starts or stops. The generated kind loop runs the plain path over `active & ~chained` and the bound twin over `active & chained`. Tables, dense rows and pulse hits stay on for the plain entities. The cost is one load and one AND per 64 entities.
-  - It touches `KindStore` (drop the per-kind `_boundKinds` gating), both generators (`Tl.Gen.CSharp` `SystemEmitter` and `Tl.Gen.Unity`), and needs G1, G1b and G2 measured again on .NET with the tl#692 method, then in Unity.
-  - **Decided (2026-12-03):** build it now, as a PR stacked on #694, although it changes the same core files.
+- **G1b on .NET: met when no entity has params; not met in a mixed world.** IAFahim/tl#695, stacked on tl#694.
+  - The change: fed kinds keep their span and pulse tables. The bound copy reads the tables only for entities without a param layout. While any entity has params, fed pulses travel as entries and fused runs with a fed kind step aside. An entity with params never goes dense. No public API change; 258 bytes of the `src` budget left.
+  - Bench `benchmarks/ParamsFed` (params test game, 1M entities, one timeline, hash-checked), instructions per tick against the rebaked library, tl#694 then tl#695:
+    - no entity bound: `loop` +111.5 % to +0.0 %, `act` +101.0 % to +0.0 %;
+    - half bound: +129.4 % to +116.6 %, +115.5 % to +100.5 %;
+    - every entity bound: +134.5 % to +133.7 %, +118.6 % to +118.3 %.
+  - G1 (KindShape, nothing chained) against tl#694: +0.023 %, +0.51 % (spread 1.5 %), -0.043 %, same hashes.
+  - In a mixed world, entities without params still cost about +99 % (`loop`) and +83 % (`act`). About 95 % of that is the fused run falling back to per-kind loops. The fix (the fused run skips entities with a layout; the bound copies run for only those) needs about 600 bytes of generator source, more than the 258 left. A budget raise is the tl reviewer's call, listed in tl#695.
+  - Unity: not done. tl.unity gates fed kinds in its own `KindIndex` (`ChainedKinds`) and generators; the same change goes in a tl.unity PR stacked on #71.
 - **Decided (2026-12-03):** relative gates run on the quiet desktop, G3 on the CI box.
 
 ## 4. tl.unity.ui gate (done)
