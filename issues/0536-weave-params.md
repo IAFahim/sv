@@ -63,7 +63,7 @@ Full detail: plan section 16.
 - #139: `timelines.hud.rows` (owner lane), `<Name>Row` buffers and `ColumnsHudRowsSystem<T>`, plus `WeaveHud.uxml` and `<Name>Row.uxml` with `data-source-type`. Green in Unity (51/51, rows 0 B warm).
 - tl.unity.ui: #1 merged after its first Unity gate; #2 adds `TlUiBufferRows.Target` and the Hud sample's hand and backpack (PlayMode 29/29 twice, UI code 0 B), merged.
 - G3 in Unity with Burst (CI box, 1,048,576 x 4 params, 4 workers), every chunk changed: fractional rules 3.226 ms, whole-number int rules 0.713 ms after #141 (was 2.901). The gate is 0.5 ms, so it is not met. A tenth changed: 0.134 ms. Unchanged: 0.060 ms. Floor: 0.320 ms.
-- G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers): met for time. A plain project on the params branch is as fast as main (all playing 13.3 and 13.2 ns/entity). Instruction counts not taken.
+- G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers): met. A plain project on the params branch is as fast as main (all playing 13.3 and 13.2 ns/entity). Instructions (one thread, `perf stat` around the measured steps, 2 rounds): -0.034 % to +0.050 % against main in all four rows; the gate is +2 %.
 - UI Builder picker on screen: `docs/consult/weave-params-ui-builder-picker.png` (tl.unity.ui Hud sample, Unity a22).
 
 ## Still open

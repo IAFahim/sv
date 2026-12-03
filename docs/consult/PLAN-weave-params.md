@@ -446,7 +446,7 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
   | Params tests | 8 of 8 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
   | G3 in Unity | not met. 1,048,576 entities x 4 params, 4 workers, Burst, CI box, `ColumnsWeaveTests`, every chunk changed (gate 0.5 ms): fractional rules 3.226 ms; whole-number int rules 0.713 ms after #141 (2.901 before), with small lane values (the int32 path; large-value chunks use the int64 loop, untimed with row-major writes). A tenth changed: 0.134 ms (whole-number). Unchanged: 0.060 ms. Memory floor: 0.320 ms. Decision in the brief, section 3. |
-  | G1 in Unity | met for time: 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. Instructions not counted in Unity. |
+  | G1 in Unity | met: 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. Instructions (2026-12-03, one thread, `perf stat -e instructions:u` around the measured steps only, mean of 2 rounds): all playing -0.001 %, a tenth playing 0.000 %, staggered -0.034 %, no boundary +0.050 %; rounds differ by up to 0.063 %. |
   | G1b | not met on .NET (+18 to 20 %); not measured in Unity |
 
 **P4, editor.**
