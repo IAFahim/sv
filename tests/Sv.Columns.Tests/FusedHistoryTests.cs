@@ -2,6 +2,7 @@ using Sv.Columns.Canon;
 
 namespace Sv.Columns.Tests;
 
+[Collection(AllocationCollection.Name)]
 public sealed unsafe class FusedHistoryTests
 {
     static string ArenaPath()

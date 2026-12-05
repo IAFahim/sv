@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace Sv.Columns.Tests;
 
+[Collection(AllocationCollection.Name)]
 public sealed class EdgeTests
 {
     static ColumnPack Small()

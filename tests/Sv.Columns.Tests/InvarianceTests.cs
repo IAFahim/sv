@@ -1,5 +1,6 @@
 namespace Sv.Columns.Tests;
 
+[Collection(AllocationCollection.Name)]
 public sealed class InvarianceTests
 {
     readonly struct Hit

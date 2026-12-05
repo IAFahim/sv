@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace Sv.Columns.Tests;
 
+[Collection(AllocationCollection.Name)]
 public sealed unsafe class ParamTests
 {
     const string Hero = """

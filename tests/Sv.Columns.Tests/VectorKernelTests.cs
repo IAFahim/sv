@@ -1,5 +1,6 @@
 namespace Sv.Columns.Tests;
 
+[Collection(AllocationCollection.Name)]
 public sealed class VectorKernelTests
 {
     static int Any(Dice dice) => (dice.Next(65536) << 16) | dice.Next(65536);

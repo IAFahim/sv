@@ -95,6 +95,7 @@ public sealed class FrameScript
     }
 }
 
+[Collection(AllocationCollection.Name)]
 public sealed class HistoryTests
 {
     static CompiledPack Arena() => ArenaPack.Build().Compile();
