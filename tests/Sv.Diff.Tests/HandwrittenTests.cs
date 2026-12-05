@@ -81,6 +81,27 @@ namespace DiffTests
         }
 
         [Fact]
+        public void An_edge_when_reads_an_event_that_rises_later_in_the_same_frame_on_both_hosts()
+        {
+            var values = "{\"schema\":1,\"nextLane\":3,\"rows\":[\n"
+                + "{\"id\":0,\"name\":\"Health\",\"class\":\"intrinsic\",\"default\":100},\n"
+                + "{\"id\":1,\"name\":\"StunTicks\",\"class\":\"intrinsic\",\"default\":0},\n"
+                + "{\"lane\":2,\"word\":0,\"name\":\"Stunned\",\"class\":\"event\",\"default\":false},\n"
+                + "{\"lane\":2,\"word\":1,\"name\":\"LowHealth\",\"class\":\"event\",\"default\":false},\n"
+                + "{\"id\":0,\"name\":\"Physical\",\"class\":\"channel\"},\n"
+                + "{\"id\":1,\"name\":\"StunTime\",\"class\":\"channel\",\"into\":\"StunTicks\"},\n"
+                + "{\"id\":2,\"name\":\"Healing\",\"class\":\"channel\"}\n]}";
+            var rules = "{\"schema\":1,\"rows\":[\n"
+                + "{\"id\":1,\"name\":\"health_flow\",\"layer\":\"flow\",\"then\":[{\"add\":[\"Health\",\"Healing\"]},{\"subtract\":[\"Health\",\"Physical\"]}]},\n"
+                + "{\"id\":2,\"name\":\"stunned\",\"layer\":\"event\",\"event\":\"Stunned\",\"enter\":{\"gt\":[\"StunTicks\",0]}},\n"
+                + "{\"id\":3,\"name\":\"low_health\",\"layer\":\"event\",\"event\":\"LowHealth\",\"enter\":{\"lt\":[\"Health\",50]}},\n"
+                + "{\"id\":4,\"name\":\"stunned_while_low\",\"layer\":\"edge\",\"event\":\"Stunned\",\"edge\":\"enter\",\"when\":\"self.LowHealth\",\"then\":[{\"emit\":{\"to\":\"Self\",\"channel\":\"Healing\",\"amount\":7}}]}\n]}";
+            var scenario = "{\"schema\":1,\"name\":\"edge_reads_later_event\",\"frames\":4,\"entities\":[{\"name\":\"E0\",\"template\":\"base\"}],"
+                + "\"sends\":[{\"frame\":0,\"target\":\"E0\",\"channel\":\"Physical\",\"amount\":80},{\"frame\":0,\"target\":\"E0\",\"channel\":\"StunTime\",\"amount\":5}]}";
+            SameOnBothHosts(new GeneratedCase { Seed = -7, Namespace = "Diff.EdgeReadsLaterEvent", Values = values, Rules = rules, Cards = NoCards, Templates = OneTemplate, Scenario = scenario });
+        }
+
+        [Fact]
         public void A_pack_without_forwarding_templates_compiles_without_warnings()
         {
             var item = KernelCompiler.Build(new[] { new GeneratedCase { Seed = -6, Namespace = "Diff.NoForwards", Values = AbsorbValues, Rules = AbsorbRules, Cards = NoCards, Templates = OneTemplate, Scenario = HitScenario(1) } }).Single();

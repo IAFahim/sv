@@ -1452,6 +1452,7 @@ namespace Sv.Rules.Reference
         List<OutwardEvent> Events(TargetFrame?[] frames, List<bool[]> statChanged, List<bool> intrinsicChanged, List<RefRecord> next)
         {
             var edges = new List<OutwardEvent>();
+            var raisedEdges = new List<(int Slot, int Event, bool Level, Scope Scope)>();
             var zeros = new long[schema.Channels.Length];
             for (var slot = 0; slot < world.Capacity; slot++)
             {
@@ -1493,8 +1494,13 @@ namespace Sv.Rules.Reference
                     entity.Events[index] = level;
                     edges.Add(new OutwardEvent(rule.Event, slot, level, 0));
                     Note("event " + Trace.Slot(slot) + " " + schema.Events[index].Name + (level ? " enter" : " leave"));
-                    EdgeEmits(slot, rule.Event, level, scope, next);
+                    raisedEdges.Add((slot, rule.Event, level, scope));
                 }
+            }
+
+            foreach (var raised in raisedEdges)
+            {
+                EdgeEmits(raised.Slot, raised.Event, raised.Level, raised.Scope, next);
             }
 
             return edges;
