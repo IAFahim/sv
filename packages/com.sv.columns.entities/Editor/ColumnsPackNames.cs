@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace Sv.Columns.Entities
 {
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     static class ColumnsPackNames
     {
         static TextAsset? source;

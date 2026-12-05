@@ -9,6 +9,7 @@ using UnityEditor.PackageManager;
 
 namespace Sv.Unity.Tests
 {
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class TwinReplayTests
     {
         static string TwinFolder =>

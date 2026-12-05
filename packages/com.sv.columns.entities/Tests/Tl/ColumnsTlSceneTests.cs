@@ -350,11 +350,11 @@ namespace Sv.Columns.Entities.TlTests
             public Baked(GameObject[] roots)
             {
                 var hybrid = typeof(Baker<>).Assembly;
-                var utility = hybrid.GetType("Unity.Entities.BakingUtility", true);
-                var flags = Enum.Parse(utility.GetNestedType("BakingFlags", BindingFlags.Public | BindingFlags.NonPublic), "AssignName");
+                var utility = hybrid.GetType("Unity.Entities.BakingUtility", true)!;
+                var flags = Enum.Parse(utility.GetNestedType("BakingFlags", BindingFlags.Public | BindingFlags.NonPublic)!, "AssignName");
                 World = new World("sv columns tl scene baking");
                 blobs = new BlobAssetStore(128);
-                var settings = Activator.CreateInstance(hybrid.GetType("Unity.Entities.BakingSettings", true), flags, blobs);
+                var settings = Activator.CreateInstance(hybrid.GetType("Unity.Entities.BakingSettings", true)!, flags, blobs);
                 utility.GetMethod("BakeGameObjects", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, new object[] { World, roots, settings! });
             }
 

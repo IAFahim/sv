@@ -106,6 +106,7 @@ namespace Sv.Unity
         }
     }
 
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class SvWorlds
     {
         static readonly List<ISvWorld> Live = new List<ISvWorld>();

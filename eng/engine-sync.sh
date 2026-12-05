@@ -69,7 +69,7 @@ if [ "$mode" = "sync" ]; then
   asmdef Sv.Engine.Host '"Sv.Engine.Core"' "" true > "$dest/Runtime/Host/Sv.Engine.Host.asmdef"
   asmdef Sv.Engine.Rules '"Sv.Engine.Core"' '"Editor"' false > "$dest/Editor/Rules/Sv.Engine.Rules.asmdef"
   for area in Runtime/Core Runtime/Host Editor/Rules; do
-    printf '%s\n' '-nullable:enable' > "$dest/$area/csc.rsp"
+    printf '%s\n' '-nullable:enable' '-nowarn:UAL0010,UAL0013' > "$dest/$area/csc.rsp"
   done
   cat > "$dest/package.json" <<'JSON'
 {

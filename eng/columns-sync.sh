@@ -61,7 +61,7 @@ if [ "$mode" = "sync" ]; then
     "noEngineReferences": true
 }
 JSON
-  printf '%s\n' '-nullable:enable' > "$dest/Runtime/Columns/csc.rsp"
+  printf '%s\n' '-nullable:enable' '-nowarn:UAL0010,UAL0013' > "$dest/Runtime/Columns/csc.rsp"
   printf '%s\n' "$wanted" | sums > "$dest/SHA256SUMS"
   echo "synced $(wc -l < "$dest/SHA256SUMS") files into $dest"
   exit 0

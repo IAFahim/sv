@@ -3,6 +3,7 @@ using Unity.Burst;
 
 namespace Sv.Unity
 {
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static unsafe class SvProbe
     {
         public const int Unseen = 0;
