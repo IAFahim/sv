@@ -71,6 +71,14 @@ built=$?
 echo "packages: $engine_package target: $SMOKE_TARGET backend: $SMOKE_BACKEND"
 echo "build exit=$built errorCS=$(grep -c 'error CS' "$P/out/build.log") warningCS=$(grep -c 'warning CS' "$P/out/build.log") errorBC=$(grep -c 'error BC' "$P/out/build.log")"
 grep -E "SVSMOKE build" "$P/out/build.log"
+if [ $built -ne 0 ]; then
+  if [ -f "$P/out/build.log" ]; then
+    echo "build.log, last 40 lines:"
+    tail -n 40 "$P/out/build.log"
+  else
+    echo "no build.log: Unity exited before it opened the log"
+  fi
+fi
 status=1
 if [ $built -eq 0 ] && [ -f "$P/Build/$exe" ]; then
   timeout 900 "$P/Build/$exe" -batchmode -nographics -logFile "$p_arg/out/player.log"
