@@ -71,7 +71,7 @@ built=$?
 echo "packages: $engine_package target: $SMOKE_TARGET backend: $SMOKE_BACKEND"
 echo "build exit=$built errorCS=$(grep -c 'error CS' "$P/out/build.log") warningCS=$(grep -c 'warning CS' "$P/out/build.log") errorBC=$(grep -c 'error BC' "$P/out/build.log")"
 grep -E "SVSMOKE build" "$P/out/build.log"
-grep 'warning CS' "$P/out/build.log" | sort -u | sed -E 's#\\#/#g; s#^.*([Pp]ackages/com\.sv\.[a-z0-9.]+|Library/PackageCache/[^/@]+|Assets/[^/]+).*(warning CS[0-9]+).*$#warnings from \1 \2#' | grep '^warnings from' | sort | uniq -c
+grep 'warning CS' "$P/out/build.log" | sort -u | sed -E 's#\\#/#g; s#^.*([Pp]ackages/com\.sv\.[a-z0-9.]+|Library/PackageCache/[^/@]+|Assets/[^/]+).*(warning CS[0-9]+).*$#warnings from \1 \2#; t; s#^.*(warning CS[0-9]+).*$#warnings from elsewhere \1#' | grep '^warnings from' | sort | uniq -c
 if [ $built -ne 0 ]; then
   if [ -f "$P/out/build.log" ]; then
     echo "build.log, last 40 lines:"
