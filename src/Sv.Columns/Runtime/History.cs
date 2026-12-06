@@ -361,7 +361,7 @@ namespace Sv.Columns
                     Despawn(action.Slot);
                     return action.Done(action.Slot, true);
                 case ColumnActionKind.Set:
-                    if (!IsAlive(action.Slot) || (uint)action.Lane >= (uint)(laneCount - 2))
+                    if (!CanSetLane(action.Slot, action.Lane))
                     {
                         return action.Done(action.Slot, false);
                     }

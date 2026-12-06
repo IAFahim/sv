@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs.LowLevel.Unsafe;
@@ -70,37 +69,29 @@ namespace Sv.Columns.Entities
                 return 0;
             }
 
-            var all = new NativeArray<ColumnsLaneSet>(pending, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
-            var at = 0;
-            for (var t = 0; t < ThreadCount; t++)
+            var all = new NativeArray<ColumnLaneSet>(pending, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            try
             {
-                var list = Lists + t;
-                for (var i = 0; i < list->Length; i++)
+                var at = 0;
+                for (var t = 0; t < ThreadCount; t++)
                 {
-                    all[at++] = (*list)[i];
+                    var list = Lists + t;
+                    for (var i = 0; i < list->Length; i++)
+                    {
+                        var set = (*list)[i];
+                        all[at++] = new ColumnLaneSet(set.Slot, set.Lane, set.Value);
+                    }
+
+                    list->Clear();
                 }
 
-                list->Clear();
+                all.Sort();
+                return world.ApplySortedLaneSets(new ReadOnlySpan<ColumnLaneSet>(all.GetUnsafeReadOnlyPtr(), all.Length));
             }
-
-            all.Sort(new SlotLaneValue());
-            var view = world.View;
-            var settable = view.Lanes - 2;
-            var refused = 0L;
-            for (var i = 0; i < all.Length; i++)
+            finally
             {
-                var set = all[i];
-                if (!view.IsAlive(set.Slot) || (uint)set.Lane >= (uint)settable)
-                {
-                    refused++;
-                    continue;
-                }
-
-                world.Set(set.Slot, set.Lane, set.Value);
+                all.Dispose();
             }
-
-            all.Dispose();
-            return refused;
         }
 
         public void Dispose()
@@ -117,21 +108,6 @@ namespace Sv.Columns.Entities
 
             UnsafeUtility.Free(Lists, Allocator.Persistent);
             Lists = null;
-        }
-
-        struct SlotLaneValue : IComparer<ColumnsLaneSet>
-        {
-            public int Compare(ColumnsLaneSet x, ColumnsLaneSet y)
-            {
-                var bySlot = x.Slot.CompareTo(y.Slot);
-                if (bySlot != 0)
-                {
-                    return bySlot;
-                }
-
-                var byLane = x.Lane.CompareTo(y.Lane);
-                return byLane != 0 ? byLane : x.Value.CompareTo(y.Value);
-            }
         }
 
         public struct ParallelWriter
