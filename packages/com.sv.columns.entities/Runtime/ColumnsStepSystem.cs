@@ -232,7 +232,7 @@ namespace Sv.Columns.Entities
             entities.Sort();
             var components = new ComponentTypeSet(ComponentType.ReadWrite<ColumnsSlot>(), ComponentType.ReadWrite<ColumnsSlotCleanup>());
             var packLanes = world.View.Lanes - 2;
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
             for (var i = 0; i < entities.Length; i++)
             {
                 var entity = entities[i];
