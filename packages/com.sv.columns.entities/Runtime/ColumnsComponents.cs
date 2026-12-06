@@ -1,8 +1,11 @@
 using System;
-using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Unity.Collections;
 using Unity.Entities;
+
+[assembly: InternalsVisibleTo("Sv.Columns.Entities.Authoring")]
+[assembly: InternalsVisibleTo("Sv.Columns.Entities.Tests")]
 
 namespace Sv.Columns.Entities
 {
@@ -28,8 +31,7 @@ namespace Sv.Columns.Entities
     public struct ColumnsTemplate : IComponentData
     {
         public int Value;
-        public UnityEngine.Hash128 Pack;
-        public BlobAssetReference<BlobString> MissingName;
+        internal ColumnsName Name;
     }
 
     [InternalBufferCapacity(4)]
@@ -37,8 +39,91 @@ namespace Sv.Columns.Entities
     {
         public int Lane;
         public int Value;
-        public UnityEngine.Hash128 Pack;
-        public BlobAssetReference<BlobString> MissingName;
+        internal ColumnsName Name;
+    }
+
+    public struct ColumnsNamedLane
+    {
+        public string Name;
+        public int Value;
+    }
+
+    public static class ColumnsBindings
+    {
+        public static void SetNamed(EntityManager manager, Entity entity, string template, ReadOnlySpan<ColumnsNamedLane> overrides)
+        {
+            manager.AddComponent(entity, new ComponentTypeSet(typeof(ColumnsTemplate), typeof(ColumnsLaneValue), typeof(ColumnsNameChar)));
+            var names = manager.GetBuffer<ColumnsNameChar>(entity);
+            var lanes = manager.GetBuffer<ColumnsLaneValue>(entity);
+            manager.SetComponentData(entity, WriteNamed(names, lanes, template, overrides));
+        }
+
+        internal static ColumnsTemplate WriteNamed(DynamicBuffer<ColumnsNameChar> names, DynamicBuffer<ColumnsLaneValue> lanes,
+            string template, ReadOnlySpan<ColumnsNamedLane> overrides, CompiledPack? pack = null)
+        {
+            var previousNameLength = names.Length;
+            var previousLaneCount = lanes.Length;
+            names.Clear();
+            lanes.ResizeUninitialized(overrides.Length);
+            var binding = new ColumnsTemplate { Value = pack?.FindTemplate(template.AsSpan()) ?? -1, Name = ColumnsName.Append(names, template) };
+            for (var i = 0; i < overrides.Length; i++)
+            {
+                var lane = overrides[i];
+                lanes[i] = new ColumnsLaneValue
+                {
+                    Lane = pack?.FindLane(lane.Name.AsSpan()) ?? -1,
+                    Value = lane.Value,
+                    Name = ColumnsName.Append(names, lane.Name),
+                };
+            }
+
+            if (names.Length < previousNameLength)
+            {
+                names.TrimExcess();
+            }
+
+            if (lanes.Length < previousLaneCount)
+            {
+                lanes.TrimExcess();
+            }
+
+            return binding;
+        }
+    }
+
+    internal struct ColumnsName
+    {
+        int start;
+        int lengthPlusOne;
+
+        internal bool IsSet => lengthPlusOne != 0;
+
+        internal static ColumnsName Append(DynamicBuffer<ColumnsNameChar> names, string? name)
+        {
+            var text = name.AsSpan();
+            var start = names.Length;
+            names.ResizeUninitialized(start + text.Length);
+            for (var i = 0; i < text.Length; i++)
+            {
+                names[start + i] = new ColumnsNameChar { Value = text[i] };
+            }
+
+            return new ColumnsName { start = start, lengthPlusOne = text.Length + 1 };
+        }
+
+        internal unsafe ReadOnlySpan<char> Read(DynamicBuffer<ColumnsNameChar> names)
+        {
+            var length = lengthPlusOne - 1;
+            return !names.IsCreated || length <= 0 || start > names.Length - length
+                ? default
+                : new ReadOnlySpan<char>((char*)names.GetUnsafeReadOnlyPtr() + start, length);
+        }
+    }
+
+    [InternalBufferCapacity(32)]
+    internal struct ColumnsNameChar : IBufferElementData
+    {
+        public char Value;
     }
 
     public struct ColumnsSlot : IComponentData
@@ -85,41 +170,6 @@ namespace Sv.Columns.Entities
         public IntPtr Value;
     }
 
-    internal sealed class ColumnsBindingNames : IDisposable
-    {
-        readonly Dictionary<string, BlobAssetReference<BlobString>> missingNames =
-            new Dictionary<string, BlobAssetReference<BlobString>>(StringComparer.Ordinal);
-
-        public CompiledPack? Previous { get; set; }
-
-        public void Remap(ColumnsPackRemap.NameMap map, ref int id, ref BlobAssetReference<BlobString> missing)
-        {
-            var wasMissing = id == -1 && missing.IsCreated;
-            var name = wasMissing ? missing.Value.ToString() : map.Name(id);
-            id = name == null ? -1 : map.Resolve(name);
-            if (id >= 0 || name == null)
-            {
-                missing = default;
-            }
-            else if (!wasMissing)
-            {
-                if (!missingNames.TryGetValue(name, out missing))
-                {
-                    missing = ColumnsPacks.CreateName(name);
-                    missingNames.Add(name, missing);
-                }
-            }
-        }
-
-        public void Dispose()
-        {
-            foreach (var blob in missingNames.Values)
-            {
-                blob.Dispose();
-            }
-        }
-    }
-
     public static unsafe class ColumnsPacks
     {
         public static BlobAssetReference<ColumnsPackBlob> Create(string json)
@@ -139,20 +189,6 @@ namespace Sv.Columns.Entities
             }
 
             return builder.CreateBlobAssetReference<ColumnsPackBlob>(Allocator.Persistent);
-        }
-
-        public static BlobAssetReference<BlobString> CreateName(string name)
-        {
-            var builder = new BlobBuilder(Allocator.Temp);
-            try
-            {
-                builder.AllocateString(ref builder.ConstructRoot<BlobString>(), name);
-                return builder.CreateBlobAssetReference<BlobString>(Allocator.Persistent);
-            }
-            finally
-            {
-                builder.Dispose();
-            }
         }
 
         public static string JsonOf(ref ColumnsPackBlob blob) =>

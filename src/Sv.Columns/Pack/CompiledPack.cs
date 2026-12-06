@@ -67,6 +67,10 @@ namespace Sv.Columns
 
         public int Template(string name) => Find(templateIndex, name, "template");
 
+        public int FindLane(ReadOnlySpan<char> name, int hint = -1) => Find(LaneNames, LaneNames.Count - 2, name, hint);
+
+        public int FindTemplate(ReadOnlySpan<char> name, int hint = -1) => Find(TemplateNames, TemplateNames.Count, name, hint);
+
         public int CardLane(string name) => cardLanes[Find(cardIndex, name, "card")];
 
         static void Index(Dictionary<string, int> into, string[] names)
@@ -79,6 +83,24 @@ namespace Sv.Columns
 
         static int Find(Dictionary<string, int> map, string name, string what) =>
             map.TryGetValue(name, out var index) ? index : throw new KeyNotFoundException("no " + what + " named '" + name + "' in this pack");
+
+        static int Find(IReadOnlyList<string> names, int count, ReadOnlySpan<char> name, int hint)
+        {
+            if ((uint)hint < (uint)count && name.SequenceEqual(names[hint].AsSpan()))
+            {
+                return hint;
+            }
+
+            for (var id = 0; id < count; id++)
+            {
+                if (name.SequenceEqual(names[id].AsSpan()))
+                {
+                    return id;
+                }
+            }
+
+            return -1;
+        }
 
         public void Dispose()
         {

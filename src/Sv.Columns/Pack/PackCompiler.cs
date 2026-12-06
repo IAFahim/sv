@@ -740,6 +740,7 @@ namespace Sv.Columns
                 tables->AbsorbChannels = Copy(absorbChannels);
                 tables->Flows = Copy(flows);
                 tables->FlowCount = flows.Count;
+                tables->WideFlows = NeedsWideFlows(flows, lanes.Count, channels.Count);
                 tables->Bounds = Copy(bounds);
                 tables->BoundsCount = bounds.Count;
                 tables->Written = Copy(written);
@@ -763,6 +764,25 @@ namespace Sv.Columns
                 }
 
                 return new CompiledPack(pack, tables, Names(lanes), Names(channels), Names(kinds), Names(events), Names(templates), Names(cards)) { Params = paramSources };
+            }
+
+            static bool NeedsWideFlows(List<FlowTerm> flows, int laneCount, int channelCount)
+            {
+                const long laneMagnitude = 1L << 31;
+                const long recordMagnitude = 1L << (Record.AmountBits - 1);
+                const long totalMagnitude = PackLimits.ScaleProduct *
+                    (recordMagnitude * int.MaxValue + laneMagnitude * PackLimits.TemplateAmountBudget);
+                const long safeRepetitions = (long.MaxValue - laneMagnitude) / totalMagnitude;
+                var repetitions = new int[laneCount * channelCount];
+                foreach (var flow in flows)
+                {
+                    if (++repetitions[flow.Lane * channelCount + flow.Channel] > safeRepetitions)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             }
 
             static string[] Names(Dictionary<string, int> map)

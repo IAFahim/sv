@@ -166,6 +166,7 @@ namespace Sv.Columns
         public int* AbsorbChannels;
         public FlowTerm* Flows;
         public int FlowCount;
+        internal bool WideFlows;
         public BoundsEntry* Bounds;
         public int BoundsCount;
         public int* Written;

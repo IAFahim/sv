@@ -324,7 +324,7 @@ namespace Sv.Columns
 
         void Resolve(int[] values, int[] frozen, long[] gain, long[] loss)
         {
-            var wide = new long[values.Length];
+            var wide = new BigInteger[values.Length];
             for (var l = 0; l < values.Length; l++)
             {
                 wide[l] = values[l];
@@ -345,7 +345,7 @@ namespace Sv.Columns
             {
                 if (rule is AbsorbRule absorb)
                 {
-                    var budget = wide[lanes[absorb.Budget]];
+                    var budget = (long)wide[lanes[absorb.Budget]];
                     var pool = 0L;
                     foreach (var name in absorb.Channels)
                     {
@@ -369,12 +369,12 @@ namespace Sv.Columns
                 {
                     foreach (var name in flow.Add)
                     {
-                        wide[lanes[flow.Lane]] += gain[Channel(name)] + loss[Channel(name)];
+                        wide[lanes[flow.Lane]] += (BigInteger)gain[Channel(name)] + loss[Channel(name)];
                     }
 
                     foreach (var name in flow.Subtract)
                     {
-                        wide[lanes[flow.Lane]] -= gain[Channel(name)] + loss[Channel(name)];
+                        wide[lanes[flow.Lane]] -= (BigInteger)gain[Channel(name)] + loss[Channel(name)];
                     }
                 }
             }
@@ -387,8 +387,8 @@ namespace Sv.Columns
                     var floor = bounds.Floor.Lane != null ? wide[lanes[bounds.Floor.Lane]] : bounds.Floor.Value;
                     var ceiling = bounds.Ceiling.Lane != null ? wide[lanes[bounds.Ceiling.Lane]] : bounds.Ceiling.Value;
                     var value = wide[lane];
-                    value = bounds.Floor.Present ? Math.Max(value, floor) : value;
-                    value = bounds.Ceiling.Present ? Math.Min(value, ceiling) : value;
+                    value = bounds.Floor.Present ? BigInteger.Max(value, floor) : value;
+                    value = bounds.Ceiling.Present ? BigInteger.Min(value, ceiling) : value;
                     wide[lane] = value;
                 }
             }
@@ -399,7 +399,7 @@ namespace Sv.Columns
             {
                 if (l != eventsLane && l != enteredLane)
                 {
-                    values[l] = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, wide[l]));
+                    values[l] = (int)BigInteger.Max(int.MinValue, BigInteger.Min(int.MaxValue, wide[l]));
                 }
             }
 

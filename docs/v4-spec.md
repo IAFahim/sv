@@ -81,7 +81,7 @@ A record is dropped and counted in `ColumnWorld.Dropped` when:
 
 `ColumnWorld.Step()` runs `BeginFrame`, `Reduce(w)` for every writer, `Resolve(p)` for every part, then `EndFrame`. Records sent before `Step` are consumed by it. A host may run the reduces in parallel with each other and the resolves in parallel with each other (`ColumnRunner` does this on `Sv.Host.Workers`). Nothing may send between `BeginFrame` and `EndFrame`.
 
-Per alive row, in this order. All arithmetic is int64 unless stated; there is no per-term clamp.
+Per alive row, in this order. Accumulate, convert and absorb use int64. Flow and bounds use exact signed arithmetic until the int32 store.
 
 1. **Accumulate.** Every term is zeroed unless the row's gate admits its (channel, kind), then multiplied by `factor(channel, mask)`, the product of the times of the scale rules in `mask` that cover the channel (1 when none). For a record, `mask = gate.Flags & recordFlags`; for an op, `mask = gate.Flags & (gate.Flags >> 8)`. Positive terms add to the channel's gain, negative terms to its loss. Records and ops use the gate and lanes as they were at the start of the frame.
 2. **Convert**, in pack order: when the condition holds on the frame-start lanes, `moved = floor(gain[from] * numerator / denominator)`, then `gain[from] -= moved`, `gain[to] += moved`. The product is exact: with `denominator = 2^s`, `gain = q * 2^s + r`, the law computes `q * numerator + ((r * numerator) >> s)`, which never leaves int64 because `numerator <= denominator` and gains are never negative.
@@ -96,6 +96,8 @@ Per alive row, in this order. All arithmetic is int64 unless stated; there is no
    - kind: the kind lane's value when it is a declared kind, else 0.
 
 Dead rows are not changed. A spawned row starts from its template's values and a fresh gate.
+
+The row kernels use a signed two-word accumulator for flow and bounds. The Vector256 fold uses int64 when the compiler proves that every flow prefix fits. It bounds the combined magnitude of all gains and losses using the frame record limit, the template budget and the scale limit. Convert and absorb can only preserve or reduce that magnitude. Multiplying it by the largest number of occurrences of any channel on one lane, then adding the maximum starting lane magnitude, also bounds each intermediate. Bounds select among values already in that range.
 
 ## 4. Determinism
 

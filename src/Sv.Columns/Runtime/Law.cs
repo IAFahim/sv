@@ -9,6 +9,37 @@ namespace Sv.Columns
         public int Kind;
     }
 
+    internal struct FlowValue
+    {
+        public ulong Low;
+        public long High;
+
+        public FlowValue(long value)
+        {
+            Low = unchecked((ulong)value);
+            High = value >> 63;
+        }
+
+        public void Add(long value)
+        {
+            var sum = unchecked(Low + (ulong)value);
+            High += (value >> 63) + (sum < Low ? 1 : 0);
+            Low = sum;
+        }
+
+        public bool LessThan(FlowValue other) => High < other.High || (High == other.High && Low < other.Low);
+
+        public int Saturate()
+        {
+            if (LessThan(new FlowValue(int.MinValue)))
+            {
+                return int.MinValue;
+            }
+
+            return new FlowValue(int.MaxValue).LessThan(this) ? int.MaxValue : unchecked((int)Low);
+        }
+    }
+
     public static unsafe class Law
     {
         public const int Rows = 64;
@@ -184,9 +215,6 @@ namespace Sv.Columns
         public static long Fraction(long gain, int numerator, int shift) =>
             (gain >> shift) * numerator + (((gain & ((1L << shift) - 1)) * numerator) >> shift);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static long Saturate(long value) => value > int.MaxValue ? int.MaxValue : value < int.MinValue ? int.MinValue : value;
-
         public static void ResolveRow(PackTables* pack, int* lanes, long* totals, long* wide, long* gain, int row)
         {
             var channels = pack->ChannelCount;
@@ -233,37 +261,7 @@ namespace Sv.Columns
                 }
             }
 
-            for (var i = 0; i < pack->FlowCount; i++)
-            {
-                var flow = pack->Flows[i];
-                var net = gain[flow.Channel] + totals[(flow.Channel * 2 + 1) * Rows + row];
-                wide[flow.Lane] += flow.Sign > 0 ? net : -net;
-            }
-
-            for (var i = 0; i < pack->BoundsCount; i++)
-            {
-                var bounds = pack->Bounds[i];
-                var value = wide[bounds.Lane];
-                if (bounds.HasFloor != 0)
-                {
-                    var floor = bounds.FloorLane >= 0 ? Current(pack, lanes, wide, bounds.FloorLane, row) : bounds.Floor;
-                    value = value < floor ? floor : value;
-                }
-
-                if (bounds.HasCeiling != 0)
-                {
-                    var ceiling = bounds.CeilingLane >= 0 ? Current(pack, lanes, wide, bounds.CeilingLane, row) : bounds.Ceiling;
-                    value = value > ceiling ? ceiling : value;
-                }
-
-                wide[bounds.Lane] = value;
-            }
-
-            for (var w = 0; w < pack->WrittenCount; w++)
-            {
-                var lane = pack->Written[w];
-                lanes[lane * Rows + row] = (int)Saturate(wide[lane]);
-            }
+            StoreFlows(pack, lanes, totals, wide, gain, row);
 
             var levels = (uint)lanes[pack->EventsLane * Rows + row];
             var next = 0u;
@@ -279,17 +277,59 @@ namespace Sv.Columns
             lanes[pack->EnteredLane * Rows + row] = (int)(next & ~levels);
         }
 
-        static long Current(PackTables* pack, int* lanes, long* wide, int lane, int row)
+        static void StoreFlows(PackTables* pack, int* lanes, long* totals, long* initial, long* gain, int row)
+        {
+            var values = stackalloc FlowValue[PackLimits.Lanes + 2];
+            for (var w = 0; w < pack->WrittenCount; w++)
+            {
+                var lane = pack->Written[w];
+                values[lane] = new FlowValue(initial[lane]);
+            }
+
+            for (var i = 0; i < pack->FlowCount; i++)
+            {
+                var flow = pack->Flows[i];
+                var net = gain[flow.Channel] + totals[(flow.Channel * 2 + 1) * Rows + row];
+                values[flow.Lane].Add(flow.Sign > 0 ? net : -net);
+            }
+
+            for (var i = 0; i < pack->BoundsCount; i++)
+            {
+                var bounds = pack->Bounds[i];
+                var value = values[bounds.Lane];
+                if (bounds.HasFloor != 0)
+                {
+                    var floor = bounds.FloorLane >= 0 ? Current(pack, lanes, values, bounds.FloorLane, row) : new FlowValue(bounds.Floor);
+                    value = value.LessThan(floor) ? floor : value;
+                }
+
+                if (bounds.HasCeiling != 0)
+                {
+                    var ceiling = bounds.CeilingLane >= 0 ? Current(pack, lanes, values, bounds.CeilingLane, row) : new FlowValue(bounds.Ceiling);
+                    value = ceiling.LessThan(value) ? ceiling : value;
+                }
+
+                values[bounds.Lane] = value;
+            }
+
+            for (var w = 0; w < pack->WrittenCount; w++)
+            {
+                var lane = pack->Written[w];
+                lanes[lane * Rows + row] = values[lane].Saturate();
+            }
+        }
+
+        static FlowValue Current(PackTables* pack, int* lanes, FlowValue* values, int lane, int row)
         {
             for (var w = 0; w < pack->WrittenCount; w++)
             {
                 if (pack->Written[w] == lane)
                 {
-                    return wide[lane];
+                    return values[lane];
                 }
             }
 
-            return lanes[lane * Rows + row];
+            return new FlowValue(lanes[lane * Rows + row]);
         }
     }
 }
