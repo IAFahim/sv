@@ -22,8 +22,6 @@ namespace Sv.Columns.Entities
         public void OnUpdate(ref SystemState state) =>
             state.WorldUnmanaged.GetUnsafeSystemRef<ColumnsStepper>(lifecycle).Step(ref state, ColumnsClock.RenderFrame);
 
-        public void OnDestroy(ref SystemState state) => ColumnsStepper.Detach(ref state, ColumnsClock.RenderFrame);
-
         public static ColumnsBurstHost HostOf(EntityManager manager, Entity entity) =>
             (ColumnsBurstHost)GCHandle.FromIntPtr(manager.GetComponentData<ColumnsHostHandle>(entity).Value).Target!;
     }
@@ -59,8 +57,6 @@ namespace Sv.Columns.Entities
 
         public void OnUpdate(ref SystemState state) =>
             state.WorldUnmanaged.GetUnsafeSystemRef<ColumnsStepper>(lifecycle).Step(ref state, ColumnsClock.FixedStep);
-
-        public void OnDestroy(ref SystemState state) => ColumnsStepper.Detach(ref state, ColumnsClock.FixedStep);
     }
 
     [UpdateInGroup(typeof(ColumnsFixedStepGroup))]
@@ -91,20 +87,6 @@ namespace Sv.Columns.Entities
         {
             state.GetComponentTypeHandle<ColumnsState>(false);
             return state.World.GetOrCreateSystem<ColumnsStepper>();
-        }
-
-        public static void Detach(ref SystemState state, ColumnsClock clock)
-        {
-            var unmanaged = state.WorldUnmanaged;
-            var lifecycle = unmanaged.GetExistingUnmanagedSystem<ColumnsStepper>();
-            if (lifecycle != SystemHandle.Null)
-            {
-                ref var stepper = ref unmanaged.GetUnsafeSystemRef<ColumnsStepper>(lifecycle);
-                if (stepper.hostClock == clock)
-                {
-                    stepper.RetireIfChanged(state.EntityManager, Entity.Null, default, default);
-                }
-            }
         }
 
         public static EntityQuery Configs(ref SystemState state, ColumnsClock clock) => clock == ColumnsClock.FixedStep
