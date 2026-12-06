@@ -198,7 +198,21 @@ namespace Sv.Columns
         public static void ResolveChunk(PackTables* pack, TemplateTable* template, int* lanes, SlotGate* gates, ulong alive, Scratch area)
         {
             AddOps(pack, template, lanes, gates, area);
-            Fold(pack, lanes, alive, area);
+            if (pack->WideFlows)
+            {
+                for (var row = 0; row < Rows; row++)
+                {
+                    if (((alive >> row) & 1ul) != 0)
+                    {
+                        Law.ResolveRow(pack, lanes, area.Totals, area.Wide, area.Gain, row);
+                    }
+                }
+            }
+            else
+            {
+                Fold(pack, lanes, alive, area);
+            }
+
             Refresh(pack, lanes, gates, alive, area);
         }
 

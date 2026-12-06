@@ -44,3 +44,9 @@ The Release solution built with zero warnings and errors before and after the pa
 Unity 7000.0.0a22 Roslyn compiled all 11 Columns assemblies, including the Entities and Tl EditMode tests, with warnings treated as errors. EditMode execution remains pending. Run `dotnet build sv.slnx -c Release -p:NuGetAudit=false` and `dotnet test sv.slnx -c Release -p:NuGetAudit=false` for the .NET build and default tests.
 
 Run the three mirror checks with `bash eng/engine-sync.sh check`, `bash eng/columns-sync.sh check` and `bash eng/tl-plain-sync.sh check` (use the checkout pinned by `eng/tl-plain.stamp` for `TL_UNITY_ROOT`). Both source mirror checks and the pinned generator check passed. The three sample outputs and the four v3 benchmark digests matched their goldens. The latter reported zero warm allocation, as did `dotnet run -c Release --project benchmarks/Sv.Columns.Bench -- history 20000 500 4 24 8`.
+
+## Council review follow-up
+
+The copied pending binding and older prefab now use the same spawn path. A binding owns its name text in a dynamic buffer, and the active pack resolves the template and overrides at spawn. The pack-swap remap pass and its retained name blobs were removed.
+
+`A_pending_copy_keeps_its_baked_lane_name_after_the_original_is_rebaked` releases the original baking store while the runtime copy is pending, then makes the missing lane available. `An_instance_of_an_older_baked_prefab_spawns_against_the_active_pack` instantiates after a swap that reorders template and lane IDs. Both EditMode cases passed the Unity 7000.0.0a22 Roslyn probe. Runtime execution remains pending.

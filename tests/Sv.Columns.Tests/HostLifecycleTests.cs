@@ -1,11 +1,9 @@
-using Sv.Columns.Entities;
-
 namespace Sv.Columns.Tests;
 
 public sealed class HostLifecycleTests
 {
     [Fact]
-    public void PackRemapFollowsNamesAndRejectsRemovedOrReservedIds()
+    public void SpawnLookupFollowsNamesAndRejectsRemovedOrReservedLanes()
     {
         using var previous = PackJson.Read("""
             {
@@ -23,18 +21,19 @@ public sealed class HostLifecycleTests
             """).Compile();
 
         previous.Dispose();
-        var remap = new ColumnsPackRemap(previous, next);
+        Assert.Equal(next.Template("hero"), Template("hero"));
+        Assert.Equal(next.Template("npc"), Template("npc"));
+        Assert.Equal(-1, Template("removed"));
+        Assert.Equal(-1, next.FindTemplate(default, next.TemplateNames.Count));
+        Assert.Equal(next.Lane("Health"), Lane("Health"));
+        Assert.Equal(next.Lane("Aim"), Lane("Aim"));
+        Assert.Equal(-1, Lane("Shield"));
+        Assert.Equal(-1, Lane("@events"));
+        Assert.Equal(-1, Lane("@entered"));
+        Assert.Equal(-1, next.FindLane(default));
 
-        Assert.Equal(next.Template("hero"), remap.Template(previous.Template("hero")));
-        Assert.Equal(next.Template("npc"), remap.Template(previous.Template("npc")));
-        Assert.Equal(-1, remap.Template(previous.Template("removed")));
-        Assert.Equal(-1, remap.Template(next.TemplateNames.Count));
-        Assert.Equal(next.Lane("Health"), remap.Lane(previous.Lane("Health")));
-        Assert.Equal(next.Lane("Aim"), remap.Lane(previous.Lane("Aim")));
-        Assert.Equal(-1, remap.Lane(previous.Lane("Shield")));
-        Assert.Equal(-1, remap.Lane(previous.Lane("@events")));
-        Assert.Equal(-1, remap.Lane(previous.Lane("@entered")));
-        Assert.Equal(-1, remap.Lane(-1));
+        int Template(string name) => next.FindTemplate(name, previous.Template(name));
+        int Lane(string name) => next.FindLane(name, previous.Lane(name));
     }
 
     [Fact]

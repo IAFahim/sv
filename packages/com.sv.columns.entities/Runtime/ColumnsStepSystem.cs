@@ -68,19 +68,23 @@ namespace Sv.Columns.Entities
     {
     }
 
-    internal struct ColumnsTrackedBinding : IComponentData
-    {
-    }
-
     internal struct ColumnsSpawnFailure : IComponentData
     {
         public ColumnsTemplate Template;
+        public Hash128 Pack;
+        public bool CanRetry;
     }
 
     [InternalBufferCapacity(4)]
     internal struct ColumnsSpawnFailureLane : IBufferElementData
     {
         public ColumnsLaneValue Value;
+    }
+
+    [InternalBufferCapacity(32)]
+    internal struct ColumnsSpawnFailureName : IBufferElementData
+    {
+        public char Value;
     }
 
     [DisableAutoCreation]
@@ -93,7 +97,6 @@ namespace Sv.Columns.Entities
         GCHandle hostHandle;
         ColumnsHudPackNames hudNames;
         Hash128 hostPack;
-        GCHandle bindingNames;
         NativeList<ArchetypeChunk> spawnChunks;
         NativeList<Entity> spawnEntities;
         EntityQuery configs;
@@ -101,8 +104,6 @@ namespace Sv.Columns.Entities
         EntityQuery despawns;
         EntityQuery orphans;
         EntityQuery bindings;
-        EntityQuery templates;
-        EntityQuery untracked;
         EntityQuery unbound;
 
         public static SystemHandle Attach(ref SystemState state)
@@ -136,10 +137,7 @@ namespace Sv.Columns.Entities
             despawns = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlotCleanup>().WithAbsent<ColumnsTemplate>().WithOptions(includeDisabled).Build(ref state);
             orphans = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlot>().WithNone<ColumnsTemplate>().WithOptions(includeDisabled).Build(ref state);
             bindings = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlotCleanup>().WithOptions(includeDisabled).Build(ref state);
-            templates = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsTemplate>().WithOptions(includeDisabled).Build(ref state);
-            untracked = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsTemplate>().WithAbsent<ColumnsTrackedBinding>().WithOptions(includeDisabled).Build(ref state);
-            unbound = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsTrackedBinding>().WithAbsent<ColumnsTemplate>().WithOptions(includeDisabled).Build(ref state);
-            bindingNames = GCHandle.Alloc(new ColumnsBindingNames());
+            unbound = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSpawnFailure>().WithAbsent<ColumnsTemplate>().WithOptions(includeDisabled).Build(ref state);
             spawnChunks = new NativeList<ArchetypeChunk>(Allocator.Persistent);
             spawnEntities = new NativeList<Entity>(Allocator.Persistent);
         }
@@ -170,14 +168,9 @@ namespace Sv.Columns.Entities
 
             if (!unbound.IsEmpty)
             {
+                manager.RemoveComponent<ColumnsSpawnFailureName>(unbound);
                 manager.RemoveComponent<ColumnsSpawnFailureLane>(unbound);
                 manager.RemoveComponent<ColumnsSpawnFailure>(unbound);
-                manager.RemoveComponent<ColumnsTrackedBinding>(unbound);
-            }
-
-            if (!untracked.IsEmpty)
-            {
-                manager.AddComponent<ColumnsTrackedBinding>(untracked);
             }
 
             if (!spawns.IsEmpty)
@@ -232,7 +225,6 @@ namespace Sv.Columns.Entities
             manager.CompleteAllTrackedJobs();
             var host = (ColumnsBurstHost)hostHandle.Target!;
             host.PrepareInputs();
-            ((ColumnsBindingNames)bindingNames.Target!).Previous = host.World.Pack;
 
             ReleaseHost(manager);
             manager.RemoveComponent<ColumnsTimelineHeld>(bindings);
@@ -251,8 +243,6 @@ namespace Sv.Columns.Entities
                 ReleaseHost(state.EntityManager);
             }
 
-            ((ColumnsBindingNames)bindingNames.Target!).Dispose();
-            bindingNames.Free();
             spawnEntities.Dispose();
             spawnChunks.Dispose();
         }
@@ -280,7 +270,6 @@ namespace Sv.Columns.Entities
             {
                 hudNames = ColumnsHudPackNames.Create(pack);
                 host = new ColumnsBurstHost(pack, config.Capacity, config.Writers < 1 ? 1 : config.Writers, config.ResolveParts, config.Kernel, true, config.History);
-                Rebind(manager, pack, packId);
             }
             catch
             {
@@ -301,62 +290,6 @@ namespace Sv.Columns.Entities
             hostConfig = config;
             hostClock = clock;
             hostPack = packId;
-        }
-
-        void Rebind(EntityManager manager, CompiledPack pack, Hash128 nextPack)
-        {
-            var names = (ColumnsBindingNames)bindingNames.Target!;
-            if (names.Previous is CompiledPack previous && hostPack != nextPack)
-            {
-                var remap = new ColumnsPackRemap(previous, pack);
-                using var entities = templates.ToEntityArray(Allocator.Temp);
-                entities.Sort();
-                foreach (var entity in entities)
-                {
-                    var template = manager.GetComponentData<ColumnsTemplate>(entity);
-                    var tracked = manager.HasComponent<ColumnsTrackedBinding>(entity);
-                    var values = LaneValues(manager, entity);
-                    var reported = FailureMatches(manager, entity, template, values);
-                    var originalPack = template.Pack;
-                    if (originalPack == hostPack || (originalPack == default && tracked))
-                    {
-                        names.Remap(remap.Templates, ref template.Value, ref template.MissingName);
-                        if (originalPack != default)
-                        {
-                            template.Pack = nextPack;
-                        }
-
-                        manager.SetComponentData(entity, template);
-                    }
-
-                    if (values.IsCreated)
-                    {
-                        var writable = manager.GetBuffer<ColumnsLaneValue>(entity);
-                        for (var i = 0; i < values.Length; i++)
-                        {
-                            var value = values[i];
-                            var sourcePack = value.Pack == default ? originalPack : value.Pack;
-                            if (sourcePack == hostPack || (sourcePack == default && tracked))
-                            {
-                                names.Remap(remap.Lanes, ref value.Lane, ref value.MissingName);
-                                if (value.Pack != default)
-                                {
-                                    value.Pack = nextPack;
-                                }
-
-                                writable[i] = value;
-                            }
-                        }
-                    }
-
-                    if (reported)
-                    {
-                        RememberFailure(manager, entity, template, values);
-                    }
-                }
-            }
-
-            names.Previous = null;
         }
 
         void Despawn(EntityManager manager, ColumnWorld world)
@@ -399,19 +332,39 @@ namespace Sv.Columns.Entities
 
             spawnEntities.Sort();
             var components = new ComponentTypeSet(typeof(ColumnsSlot), typeof(ColumnsSlotCleanup));
-            var packLanes = world.View.Lanes - 2;
-            var templates = world.Pack.TemplateNames.Count;
+            var failureComponents = new ComponentTypeSet(typeof(ColumnsSpawnFailure), typeof(ColumnsSpawnFailureLane), typeof(ColumnsSpawnFailureName));
+            var pack = world.Pack;
             foreach (var entity in spawnEntities)
             {
+                var names = manager.HasBuffer<ColumnsNameChar>(entity)
+                    ? manager.GetBuffer<ColumnsNameChar>(entity)
+                    : manager.AddBuffer<ColumnsNameChar>(entity);
                 var template = manager.GetComponentData<ColumnsTemplate>(entity);
                 var values = LaneValues(manager, entity);
-                var badLane = InvalidLane(values, packLanes, hostPack);
-                var templateFits = (uint)template.Value < (uint)templates && BelongsTo(template.Pack, hostPack);
+                var knownFailure = FailureMatches(manager, entity, template, values, names, out var canRetry);
+                if (knownFailure && !canRetry)
+                {
+                    continue;
+                }
+
+                var templateFits = true;
+                var badLane = -1;
+                if (!knownFailure)
+                {
+                    templateFits = ResolveBinding(names, pack, false, ref template.Value, ref template.Pack, ref template.Name, out var changed);
+                    if (changed)
+                    {
+                        manager.SetComponentData(entity, template);
+                    }
+
+                    badLane = ResolveLanes(names, values, pack);
+                }
+
                 if (!templateFits || badLane >= 0 || !world.TrySpawn(template.Value, out var slot))
                 {
-                    if (!FailureMatches(manager, entity, template, values))
+                    if (!knownFailure)
                     {
-                        ReportSpawnFailure(manager, entity, template, values, templateFits, badLane);
+                        ReportSpawnFailure(manager, entity, template, values, names, templateFits, badLane, failureComponents);
                     }
 
                     continue;
@@ -430,41 +383,74 @@ namespace Sv.Columns.Entities
                 manager.SetComponentData(entity, new ColumnsSlotCleanup { Value = slot });
                 if (manager.HasComponent<ColumnsSpawnFailure>(entity))
                 {
-                    manager.RemoveComponent(entity, new ComponentTypeSet(typeof(ColumnsSpawnFailure), typeof(ColumnsSpawnFailureLane)));
+                    manager.RemoveComponent(entity, failureComponents);
                 }
             }
         }
 
         static DynamicBuffer<ColumnsLaneValue> LaneValues(EntityManager manager, Entity entity) =>
-            manager.HasBuffer<ColumnsLaneValue>(entity) ? manager.GetBuffer<ColumnsLaneValue>(entity, true) : default;
+            manager.HasBuffer<ColumnsLaneValue>(entity) ? manager.GetBuffer<ColumnsLaneValue>(entity) : default;
 
-        static int InvalidLane(DynamicBuffer<ColumnsLaneValue> values, int packLanes, Hash128 pack)
+        bool ResolveBinding(DynamicBuffer<ColumnsNameChar> names, CompiledPack pack, bool lane,
+            ref int id, ref Hash128 stamp, ref ColumnsName name, out bool changed)
         {
+            var candidates = lane ? pack.LaneNames : pack.TemplateNames;
+            var count = lane ? candidates.Count - 2 : candidates.Count;
+            changed = false;
+            if (name.IsSet)
+            {
+                var text = name.Read(names);
+                var resolved = lane ? pack.FindLane(text, id) : pack.FindTemplate(text, id);
+                changed = id != resolved || stamp != hostPack;
+                id = resolved;
+                stamp = hostPack;
+            }
+            else if (BelongsTo(stamp, hostPack) && (uint)id < (uint)count)
+            {
+                name = ColumnsName.Append(names, candidates[id]);
+                stamp = hostPack;
+                changed = true;
+            }
+
+            return BelongsTo(stamp, hostPack) && (uint)id < (uint)count;
+        }
+
+        int ResolveLanes(DynamicBuffer<ColumnsNameChar> names, DynamicBuffer<ColumnsLaneValue> values, CompiledPack pack)
+        {
+            var badLane = -1;
             if (values.IsCreated)
             {
                 for (var i = 0; i < values.Length; i++)
                 {
                     var value = values[i];
-                    if ((uint)value.Lane >= (uint)packLanes || !BelongsTo(value.Pack, pack))
+                    if (!ResolveBinding(names, pack, true, ref value.Lane, ref value.Pack, ref value.Name, out var changed) && badLane < 0)
                     {
-                        return i;
+                        badLane = i;
+                    }
+
+                    if (changed)
+                    {
+                        values[i] = value;
                     }
                 }
             }
 
-            return -1;
+            return badLane;
         }
 
-        static bool FailureMatches(EntityManager manager, Entity entity, ColumnsTemplate template, DynamicBuffer<ColumnsLaneValue> values)
+        bool FailureMatches(EntityManager manager, Entity entity, ColumnsTemplate template, DynamicBuffer<ColumnsLaneValue> values,
+            DynamicBuffer<ColumnsNameChar> names, out bool canRetry)
         {
+            canRetry = false;
             if (!manager.HasComponent<ColumnsSpawnFailure>(entity))
             {
                 return false;
             }
 
-            var previous = manager.GetComponentData<ColumnsSpawnFailure>(entity).Template;
+            var failure = manager.GetComponentData<ColumnsSpawnFailure>(entity);
+            var previous = failure.Template;
             var lanes = manager.GetBuffer<ColumnsSpawnFailureLane>(entity, true);
-            if (template.Value != previous.Value || template.Pack != previous.Pack || template.MissingName != previous.MissingName ||
+            if (failure.Pack != hostPack || template.Value != previous.Value || template.Pack != previous.Pack || !template.Name.SameRange(previous.Name) ||
                 lanes.Length != (values.IsCreated ? values.Length : 0))
             {
                 return false;
@@ -474,26 +460,42 @@ namespace Sv.Columns.Entities
             {
                 var before = lanes[i].Value;
                 var now = values[i];
-                if (now.Lane != before.Lane || now.Value != before.Value || now.Pack != before.Pack || now.MissingName != before.MissingName)
+                if (now.Lane != before.Lane || now.Value != before.Value || now.Pack != before.Pack || !now.Name.SameRange(before.Name))
                 {
                     return false;
                 }
             }
 
+            var savedNames = manager.GetBuffer<ColumnsSpawnFailureName>(entity, true);
+            if (savedNames.Length != names.Length)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < savedNames.Length; i++)
+            {
+                if (savedNames[i].Value != names[i].Value)
+                {
+                    return false;
+                }
+            }
+
+            canRetry = failure.CanRetry;
             return true;
         }
 
-        void ReportSpawnFailure(EntityManager manager, Entity entity, ColumnsTemplate template, DynamicBuffer<ColumnsLaneValue> values, bool templateFits, int badLane)
+        void ReportSpawnFailure(EntityManager manager, Entity entity, ColumnsTemplate template, DynamicBuffer<ColumnsLaneValue> values,
+            DynamicBuffer<ColumnsNameChar> names, bool templateFits, int badLane, ComponentTypeSet failureComponents)
         {
             string reason;
             if (!templateFits)
             {
-                reason = BindingProblem("template", template.Value, template.MissingName, template.Pack);
+                reason = BindingProblem("template", template.Value, template.Name, names, template.Pack);
             }
             else if (badLane >= 0)
             {
                 var value = values[badLane];
-                reason = BindingProblem("lane override", value.Lane, value.MissingName, value.Pack);
+                reason = BindingProblem("lane override", value.Lane, value.Name, names, value.Pack);
             }
             else
             {
@@ -502,37 +504,41 @@ namespace Sv.Columns.Entities
 
             if (!manager.HasComponent<ColumnsSpawnFailure>(entity))
             {
-                manager.AddComponent(entity, new ComponentTypeSet(typeof(ColumnsSpawnFailure), typeof(ColumnsSpawnFailureLane)));
+                manager.AddComponent(entity, failureComponents);
                 values = LaneValues(manager, entity);
+                names = manager.GetBuffer<ColumnsNameChar>(entity, true);
             }
 
-            RememberFailure(manager, entity, template, values);
+            RememberFailure(manager, entity, new ColumnsSpawnFailure { Template = template, Pack = hostPack, CanRetry = templateFits && badLane < 0 }, values, names);
             UnityEngine.Debug.LogError($"sv columns: {entity} could not spawn: {reason}");
         }
 
         static bool BelongsTo(Hash128 stamp, Hash128 active) => stamp == default || stamp == active;
 
-        string BindingProblem(string kind, int id, BlobAssetReference<BlobString> missing, Hash128 source)
+        string BindingProblem(string kind, int id, ColumnsName name, DynamicBuffer<ColumnsNameChar> names, Hash128 source)
         {
             if (!BelongsTo(source, hostPack))
             {
                 return kind + " ID " + id + " belongs to a different pack";
             }
 
-            return id == -1 && missing.IsCreated
-                ? kind + " '" + missing.Value.ToString() + "' is absent from the pack"
+            return name.IsSet
+                ? kind + " '" + name.Read(names).ToString() + "' is absent from the pack"
                 : kind + " ID " + id + " is out of range";
         }
 
-        static void RememberFailure(EntityManager manager, Entity entity, ColumnsTemplate template, DynamicBuffer<ColumnsLaneValue> values)
+        static void RememberFailure(EntityManager manager, Entity entity, ColumnsSpawnFailure failure, DynamicBuffer<ColumnsLaneValue> values,
+            DynamicBuffer<ColumnsNameChar> names)
         {
-            manager.SetComponentData(entity, new ColumnsSpawnFailure { Template = template });
+            manager.SetComponentData(entity, failure);
             var lanes = manager.GetBuffer<ColumnsSpawnFailureLane>(entity);
             lanes.ResizeUninitialized(values.IsCreated ? values.Length : 0);
             for (var i = 0; i < lanes.Length; i++)
             {
                 lanes[i] = new ColumnsSpawnFailureLane { Value = values[i] };
             }
+
+            manager.GetBuffer<ColumnsSpawnFailureName>(entity).Reinterpret<ColumnsNameChar>().CopyFrom(names);
         }
     }
 }
