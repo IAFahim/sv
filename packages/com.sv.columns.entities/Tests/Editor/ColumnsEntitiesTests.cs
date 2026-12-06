@@ -564,27 +564,31 @@ namespace Sv.Columns.Entities.Tests
                 Assert.Throws<InvalidOperationException>(UpdateStepper);
             }
 
+            var all = new List<Entity>(valid) { pending };
+            all.Sort();
+            var failed = invalidLane ? pending : all[all.Count - 1];
+            var owned = all.FindAll(entity => entity != failed);
             var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
-            Assert.AreEqual(valid.Length, host.World.Count);
-            foreach (var entity in valid)
+            Assert.AreEqual(owned.Count, host.World.Count);
+            foreach (var entity in owned)
             {
                 Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(entity));
                 Assert.IsTrue(host.World.IsAlive(manager.GetComponentData<ColumnsSlot>(entity).Value));
             }
 
-            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(pending));
+            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(failed));
             if (invalidLane)
             {
                 manager.GetBuffer<ColumnsLaneValue>(pending).Clear();
             }
             else
             {
-                manager.DestroyEntity(valid[0]);
+                manager.DestroyEntity(owned[0]);
             }
 
             system.Update(world.Unmanaged);
             host.Complete();
-            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(pending));
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(failed));
         }
 
         [BurstCompile]

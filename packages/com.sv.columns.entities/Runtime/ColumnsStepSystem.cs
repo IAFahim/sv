@@ -232,23 +232,28 @@ namespace Sv.Columns.Entities
             entities.Sort();
             var components = new ComponentTypeSet(ComponentType.ReadWrite<ColumnsSlot>(), ComponentType.ReadWrite<ColumnsSlotCleanup>());
             var packLanes = world.View.Lanes - 2;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
             for (var i = 0; i < entities.Length; i++)
             {
                 var entity = entities[i];
                 var values = manager.HasBuffer<ColumnsLaneValue>(entity) ? manager.GetBuffer<ColumnsLaneValue>(entity, true) : default;
-                if (values.IsCreated)
+                if (values.IsCreated && !LanesFit(values, packLanes))
                 {
-                    for (var v = 0; v < values.Length; v++)
-                    {
-                        var lane = values[v].Lane;
-                        if ((uint)lane >= (uint)packLanes)
-                        {
-                            throw new System.ArgumentOutOfRangeException(nameof(lane), "only pack lanes can be set");
-                        }
-                    }
+                    failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(new System.ArgumentOutOfRangeException("lane", "only pack lanes can be set"));
+                    continue;
                 }
 
-                var slot = world.Spawn(manager.GetComponentData<ColumnsTemplate>(entity).Value);
+                int slot;
+                try
+                {
+                    slot = world.Spawn(manager.GetComponentData<ColumnsTemplate>(entity).Value);
+                }
+                catch (System.InvalidOperationException e)
+                {
+                    failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e);
+                    continue;
+                }
+
                 if (values.IsCreated)
                 {
                     for (var v = 0; v < values.Length; v++)
@@ -261,6 +266,21 @@ namespace Sv.Columns.Entities
                 manager.SetComponentData(entity, new ColumnsSlot { Value = slot });
                 manager.SetComponentData(entity, new ColumnsSlotCleanup { Value = slot });
             }
+
+            failure?.Throw();
+        }
+
+        static bool LanesFit(DynamicBuffer<ColumnsLaneValue> values, int packLanes)
+        {
+            for (var v = 0; v < values.Length; v++)
+            {
+                if ((uint)values[v].Lane >= (uint)packLanes)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
     }
 }
