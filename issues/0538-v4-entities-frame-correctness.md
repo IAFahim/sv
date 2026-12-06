@@ -1,12 +1,24 @@
 # v4 Entities slot ownership and input timing regressions
 
-Status: open
+Status: closed
 
-Fixes and EditMode regressions are in the review worktree. The runtime and EditMode test assemblies compile with zero C# errors and warnings using the Unity 7 Bee reference assemblies and source generators with warnings treated as errors. The Unity test runner and Burst execution were outside this task's verification scope.
+Fixes and EditMode regressions are in the review worktree. A Roslyn probe of 11 assemblies passed with zero warnings and errors using Unity 7000.0.0a22, Studio's PackageCache, and the Bee references and source generators. EditMode execution and Burst verification are pending on the Unity runner.
+
+The Release solution built with zero warnings and errors. In-process xUnit passed 1,308 baseline cases and 1,310 after the fix, with zero failed or skipped. The Columns suite passed 261 cases with AVX2 disabled and with all hardware intrinsics disabled. All three sync checks and all three sample goldens passed.
 
 The regression command on an authorized Unity runner is `SV_UNITY_STEPS='compile EditMode' TL_UNITY_ROOT=/home/os/GitHub/studio/libs/tl.unity bash eng/unity-columns-ci.sh`.
 
-For `sv-6`, the stepper owns slots and the send group rebinds card and outbox indices. Presentation HUD systems cache pack indices when they start. A HUD that survives a direct pack swap can still hold indices from the previous pack if its query matches on consecutive updates. Verify that case separately when reviewing a replacement with a reordered HUD pack.
+The follow-up review added these regressions. The shared lifecycle owns retirement and slot rebinding for either clock. Each consumer refreshes its pack-dependent state when its host changes.
+
+| Follow-up | EditMode regression | Expected result |
+|---|---|---|
+| 1 | `SwitchingClocksRetiresTheOldHostBeforeTheIncomingClockRuns` | The fixed send group sees no outgoing render host. Both switch directions publish one host with live bindings. |
+| 2 | `QueuedAimingAndCardEditsReachTheOutboxBeforeItsSourceSlotIsRecycled` | The send delivers 20 to the aimed target and neither lane edit reaches the recycled slot. |
+| 3 | `ReplacingThePackRemapsSurvivingTemplatesAndOverridesByName` | A disabled survivor gets the same template and override names after a direct replacement or a config gap. |
+| 4 | `HudLanesEventsAnchorsAndRowOwnersFollowTheReplacementHost` | The HUDs read reordered names, including when the old owner-lane index is outside the new pack. |
+| 5 | `A_replacement_host_rebuilds_param_rows_without_a_tl_library_reload` | With the tl generation unchanged, the moved survivor reads 14 from its new row in a 128-slot table. |
+| 6 | `A_held_event_cannot_stop_the_replacement_packs_timeline_at_the_same_index` | An old held bit issues no stop for the replacement event. |
+| 7 | `AnInvalidTemplateLeavesOnlyThatEntityPending` | Invalid template IDs on the first entity take the same batch failure path as invalid lanes. |
 
 | Finding | EditMode test | Source trace and required result |
 |---|---|---|

@@ -259,6 +259,85 @@ namespace Sv.Columns.Entities.Tests
         }
 
         [Test]
+        public void SwitchingClocksRetiresTheOldHostBeforeTheIncomingClockRuns()
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            using var world = BothClocks();
+            var manager = world.EntityManager;
+            var config = Config(manager, blob, ColumnsClock.RenderFrame);
+            var unit = manager.CreateEntity(typeof(ColumnsTemplate));
+            var unmanaged = world.Unmanaged;
+            var render = unmanaged.GetExistingUnmanagedSystem<ColumnsStepSystem>();
+            var fixedGroup = world.GetExistingSystemManaged<ColumnsFixedStepGroup>();
+            var sends = world.GetExistingSystemManaged<ColumnsSendGroup>();
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+
+            render.Update(unmanaged);
+            var outgoing = hosts.GetSingletonEntity();
+            manager.AddComponent<ColumnsFixedStep>(config);
+            sends.Update();
+            Assert.IsTrue(hosts.IsEmpty, "the fixed send group could see the outgoing render host");
+
+            fixedGroup.Update();
+            render.Update(unmanaged);
+            var fixedHost = hosts.GetSingletonEntity();
+            Assert.AreNotEqual(outgoing, fixedHost);
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(unit));
+            Assert.AreEqual(1, FrameOf(manager));
+
+            manager.RemoveComponent<ColumnsFixedStep>(config);
+            render.Update(unmanaged);
+            fixedGroup.Update();
+            Assert.AreNotEqual(fixedHost, hosts.GetSingletonEntity());
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(unit));
+            Assert.AreEqual(1, FrameOf(manager));
+        }
+
+        [Test]
+        public void QueuedAimingAndCardEditsReachTheOutboxBeforeItsSourceSlotIsRecycled()
+        {
+            const string json = @"{
+                ""lanes"": [{""name"":""Health""},{""name"":""Poison""},{""name"":""Aim""}],
+                ""channels"": [""Fire""],
+                ""cards"": [{""name"":""poison"",""lane"":""Poison"",""ops"":[]}],
+                ""templates"": [{""name"":""unit""}],
+                ""rules"": [
+                    {""scale"": {""channels"":[""Fire""],""times"":2,""sourceWhen"":""Poison > 0""}},
+                    {""flow"": {""lane"":""Health"",""add"":[""Fire""]}}
+                ]
+            }";
+            using var blob = ColumnsPacks.Create(json);
+            using var world = BothClocks(typeof(ColumnsOutboxSystem<FireOut>), typeof(ColumnsCardSystem<PoisonCard>));
+            var manager = world.EntityManager;
+            Config(manager, blob, ColumnsClock.FixedStep);
+            var source = manager.CreateEntity(typeof(ColumnsTemplate), typeof(FireOut), typeof(PoisonCard));
+            var target = manager.CreateEntity(typeof(ColumnsTemplate));
+            var group = world.GetExistingSystemManaged<ColumnsFixedStepGroup>();
+            group.Update();
+
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+            var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+            host.Complete();
+            var pack = host.World.Pack;
+            var sourceSlot = manager.GetComponentData<ColumnsSlot>(source).Value;
+            var targetSlot = manager.GetComponentData<ColumnsSlot>(target).Value;
+            host.Sets.Set(sourceSlot, pack.Lane("Aim"), targetSlot + 1);
+            manager.SetComponentData(source, new PoisonCard { Value = 1 });
+            manager.SetComponentData(source, new FireOut { Value = 10 });
+            manager.RemoveComponent<ColumnsTemplate>(source);
+            var replacement = manager.CreateEntity(typeof(ColumnsTemplate));
+            group.Update();
+            host.Complete();
+
+            Assert.AreEqual(sourceSlot, manager.GetComponentData<ColumnsSlot>(replacement).Value);
+            Assert.IsFalse(manager.HasComponent<ColumnsSlot>(source));
+            Assert.AreEqual(20, host.World.Get(targetSlot, pack.Lane("Health")));
+            Assert.AreEqual(0, host.World.Get(sourceSlot, pack.Lane("Aim")));
+            Assert.AreEqual(0, host.World.Get(sourceSlot, pack.CardLane("poison")));
+            Assert.AreEqual(0L, host.RefusedSets);
+        }
+
+        [Test]
         public void LaneSetsApplyBetweenFramesAndTheLargerValueWinsATie()
         {
             using var pack = PackJson.Read(Arena()).Compile();

@@ -91,11 +91,21 @@ namespace Sv.Columns.Entities
 
         public JobHandle Schedule(JobHandle dependsOn = default)
         {
+            PrepareInputs(dependsOn);
+            return SchedulePrepared();
+        }
+
+        internal void PrepareInputs(JobHandle dependsOn = default)
+        {
             Live();
             Complete();
             dependsOn.Complete();
             RefusedSets += sets.Apply(world);
             SendOutbox();
+        }
+
+        internal JobHandle SchedulePrepared()
+        {
             *frame = world.OpenFrame(kernel);
             open = true;
             var bucketed = new BucketJob

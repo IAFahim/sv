@@ -259,5 +259,81 @@ namespace Sv.Columns.Entities.Tests
 
             world.EntityManager.CompleteAllTrackedJobs();
         }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HudLanesEventsAnchorsAndRowOwnersFollowTheReplacementHost(bool shrinkLanes)
+        {
+            const string oldLanes = @"{""name"":""Health""},{""name"":""MaxHealth""},{""name"":""Shield""},{""name"":""HandSlot""}";
+            const string newLanes = @"{""name"":""Owner""},{""name"":""HandSlot""},{""name"":""Shield""},{""name"":""MaxHealth""},{""name"":""Health""}";
+            const string owner = @",{""name"":""Owner""}";
+            const string padding = @",{""name"":""P0""},{""name"":""P1""},{""name"":""P2""},{""name"":""P3""}";
+            const string dead = @"{""event"":{""name"":""Dead"",""enter"":""Health <= 0""}}";
+            const string lowHealth = @"{""event"":{""name"":""LowHealth"",""enter"":""Health < 30""}}";
+            string Pack(string lanes, string events, int itemHealth) => $@"{{
+                ""lanes"": [{lanes}],
+                ""channels"": [""Hit""],
+                ""templates"": [
+                    {{""name"":""player"",""values"":{{""Health"":100,""MaxHealth"":100}}}},
+                    {{""name"":""item"",""values"":{{""Health"":{itemHealth},""MaxHealth"":100,""Shield"":15}}}}
+                ],
+                ""rules"": [{events}]
+            }}";
+
+            using var original = ColumnsPacks.Create(Pack(oldLanes + (shrinkLanes ? padding : "") + owner, dead + "," + lowHealth, 10));
+            using var replacement = ColumnsPacks.Create(Pack(newLanes, lowHealth + "," + dead, 20));
+            using var world = new World("sv hud replacement");
+            DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type>
+            {
+                typeof(ColumnsStepSystem), typeof(ColumnsHudSystem<WeaveHud>), typeof(ColumnsHudRowsSystem<BackpackRow>),
+            });
+            var manager = world.EntityManager;
+            var simulation = world.GetExistingSystemManaged<SimulationSystemGroup>();
+            var presentation = world.GetExistingSystemManaged<PresentationSystemGroup>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            var settings = new ColumnsWorldConfig { Pack = original, Capacity = 128 };
+            manager.SetComponentData(config, settings);
+            var player = manager.CreateEntity(typeof(ColumnsTemplate), typeof(WeaveHud));
+            manager.AddBuffer<BackpackRow>(player);
+            var item = manager.CreateEntity(typeof(ColumnsTemplate));
+            manager.SetComponentData(item, new ColumnsTemplate { Value = 1 });
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+
+            void Present(int expectedHealth)
+            {
+                var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+                manager.CompleteAllTrackedJobs();
+                host.Complete();
+                var playerSlot = manager.GetComponentData<ColumnsSlot>(player).Value;
+                var itemSlot = manager.GetComponentData<ColumnsSlot>(item).Value;
+                var pack = host.World.Pack;
+                host.World.Set(playerSlot, pack.Lane("HandSlot"), itemSlot + 1);
+                host.World.Set(itemSlot, pack.Lane("Owner"), playerSlot + 1);
+                presentation.Update();
+
+                var shown = manager.GetComponentData<WeaveHud>(player);
+                Assert.AreEqual(100, shown.Self.Health);
+                Assert.IsTrue(shown.HasHand);
+                Assert.AreEqual(expectedHealth, shown.Hand.Health);
+                Assert.IsTrue(shown.Hand.LowHealth);
+                Assert.IsFalse(shown.Hand.Dead);
+                var rows = manager.GetBuffer<BackpackRow>(player);
+                Assert.AreEqual(1, rows.Length);
+                Assert.AreEqual(itemSlot, rows[0].Slot);
+                Assert.AreEqual(expectedHealth, rows[0].Item.Health);
+                Assert.IsTrue(rows[0].Item.LowHealth);
+                Assert.IsFalse(rows[0].Item.Dead);
+            }
+
+            simulation.Update();
+            var oldHost = hosts.GetSingletonEntity();
+            Present(10);
+
+            settings.Pack = replacement;
+            manager.SetComponentData(config, settings);
+            simulation.Update();
+            Assert.AreNotEqual(oldHost, hosts.GetSingletonEntity());
+            Present(20);
+        }
     }
 }
