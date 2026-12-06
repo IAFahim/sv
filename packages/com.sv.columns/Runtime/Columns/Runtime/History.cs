@@ -112,6 +112,8 @@ namespace Sv.Columns
     {
         public int* Lanes;
         public SlotGate* Gates;
+        public int StoredChunks;
+        public int UsedChunks;
         public ulong* Alive;
         public int* Templates;
         public int* Open;
@@ -162,18 +164,9 @@ namespace Sv.Columns
             for (var s = 0; s < ring; s++)
             {
                 var ck = checkpoints + s;
-                ck->Lanes = Native.Zeroed<int>((long)chunkCount * chunkInts);
-                ck->Gates = Native.Zeroed<SlotGate>(Capacity);
-                ck->Alive = Native.Zeroed<ulong>(chunkCount);
-                ck->Templates = Native.Zeroed<int>(chunkCount);
-                ck->OpenCapacity = tables->TemplateCount + chunkCount;
+                ck->OpenCapacity = tables->TemplateCount;
                 ck->Open = Native.Zeroed<int>(ck->OpenCapacity);
                 ck->Dropped = Native.Zeroed<long>(writers.Length);
-            }
-
-            for (var c = 0; c < chunkCount; c++)
-            {
-                checkpoints->Templates[c] = -1;
             }
         }
 
@@ -407,6 +400,39 @@ namespace Sv.Columns
             Buffer.MemoryCopy(records, log->Records + writerOffsets[writer], (long)count * 8, (long)count * 8);
         }
 
+        void PrepareCheckpoint(int at)
+        {
+            if (logs == null)
+            {
+                return;
+            }
+
+            var ck = CheckpointOf(at);
+            var needed = UsedChunkLimit;
+            if (needed <= ck->StoredChunks)
+            {
+                return;
+            }
+
+            var grown = Math.Min(chunkCount, Math.Max(needed, ck->StoredChunks * 2));
+            var laneBytes = (long)grown * chunkInts * sizeof(int);
+            var gateBytes = (long)grown * Rows * sizeof(SlotGate);
+            var block = (byte*)Native.Zeroed(laneBytes + gateBytes + (long)grown * (sizeof(ulong) + sizeof(int)));
+            var nextGates = block + laneBytes;
+            if (ck->StoredChunks != 0)
+            {
+                Buffer.MemoryCopy(ck->Lanes, block, laneBytes, (long)ck->StoredChunks * chunkInts * sizeof(int));
+                Buffer.MemoryCopy(ck->Gates, nextGates, gateBytes, (long)ck->StoredChunks * Rows * sizeof(SlotGate));
+                Native.Free(ck->Lanes);
+            }
+
+            ck->Lanes = (int*)block;
+            ck->Gates = (SlotGate*)nextGates;
+            ck->Alive = (ulong*)(nextGates + gateBytes);
+            ck->Templates = (int*)(ck->Alive + grown);
+            ck->StoredChunks = grown;
+        }
+
         void KeepChunk(int chunk, int* chunkLanes)
         {
             if (logs == null)
@@ -429,8 +455,13 @@ namespace Sv.Columns
             }
 
             var ck = CheckpointOf(frame);
-            Buffer.MemoryCopy(alive, ck->Alive, (long)chunkCount * 8, (long)chunkCount * 8);
-            Buffer.MemoryCopy(chunkTemplates, ck->Templates, (long)chunkCount * 4, (long)chunkCount * 4);
+            ck->UsedChunks = UsedChunkLimit;
+            if (ck->UsedChunks != 0)
+            {
+                Buffer.MemoryCopy(alive, ck->Alive, (long)ck->UsedChunks * 8, (long)ck->UsedChunks * 8);
+                Buffer.MemoryCopy(chunkTemplates, ck->Templates, (long)ck->UsedChunks * 4, (long)ck->UsedChunks * 4);
+            }
+
             KeepOpenChunks(ck);
             for (var w = 0; w < writers.Length; w++)
             {
@@ -486,9 +517,10 @@ namespace Sv.Columns
             var ck = CheckpointOf(at);
             var bytes = (long)chunkInts * 4;
             var gateBytes = (long)Rows * sizeof(SlotGate);
-            for (var c = 0; c < chunkCount; c++)
+            var extent = Math.Max(UsedChunkLimit, ck->UsedChunks);
+            for (var c = 0; c < extent; c++)
             {
-                var then = ck->Alive[c];
+                var then = c < ck->UsedChunks ? ck->Alive[c] : 0ul;
                 var now = alive[c];
                 if ((then | now) == 0 || !Replays(c))
                 {
@@ -507,9 +539,20 @@ namespace Sv.Columns
                 }
             }
 
-            Buffer.MemoryCopy(ck->Alive, alive, (long)chunkCount * 8, (long)chunkCount * 8);
-            Buffer.MemoryCopy(ck->Templates, chunkTemplates, (long)chunkCount * 4, (long)chunkCount * 4);
-            Array.Clear(listed, 0, listed.Length);
+            var used = ck->UsedChunks;
+            if (used != 0)
+            {
+                Buffer.MemoryCopy(ck->Alive, alive, (long)used * 8, (long)used * 8);
+                Buffer.MemoryCopy(ck->Templates, chunkTemplates, (long)used * 4, (long)used * 4);
+            }
+
+            for (var c = used; c < extent; c++)
+            {
+                alive[c] = 0;
+                chunkTemplates[c] = -1;
+            }
+
+            Array.Clear(listed, 0, extent);
             var from = openChunks.Length;
             for (var t = 0; t < openChunks.Length; t++)
             {
@@ -770,9 +813,6 @@ namespace Sv.Columns
                 Native.Free(logs[s].Actions);
                 var ck = checkpoints + s;
                 Native.Free(ck->Lanes);
-                Native.Free(ck->Gates);
-                Native.Free(ck->Alive);
-                Native.Free(ck->Templates);
                 Native.Free(ck->Open);
                 Native.Free(ck->Dropped);
             }

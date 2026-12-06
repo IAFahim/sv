@@ -93,6 +93,31 @@ namespace Sv.Columns.Timelines.Glue
             }
         }
 
+        public void RestoreEventState(global::Sv.Columns.ColumnWorld world)
+        {
+            if (held.Length < world.Capacity)
+            {
+                global::System.Array.Resize(ref held, world.Capacity);
+            }
+
+            for (var slot = 0; slot < world.Capacity; slot++)
+            {
+                var mask = 0;
+                if (world.IsAlive(slot))
+                {
+                    for (var i = 0; i < events.Length; i++)
+                    {
+                        if (world.Event(slot, events[i]))
+                        {
+                            mask |= 1 << (events[i] & 31);
+                        }
+                    }
+                }
+
+                held[slot] = mask;
+            }
+        }
+
         public void Apply(PlaybackTable players, global::Sv.Columns.ColumnWorld world)
         {
             if (held.Length < world.Capacity)
