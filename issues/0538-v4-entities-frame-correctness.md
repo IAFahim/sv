@@ -50,3 +50,22 @@ Run the three mirror checks with `bash eng/engine-sync.sh check`, `bash eng/colu
 The copied pending binding and older prefab now use the same spawn path. A binding owns its name text in a dynamic buffer, and the active pack resolves the template and overrides at spawn. The pack-swap remap pass and its retained name blobs were removed.
 
 `A_pending_copy_keeps_its_baked_lane_name_after_the_original_is_rebaked` releases the original baking store while the runtime copy is pending, then makes the missing lane available. `An_instance_of_an_older_baked_prefab_spawns_against_the_active_pack` instantiates after a swap that reorders template and lane IDs. Both EditMode cases passed the Unity 7000.0.0a22 Roslyn probe. Runtime execution remains pending.
+
+## PR 146 re-review
+
+Numeric IDs use the pack active at spawn. Authoring and `ColumnsBindings.SetNamed` write owned name text. Each call to `SetNamed` replaces the previous template and overrides. Removing the template releases its name storage at the next step. A failed resolution stays pending against its pack and binding. Read-only ECS change versions skip untouched chunks, and a capacity retry can use its previous resolution.
+
+| Finding | EditMode regression | Expected result |
+|---|---|---|
+| P2 #1 | `Numeric_ids_use_the_pack_active_at_spawn` | A disabled entity and a live survivor both use the new pack's numeric IDs after a reorder. |
+| P2 #2 | `Numeric_edits_while_waiting_for_capacity_are_used_on_spawn` | Edits to a numeric lane, and to its template in the second case, survive a capacity retry. |
+| P3 #1 | `Pooled_numeric_respawns_never_allocate_name_storage`, `Named_replacement_reuses_storage_and_removal_releases_it` | Thirty-two pooled respawns create no name buffer. Repeated named replacements reuse storage, and shortening or removing the binding releases it. |
+| P3 #2 | `An_unchanged_pending_wave_does_zero_binding_comparisons` | After a pack removes a lane, 128 idle pending bindings cause zero per-entity binding comparisons across eight frames. An edit retries the changed binding, and restoring the pack retries the rest. |
+
+The seven EditMode cases compile under the Unity 7000.0.0a22 Roslyn probe. The probe compiled 15 assemblies with zero warnings and errors. For runtime reproduction, use `SV_UNITY_STEPS='compile EditMode' TL_UNITY_ROOT=/home/os/GitHub/studio/libs/tl.unity bash eng/unity-columns-ci.sh` on a Unity runner.
+
+The Release solution built with zero warnings and errors at `5fbd2da` and with the fix. The default .NET run passed 1,316 cases in each tree. The fixed build passed 1,245 core cases each with AVX2 disabled, all hardware intrinsics disabled, and `SvChecked=true`. Every run had zero failures and skips. VSTest was denied a loopback socket, so xUnit executed the built assemblies in-process. All three package checks and sample goldens passed.
+
+The four v3 Lego cases at `--ms 1000` matched their pinned digests and allocated 0 B. The v4 mixed bench, with a fixed 128-frame warmup in a scratch copy, produced `F99103413F2266E5` on both builds with 0 B allocated during measurement. The history bench reported bit-identical resimulation and 0 B allocated on both builds.
+
+Removing the per-binding pack stamps changed the x64 component sizes from 32 to 12 bytes for `ColumnsTemplate` and from 32 to 16 bytes for `ColumnsLaneValue`. No pinned digest, fixture file, or golden moved.

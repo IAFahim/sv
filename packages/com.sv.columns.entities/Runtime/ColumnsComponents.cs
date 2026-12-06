@@ -1,7 +1,11 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Unity.Collections;
 using Unity.Entities;
+
+[assembly: InternalsVisibleTo("Sv.Columns.Entities.Authoring")]
+[assembly: InternalsVisibleTo("Sv.Columns.Entities.Tests")]
 
 namespace Sv.Columns.Entities
 {
@@ -27,8 +31,7 @@ namespace Sv.Columns.Entities
     public struct ColumnsTemplate : IComponentData
     {
         public int Value;
-        public UnityEngine.Hash128 Pack;
-        public ColumnsName Name;
+        internal ColumnsName Name;
     }
 
     [InternalBufferCapacity(4)]
@@ -36,30 +39,77 @@ namespace Sv.Columns.Entities
     {
         public int Lane;
         public int Value;
-        public UnityEngine.Hash128 Pack;
-        public ColumnsName Name;
+        internal ColumnsName Name;
     }
 
-    public struct ColumnsName
+    public struct ColumnsNamedLane
+    {
+        public string Name;
+        public int Value;
+    }
+
+    public static class ColumnsBindings
+    {
+        public static void SetNamed(EntityManager manager, Entity entity, string template, ReadOnlySpan<ColumnsNamedLane> overrides)
+        {
+            manager.AddComponent(entity, new ComponentTypeSet(typeof(ColumnsTemplate), typeof(ColumnsLaneValue), typeof(ColumnsNameChar)));
+            var names = manager.GetBuffer<ColumnsNameChar>(entity);
+            var lanes = manager.GetBuffer<ColumnsLaneValue>(entity);
+            manager.SetComponentData(entity, WriteNamed(names, lanes, template, overrides));
+        }
+
+        internal static ColumnsTemplate WriteNamed(DynamicBuffer<ColumnsNameChar> names, DynamicBuffer<ColumnsLaneValue> lanes,
+            string template, ReadOnlySpan<ColumnsNamedLane> overrides, CompiledPack? pack = null)
+        {
+            var previousNameLength = names.Length;
+            var previousLaneCount = lanes.Length;
+            names.Clear();
+            lanes.ResizeUninitialized(overrides.Length);
+            var binding = new ColumnsTemplate { Value = pack?.FindTemplate(template.AsSpan()) ?? -1, Name = ColumnsName.Append(names, template) };
+            for (var i = 0; i < overrides.Length; i++)
+            {
+                var lane = overrides[i];
+                lanes[i] = new ColumnsLaneValue
+                {
+                    Lane = pack?.FindLane(lane.Name.AsSpan()) ?? -1,
+                    Value = lane.Value,
+                    Name = ColumnsName.Append(names, lane.Name),
+                };
+            }
+
+            if (names.Length < previousNameLength)
+            {
+                names.TrimExcess();
+            }
+
+            if (lanes.Length < previousLaneCount)
+            {
+                lanes.TrimExcess();
+            }
+
+            return binding;
+        }
+    }
+
+    internal struct ColumnsName
     {
         int start;
         int lengthPlusOne;
 
         internal bool IsSet => lengthPlusOne != 0;
 
-        public static ColumnsName Append(DynamicBuffer<ColumnsNameChar> names, string name)
+        internal static ColumnsName Append(DynamicBuffer<ColumnsNameChar> names, string? name)
         {
+            var text = name.AsSpan();
             var start = names.Length;
-            names.ResizeUninitialized(start + name.Length);
-            for (var i = 0; i < name.Length; i++)
+            names.ResizeUninitialized(start + text.Length);
+            for (var i = 0; i < text.Length; i++)
             {
-                names[start + i] = new ColumnsNameChar { Value = name[i] };
+                names[start + i] = new ColumnsNameChar { Value = text[i] };
             }
 
-            return new ColumnsName { start = start, lengthPlusOne = name.Length + 1 };
+            return new ColumnsName { start = start, lengthPlusOne = text.Length + 1 };
         }
-
-        internal bool SameRange(ColumnsName other) => start == other.start && lengthPlusOne == other.lengthPlusOne;
 
         internal unsafe ReadOnlySpan<char> Read(DynamicBuffer<ColumnsNameChar> names)
         {
@@ -71,7 +121,7 @@ namespace Sv.Columns.Entities
     }
 
     [InternalBufferCapacity(32)]
-    public struct ColumnsNameChar : IBufferElementData
+    internal struct ColumnsNameChar : IBufferElementData
     {
         public char Value;
     }

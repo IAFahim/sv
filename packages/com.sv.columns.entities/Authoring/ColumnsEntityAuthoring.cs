@@ -37,29 +37,18 @@ namespace Sv.Columns.Entities
                 }
 
                 var json = world.Pack.text;
-                var packId = UnityEngine.Hash128.Compute(json);
                 using var pack = PackJson.Read(json).Compile();
                 var entity = GetEntity(TransformUsageFlags.None);
+                var overrides = authoring.Lanes ?? Array.Empty<LaneOverride>();
+                var values = new ColumnsNamedLane[overrides.Length];
+                for (var i = 0; i < overrides.Length; i++)
+                {
+                    values[i] = new ColumnsNamedLane { Name = overrides[i].Lane, Value = overrides[i].Value };
+                }
+
                 var lanes = AddBuffer<ColumnsLaneValue>(entity);
                 var names = AddBuffer<ColumnsNameChar>(entity);
-                var template = authoring.Template ?? string.Empty;
-                AddComponent(entity, new ColumnsTemplate
-                {
-                    Value = pack.FindTemplate(template.AsSpan()),
-                    Pack = packId,
-                    Name = ColumnsName.Append(names, template),
-                });
-                foreach (var lane in authoring.Lanes ?? Array.Empty<LaneOverride>())
-                {
-                    var name = lane.Lane ?? string.Empty;
-                    lanes.Add(new ColumnsLaneValue
-                    {
-                        Lane = pack.FindLane(name.AsSpan()),
-                        Value = lane.Value,
-                        Pack = packId,
-                        Name = ColumnsName.Append(names, name),
-                    });
-                }
+                AddComponent(entity, ColumnsBindings.WriteNamed(names, lanes, authoring.Template, values, pack));
             }
 
         }
