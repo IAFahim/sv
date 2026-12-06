@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using NUnit.Framework;
 using Sv.Columns.Entities.Timelines;
 using Sv.Columns.Entities.TlTests.Glue;
@@ -596,6 +598,141 @@ namespace Sv.Columns.Entities.TlTests
             {
                 World.Dispose();
                 blobs.Dispose();
+            }
+        }
+    }
+
+    public sealed class ColumnsWeaveLifecycleTests
+    {
+        const string Pack = @"{
+            ""lanes"":[{""name"":""Dexterity"",""default"":7}],
+            ""channels"":[""Fire""],
+            ""templates"":[{""name"":""unit""}],
+            ""timelines"":{""params"":{""burn"":{""*"":{""terms"":[[""self.Dexterity"",""1""]]}}}}
+        }";
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Destroying_the_publication_still_releases_the_weave(bool updateBeforeDisposing)
+        {
+            var released = DestroyWeavePublication(updateBeforeDisposing);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.IsFalse(released.IsAlive, "the old weave GCHandle still owns its target");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static unsafe WeakReference DestroyWeavePublication(bool updateBeforeDisposing)
+        {
+            var key = global::Tl.TlText.Of("burn").Value;
+            var type = (byte)global::Tl.ParamType.Int;
+            using var blob = ColumnsPacks.Create(Pack);
+            ColumnsWeave weave;
+            using (var world = new World("sv lost weave publication"))
+            {
+                var manager = world.EntityManager;
+                var step = world.CreateSystem<ColumnsFixedStepSystem>();
+                var system = world.CreateSystem<ColumnsWeaveSystem>();
+                var library = manager.CreateEntity(typeof(TimelineLibrary));
+                manager.SetComponentData(library, new TimelineLibrary
+                {
+                    Generation = 1,
+                    Kinds = new KindIndex { Stamp = 1, ParamCount = 1, ParamKeys = &key, ParamTypes = &type },
+                });
+                var config = manager.CreateEntity(typeof(ColumnsWorldConfig), typeof(ColumnsFixedStep));
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64 });
+                step.Update(world.Unmanaged);
+                system.Update(world.Unmanaged);
+                manager.CompleteAllTrackedJobs();
+
+                using var publications = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsWeaveHandle>());
+                var published = publications.GetSingletonEntity();
+                var handle = manager.GetComponentData<ColumnsWeaveHandle>(published);
+                weave = (ColumnsWeave)GCHandle.FromIntPtr(handle.Value).Target!;
+                Assert.IsTrue(weave.Rows.Header != null);
+                manager.DestroyEntity(published);
+                if (updateBeforeDisposing)
+                {
+                    system.Update(world.Unmanaged);
+                    Assert.AreNotEqual(published, publications.GetSingletonEntity());
+                    Assert.IsTrue(weave.Rows.Header == null);
+                }
+            }
+
+            Assert.IsTrue(weave.Rows.Header == null);
+            return new WeakReference(weave);
+        }
+
+        [Test]
+        public unsafe void A_replacement_host_rebuilds_param_rows_without_a_tl_library_reload()
+        {
+            var key = global::Tl.TlText.Of("burn").Value;
+            var type = (byte)global::Tl.ParamType.Int;
+            using var before = ColumnsPacks.Create(Pack);
+            using var after = ColumnsPacks.Create(Pack.Replace(@"""1""", @"""2"""));
+            using var world = new World("sv weave host replacement");
+            var manager = world.EntityManager;
+            var step = world.CreateSystem<ColumnsFixedStepSystem>();
+            var weave = world.CreateSystem<ColumnsWeaveSystem>();
+            var library = manager.CreateEntity(typeof(TimelineLibrary));
+            manager.SetComponentData(library, new TimelineLibrary
+            {
+                Generation = 1,
+                Kinds = new KindIndex { Stamp = 1, ParamCount = 1, ParamKeys = &key, ParamTypes = &type },
+            });
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig), typeof(ColumnsFixedStep));
+            var settings = new ColumnsWorldConfig { Pack = before, Capacity = 64 };
+            manager.SetComponentData(config, settings);
+            var first = manager.CreateEntity(typeof(ColumnsTemplate));
+            var survivor = manager.CreateEntity(typeof(ColumnsTemplate));
+            if (first.CompareTo(survivor) > 0)
+            {
+                (first, survivor) = (survivor, first);
+            }
+
+            manager.AddBuffer<global::Tl.Unity.Playback>(survivor);
+            var unrelated = manager.CreateEntity(typeof(TimelineParamRow));
+            manager.SetComponentData(unrelated, new TimelineParamRow { Value = 23 });
+            using var published = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+
+            void Update()
+            {
+                step.Update(world.Unmanaged);
+                weave.Update(world.Unmanaged);
+                manager.CompleteAllTrackedJobs();
+            }
+
+            Update();
+            var oldTableEntity = published.GetSingletonEntity();
+            CheckRow(1, 64, 7);
+
+            manager.DestroyEntity(first);
+            settings.Pack = after;
+            settings.Capacity = 128;
+            manager.SetComponentData(config, settings);
+            Update();
+
+            Assert.AreNotEqual(oldTableEntity, published.GetSingletonEntity());
+            Assert.AreEqual(1u, manager.GetComponentData<TimelineLibrary>(library).Generation);
+            CheckRow(0, 128, 14);
+
+            manager.DestroyEntity(config);
+            Update();
+            Assert.IsTrue(published.IsEmpty);
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(survivor));
+            Assert.AreEqual(23, manager.GetComponentData<TimelineParamRow>(unrelated).Value);
+
+            void CheckRow(int expectedSlot, int capacity, int amount)
+            {
+                var slot = manager.GetComponentData<ColumnsSlot>(survivor).Value;
+                Assert.AreEqual(expectedSlot, slot);
+                var row = manager.GetComponentData<TimelineParamRow>(survivor).Value;
+                Assert.AreEqual(slot, row);
+                var header = published.GetSingleton<TimelineParams>().Rows.Header;
+                Assert.AreEqual(capacity, header->Count);
+                Assert.AreNotEqual(0, header->Layouts[row]);
+                Assert.AreEqual(amount, header->Values[row * header->Stride]);
             }
         }
     }

@@ -6,6 +6,7 @@ using Sv.Columns.Entities.Tests.Glue;
 using Unity.Burst;
 using Unity.Core;
 using Unity.Entities;
+using UnityEngine.TestTools;
 
 namespace Sv.Columns.Entities.Tests
 {
@@ -210,6 +211,58 @@ namespace Sv.Columns.Entities.Tests
             return host.World.Frame;
         }
 
+        [TestCase(ColumnsClock.RenderFrame)]
+        [TestCase(ColumnsClock.FixedStep)]
+        public void Destroying_the_active_clock_releases_the_host_in_a_live_world(ColumnsClock clock)
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            using var world = BothClocks(typeof(ColumnsEventGroup));
+            var manager = world.EntityManager;
+            Config(manager, blob, clock);
+            var unit = manager.CreateEntity(typeof(ColumnsTemplate));
+            var active = clock == ColumnsClock.RenderFrame
+                ? world.GetExistingSystem<ColumnsStepSystem>()
+                : world.GetExistingSystem<ColumnsFixedStepSystem>();
+            var inactive = clock == ColumnsClock.RenderFrame
+                ? world.GetExistingSystem<ColumnsFixedStepSystem>()
+                : world.GetExistingSystem<ColumnsStepSystem>();
+            active.Update(world.Unmanaged);
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+            var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+
+            world.DestroySystem(inactive);
+            Assert.IsFalse(hosts.IsEmpty);
+            world.DestroySystem(active);
+
+            Assert.IsTrue(hosts.IsEmpty);
+            Assert.IsFalse(manager.HasComponent<ColumnsSlot>(unit));
+            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(unit));
+            Assert.Throws<ObjectDisposedException>(() => host.World.Spawn(0));
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [TestCase(ColumnsClock.RenderFrame)]
+        [TestCase(ColumnsClock.FixedStep)]
+        public void Disposing_a_world_with_both_clocks_releases_the_host_without_logging(ColumnsClock clock)
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            ColumnsBurstHost host;
+            using (var world = BothClocks(typeof(ColumnsEventGroup)))
+            {
+                var manager = world.EntityManager;
+                Config(manager, blob, clock);
+                var active = clock == ColumnsClock.RenderFrame
+                    ? world.GetExistingSystem<ColumnsStepSystem>()
+                    : world.GetExistingSystem<ColumnsFixedStepSystem>();
+                active.Update(world.Unmanaged);
+                using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+                host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+            }
+
+            Assert.Throws<ObjectDisposedException>(() => host.World.Spawn(0));
+            LogAssert.NoUnexpectedReceived();
+        }
+
         static void Render(World world, int renderFps, int renders)
         {
             var simulation = world.GetExistingSystemManaged<SimulationSystemGroup>();
@@ -259,6 +312,85 @@ namespace Sv.Columns.Entities.Tests
         }
 
         [Test]
+        public void SwitchingClocksRetiresTheOldHostBeforeTheIncomingClockRuns()
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            using var world = BothClocks();
+            var manager = world.EntityManager;
+            var config = Config(manager, blob, ColumnsClock.RenderFrame);
+            var unit = manager.CreateEntity(typeof(ColumnsTemplate));
+            var unmanaged = world.Unmanaged;
+            var render = unmanaged.GetExistingUnmanagedSystem<ColumnsStepSystem>();
+            var fixedGroup = world.GetExistingSystemManaged<ColumnsFixedStepGroup>();
+            var sends = world.GetExistingSystemManaged<ColumnsSendGroup>();
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+
+            render.Update(unmanaged);
+            var outgoing = hosts.GetSingletonEntity();
+            manager.AddComponent<ColumnsFixedStep>(config);
+            sends.Update();
+            Assert.IsTrue(hosts.IsEmpty, "the fixed send group could see the outgoing render host");
+
+            fixedGroup.Update();
+            render.Update(unmanaged);
+            var fixedHost = hosts.GetSingletonEntity();
+            Assert.AreNotEqual(outgoing, fixedHost);
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(unit));
+            Assert.AreEqual(1, FrameOf(manager));
+
+            manager.RemoveComponent<ColumnsFixedStep>(config);
+            render.Update(unmanaged);
+            fixedGroup.Update();
+            Assert.AreNotEqual(fixedHost, hosts.GetSingletonEntity());
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(unit));
+            Assert.AreEqual(1, FrameOf(manager));
+        }
+
+        [Test]
+        public void QueuedAimingAndCardEditsReachTheOutboxBeforeItsSourceSlotIsRecycled()
+        {
+            const string json = @"{
+                ""lanes"": [{""name"":""Health""},{""name"":""Poison""},{""name"":""Aim""}],
+                ""channels"": [""Fire""],
+                ""cards"": [{""name"":""poison"",""lane"":""Poison"",""ops"":[]}],
+                ""templates"": [{""name"":""unit""}],
+                ""rules"": [
+                    {""scale"": {""channels"":[""Fire""],""times"":2,""sourceWhen"":""Poison > 0""}},
+                    {""flow"": {""lane"":""Health"",""add"":[""Fire""]}}
+                ]
+            }";
+            using var blob = ColumnsPacks.Create(json);
+            using var world = BothClocks(typeof(ColumnsOutboxSystem<FireOut>), typeof(ColumnsCardSystem<PoisonCard>));
+            var manager = world.EntityManager;
+            Config(manager, blob, ColumnsClock.FixedStep);
+            var source = manager.CreateEntity(typeof(ColumnsTemplate), typeof(FireOut), typeof(PoisonCard));
+            var target = manager.CreateEntity(typeof(ColumnsTemplate));
+            var group = world.GetExistingSystemManaged<ColumnsFixedStepGroup>();
+            group.Update();
+
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+            var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+            host.Complete();
+            var pack = host.World.Pack;
+            var sourceSlot = manager.GetComponentData<ColumnsSlot>(source).Value;
+            var targetSlot = manager.GetComponentData<ColumnsSlot>(target).Value;
+            host.Sets.Set(sourceSlot, pack.Lane("Aim"), targetSlot + 1);
+            manager.SetComponentData(source, new PoisonCard { Value = 1 });
+            manager.SetComponentData(source, new FireOut { Value = 10 });
+            manager.RemoveComponent<ColumnsTemplate>(source);
+            var replacement = manager.CreateEntity(typeof(ColumnsTemplate));
+            group.Update();
+            host.Complete();
+
+            Assert.AreEqual(sourceSlot, manager.GetComponentData<ColumnsSlot>(replacement).Value);
+            Assert.IsFalse(manager.HasComponent<ColumnsSlot>(source));
+            Assert.AreEqual(20, host.World.Get(targetSlot, pack.Lane("Health")));
+            Assert.AreEqual(0, host.World.Get(sourceSlot, pack.Lane("Aim")));
+            Assert.AreEqual(0, host.World.Get(sourceSlot, pack.CardLane("poison")));
+            Assert.AreEqual(0L, host.RefusedSets);
+        }
+
+        [Test]
         public void LaneSetsApplyBetweenFramesAndTheLargerValueWinsATie()
         {
             using var pack = PackJson.Read(Arena()).Compile();
@@ -292,6 +424,63 @@ namespace Sv.Columns.Entities.Tests
             {
                 yield return new TestCaseData(renderFps).SetName("Cards and outbox on the fixed clock at " + renderFps + " fps");
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void An_outbox_samples_the_source_gate_after_the_same_tick_card_edit(bool replacePack)
+        {
+            const string json = @"{
+                ""lanes"": [{""name"":""Health""},{""name"":""Poison""},{""name"":""Aim""}],
+                ""channels"": [""Fire""],
+                ""cards"": [{""name"":""poison"",""lane"":""Poison"",""ops"":[]}],
+                ""templates"": [{""name"":""unit""}],
+                ""rules"": [
+                    {""scale"": {""channels"":[""Fire""],""times"":2,""sourceWhen"":""Poison > 0""}},
+                    {""flow"": {""lane"":""Health"",""add"":[""Fire""]}}
+                ]
+            }";
+            using var blob = ColumnsPacks.Create(json);
+            using var replacement = ColumnsPacks.Create(json
+                .Replace(@"{""name"":""Poison""},{""name"":""Aim""}", @"{""name"":""Aim""},{""name"":""Poison""}")
+                .Replace(@"""channels"": [""Fire""]", @"""channels"": [""Other"",""Fire""]"));
+            using var world = BothClocks(typeof(ColumnsOutboxSystem<FireOut>), typeof(ColumnsCardSystem<PoisonCard>));
+            var manager = world.EntityManager;
+            var config = Config(manager, blob, ColumnsClock.FixedStep);
+            var source = manager.CreateEntity(typeof(ColumnsTemplate), typeof(FireOut), typeof(PoisonCard));
+            var target = manager.CreateEntity(typeof(ColumnsTemplate));
+            var group = world.GetExistingSystemManaged<ColumnsFixedStepGroup>();
+            group.Update();
+            group.Update();
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+            var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+            host.Complete();
+
+            manager.SetComponentData(source, new PoisonCard { Value = 1 });
+            manager.SetComponentData(source, new FireOut { Value = 10 });
+            if (replacePack)
+            {
+                var settings = manager.GetComponentData<ColumnsWorldConfig>(config);
+                settings.Pack = replacement;
+                manager.SetComponentData(config, settings);
+                group.Update();
+                var newHost = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+                Assert.AreNotSame(host, newHost);
+                Assert.AreEqual(10, manager.GetComponentData<FireOut>(source).Value);
+                host = newHost;
+                host.Complete();
+            }
+
+            var sourceSlot = manager.GetComponentData<ColumnsSlot>(source).Value;
+            var targetSlot = manager.GetComponentData<ColumnsSlot>(target).Value;
+            var pack = host.World.Pack;
+            host.World.Set(sourceSlot, pack.Lane("Aim"), targetSlot + 1);
+
+            group.Update();
+            host.Complete();
+
+            Assert.AreEqual(20, host.World.Get(targetSlot, pack.Lane("Health")));
+            Assert.AreEqual(0, manager.GetComponentData<FireOut>(source).Value);
         }
 
         [TestCaseSource(nameof(RenderRates))]

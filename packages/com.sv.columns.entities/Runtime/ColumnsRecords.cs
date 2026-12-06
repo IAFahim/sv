@@ -56,26 +56,29 @@ namespace Sv.Columns.Entities
 
         public ParallelWriter AsParallelWriter() => new ParallelWriter { Lists = Lists, Refused = Refused, View = View };
 
+        internal bool HasPendingRefusals
+        {
+            get
+            {
+                for (var t = 0; t < ThreadCount; t++)
+                {
+                    if (Refused[t * 8] != 0)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
         public void Clear()
         {
             for (var t = 0; t < ThreadCount; t++)
             {
                 Lists[t].Clear();
-            }
-
-            TakeRefused();
-        }
-
-        internal long TakeRefused()
-        {
-            var sum = 0L;
-            for (var t = 0; t < ThreadCount; t++)
-            {
-                sum += Refused[t * 8];
                 Refused[t * 8] = 0;
             }
-
-            return sum;
         }
 
         public void Dispose()

@@ -135,5 +135,50 @@ namespace Sv.Columns.Entities.TlTests
                 blob.Dispose();
             }
         }
+
+        [Test]
+        public void A_held_event_cannot_stop_the_replacement_packs_timeline_at_the_same_index()
+        {
+            const string json = @"{
+                ""lanes"":[{""name"":""Flag"",""default"":1}],
+                ""channels"":[""Fire""],
+                ""templates"":[{""name"":""unit""}],
+                ""rules"":[{""event"":{""name"":""OldEvent"",""enter"":""Flag > 0""}}]
+            }";
+            const ushort unrelated = 19;
+            using var before = ColumnsPacks.Create(json);
+            using var after = ColumnsPacks.Create(json.Replace("OldEvent", "NewEvent").Replace(@"""default"":1", @"""default"":0"));
+            using var world = new World("sv held event host replacement");
+            var manager = world.EntityManager;
+            var step = world.CreateSystem<ColumnsFixedStepSystem>();
+            var requests = world.CreateSystem<ColumnsTimelineRequestSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig), typeof(ColumnsFixedStep));
+            var settings = new ColumnsWorldConfig { Pack = before, Capacity = 64 };
+            manager.SetComponentData(config, settings);
+            ColumnsTimelines.Rules(manager, config).Add(new ColumnsTimelineRule { Event = 0, Timeline = Poison });
+            var unit = manager.CreateEntity(typeof(ColumnsTemplate));
+            manager.AddBuffer<TimelineRequest>(unit);
+
+            step.Update(world.Unmanaged);
+            requests.Update(world.Unmanaged);
+
+            var buffer = manager.GetBuffer<TimelineRequest>(unit);
+            Assert.AreEqual(1, buffer.Length);
+            Assert.AreEqual(global::Tl.RequestOp.Start, buffer[0].Op);
+            Assert.AreEqual(Poison, buffer[0].Timeline);
+            Assert.AreEqual(1, manager.GetComponentData<ColumnsTimelineHeld>(unit).Events);
+            buffer.Clear();
+
+            settings.Pack = after;
+            manager.SetComponentData(config, settings);
+            var rules = ColumnsTimelines.Rules(manager, config);
+            rules[0] = new ColumnsTimelineRule { Event = 0, Timeline = unrelated };
+            step.Update(world.Unmanaged);
+            requests.Update(world.Unmanaged);
+
+            Assert.AreEqual(0, manager.GetBuffer<TimelineRequest>(unit).Length);
+            Assert.AreEqual(0, manager.GetComponentData<ColumnsTimelineHeld>(unit).Events);
+            Assert.AreEqual(0L, world.Unmanaged.GetUnsafeSystemRef<ColumnsTimelineRequestSystem>(requests).Stopped);
+        }
     }
 }

@@ -63,6 +63,11 @@ namespace Sv.Columns
                 throw new ArgumentOutOfRangeException(nameof(capacity), "capacity is 1 to " + Record.SlotLimit + " entities");
             }
 
+            if (history < 0 || history > HistoryLimit)
+            {
+                throw new ArgumentOutOfRangeException(nameof(history), "history is 0 to " + HistoryLimit + " frames");
+            }
+
             this.pack = pack;
             tables = pack.Tables;
             laneCount = tables->LaneCount;
@@ -184,37 +189,69 @@ namespace Sv.Columns
                 throw new ArgumentOutOfRangeException(nameof(template));
             }
 
+            if (TrySpawnCore(template, out var slot))
+            {
+                return slot;
+            }
+
+            throw new InvalidOperationException("the world is full: no chunk is free for template '" + pack.TemplateNames[template] + "'");
+        }
+
+        public bool TrySpawn(int template, out int slot)
+        {
+            if (lanes == null || pack.IsDisposed || stepping || (resimulating && !applying) ||
+                (uint)template >= (uint)tables->TemplateCount)
+            {
+                slot = -1;
+                return false;
+            }
+
+            return TrySpawnCore(template, out slot);
+        }
+
+        bool TrySpawnCore(int template, out int slot)
+        {
             BeforeEdit();
             var open = openChunks[template];
-            while (open.Count > 0 && alive[open[open.Count - 1]] == ulong.MaxValue)
+            var last = open.Count - 1;
+            while (last >= 0 && alive[open[last]] == ulong.MaxValue)
+            {
+                last--;
+            }
+
+            var firstUnused = nextChunk;
+            if (last < 0)
+            {
+                while (firstUnused < chunkCount && chunkTemplates[firstUnused] >= 0)
+                {
+                    firstUnused++;
+                }
+            }
+
+            var chunk = last >= 0 ? open[last] : firstUnused;
+            if (chunk == chunkCount)
+            {
+                chunk = FindEmptyChunk();
+            }
+
+            if (chunk < 0)
+            {
+                slot = -1;
+                return false;
+            }
+
+            while (open.Count > last + 1)
             {
                 listed[open[open.Count - 1]] = false;
                 open.RemoveAt(open.Count - 1);
             }
 
-            int chunk;
-            if (open.Count > 0)
+            if (last < 0)
             {
-                chunk = open[open.Count - 1];
-            }
-            else
-            {
-                while (nextChunk < chunkCount && chunkTemplates[nextChunk] >= 0)
+                nextChunk = firstUnused;
+                if (listed[chunk])
                 {
-                    nextChunk++;
-                }
-
-                if (nextChunk == chunkCount)
-                {
-                    chunk = FindEmptyChunk();
-                    if (chunk < 0)
-                    {
-                        throw new InvalidOperationException("the world is full: no chunk is free for template '" + pack.TemplateNames[template] + "'");
-                    }
-                }
-                else
-                {
-                    chunk = nextChunk;
+                    openChunks[chunkTemplates[chunk]].Remove(chunk);
                 }
 
                 chunkTemplates[chunk] = template;
@@ -231,11 +268,11 @@ namespace Sv.Columns
                 chunkLanes[l * Rows + row] = defaults[l];
             }
 
-            var slot = chunk * Rows + row;
+            slot = chunk * Rows + row;
             gates[slot] = Law.GateOf(tables, chunkLanes, row);
             Count++;
             Note(ColumnAction.Spawned(template, slot));
-            return slot;
+            return true;
         }
 
         int FindEmptyChunk()
@@ -244,12 +281,6 @@ namespace Sv.Columns
             {
                 if (alive[c] == 0)
                 {
-                    if (listed[c])
-                    {
-                        openChunks[chunkTemplates[c]].Remove(c);
-                        listed[c] = false;
-                    }
-
                     return c;
                 }
             }
@@ -459,7 +490,7 @@ namespace Sv.Columns
 
             var refused = source.TakeRefused();
             dropped[writer * 8] += lost + refused;
-            LogRecords(writer, source.Records, source.Count, refused);
+            LogRecords(writer, source.Records, source.Count);
             source.Clear();
         }
 

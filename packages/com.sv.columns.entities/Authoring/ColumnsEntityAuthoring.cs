@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Unity.Entities;
 using UnityEngine;
 
@@ -36,14 +37,34 @@ namespace Sv.Columns.Entities
                     throw new MissingReferenceException("ColumnsWorldAuthoring on " + world.name + " needs a pack: wire a pack JSON TextAsset in the Inspector");
                 }
 
-                using var pack = PackJson.Read(world.Pack.text).Compile();
+                var json = world.Pack.text;
+                var packId = UnityEngine.Hash128.Compute(json);
+                using var pack = PackJson.Read(json).Compile();
                 var entity = GetEntity(TransformUsageFlags.None);
-                AddComponent(entity, new ColumnsTemplate { Value = pack.Template(authoring.Template) });
+                var template = Find(pack.TemplateNames, pack.TemplateNames.Count, authoring.Template, out var missingTemplate);
+                AddComponent(entity, new ColumnsTemplate { Value = template, Pack = packId, MissingName = missingTemplate });
                 var lanes = AddBuffer<ColumnsLaneValue>(entity);
                 foreach (var lane in authoring.Lanes ?? Array.Empty<LaneOverride>())
                 {
-                    lanes.Add(new ColumnsLaneValue { Lane = pack.Lane(lane.Lane), Value = lane.Value });
+                    var id = Find(pack.LaneNames, pack.LaneNames.Count - 2, lane.Lane, out var missingLane);
+                    lanes.Add(new ColumnsLaneValue { Lane = id, Value = lane.Value, Pack = packId, MissingName = missingLane });
                 }
+            }
+
+            int Find(IReadOnlyList<string> names, int count, string name, out BlobAssetReference<BlobString> missing)
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    if (string.Equals(names[i], name, StringComparison.Ordinal))
+                    {
+                        missing = default;
+                        return i;
+                    }
+                }
+
+                missing = ColumnsPacks.CreateName(name ?? string.Empty);
+                AddBlobAsset(ref missing, out _);
+                return -1;
             }
         }
     }

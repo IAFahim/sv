@@ -9,6 +9,7 @@ using Sv.Columns.Canon;
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Entities;
+using Unity.Jobs;
 using Unity.Jobs.LowLevel.Unsafe;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -527,6 +528,417 @@ namespace Sv.Columns.Entities.Tests
         {
             using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
             return query.GetSingletonEntity();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void A_failed_spawn_batch_keeps_previous_slots_owned(bool invalidLane)
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            using var world = new World("sv spawn batch");
+            var manager = world.EntityManager;
+            var system = world.CreateSystem<ColumnsStepSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64 });
+            var valid = new Entity[invalidLane ? 1 : 64];
+            for (var i = 0; i < valid.Length; i++)
+            {
+                valid[i] = manager.CreateEntity(typeof(ColumnsTemplate));
+            }
+
+            var pending = manager.CreateEntity(typeof(ColumnsTemplate));
+            var all = new List<Entity>(valid) { pending };
+            all.Sort();
+            var failed = invalidLane ? pending : all[all.Count - 1];
+            if (invalidLane)
+            {
+                manager.AddBuffer<ColumnsLaneValue>(pending).Add(new ColumnsLaneValue { Lane = -1, Value = 10 });
+            }
+
+            var reason = invalidLane ? "lane override ID -1 is out of range" : "no slot available for template ID 0";
+            LogAssert.Expect(LogType.Error, $"sv columns: {failed} could not spawn: {reason}");
+            system.Update(world.Unmanaged);
+            var owned = all.FindAll(entity => entity != failed);
+            var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            host.Complete();
+            Assert.AreEqual(1, host.World.Frame);
+            Assert.AreEqual(owned.Count, host.World.Count);
+            foreach (var entity in owned)
+            {
+                Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(entity));
+                Assert.IsTrue(host.World.IsAlive(manager.GetComponentData<ColumnsSlot>(entity).Value));
+            }
+
+            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(failed));
+            system.Update(world.Unmanaged);
+            host.Complete();
+            LogAssert.NoUnexpectedReceived();
+            Assert.AreEqual(2, host.World.Frame);
+            if (invalidLane)
+            {
+                manager.GetBuffer<ColumnsLaneValue>(pending).Clear();
+            }
+            else
+            {
+                manager.DestroyEntity(owned[0]);
+            }
+
+            system.Update(world.Unmanaged);
+            host.Complete();
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(failed));
+            Assert.AreEqual(3, host.World.Frame);
+        }
+
+        [BurstCompile]
+        struct SetLaneJob : IJob
+        {
+            public ColumnsLaneSets.ParallelWriter Sets;
+            public int Slot;
+            public int Lane;
+
+            public void Execute() => Sets.Set(Slot, Lane, 10);
+        }
+
+        [Test]
+        public void A_lane_edit_dependency_is_consumed_by_the_frame_it_precedes()
+        {
+            using var pack = PackJson.Read(Arena()).Compile();
+            using var host = new ColumnsBurstHost(pack, 64, history: 2);
+            var slot = host.World.Spawn(pack.Template("dummy"));
+            var lane = pack.Lane("Shield");
+            var producer = new SetLaneJob { Sets = host.Sets, Slot = slot, Lane = lane }.Schedule();
+            host.Schedule(producer);
+            host.Complete();
+
+            Assert.AreEqual(10, host.World.Get(slot, lane));
+            Assert.AreEqual(0, host.PendingSets);
+            Assert.AreEqual(10, host.Inputs(0).Action(1).Value);
+        }
+
+        [Test]
+        public void Refusals_after_bucketing_belong_to_the_next_frame()
+        {
+            using var pack = PackJson.Read(Arena()).Compile();
+            using var host = new ColumnsBurstHost(pack, 64, history: 3);
+            host.Schedule().Complete();
+            host.Sender.Send(-1, pack.Channel("Fire"), 1);
+            host.Complete();
+
+            Assert.AreEqual(0L, host.World.Dropped);
+            host.Step();
+            Assert.AreEqual(1L, host.World.Dropped);
+            host.Rewind(1);
+            Assert.AreEqual(0L, host.World.Dropped);
+        }
+
+        [Test]
+        public void Burst_resimulation_refuses_to_discard_a_pending_refused_send()
+        {
+            using var pack = PackJson.Read(Arena()).Compile();
+            using var host = new ColumnsBurstHost(pack, 64, history: 3);
+            var slot = host.World.Spawn(pack.Template("dummy"));
+            var lane = pack.Lane("Health");
+            host.Step();
+            host.Inputs(0).AddAction(ColumnAction.Set(slot, lane, 85));
+            host.Sender.Send(-1, pack.Channel("Fire"), 1);
+
+            Assert.Throws<InvalidOperationException>(() => host.Resimulate());
+            host.Step();
+            host.Resimulate();
+            Assert.AreEqual(1L, host.World.Dropped);
+            Assert.AreEqual(85, host.World.Get(slot, lane));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReplacingThePackRemapsSurvivingTemplatesAndOverridesByName(bool observeGap)
+        {
+            const string oldJson = @"{
+                ""lanes"": [{""name"":""Health"",""default"":100},{""name"":""Shield"",""default"":10}],
+                ""channels"": [""Hit""],
+                ""templates"": [{""name"":""hero""},{""name"":""npc""}]
+            }";
+            const string nextJson = @"{
+                ""lanes"": [{""name"":""Shield"",""default"":20},{""name"":""Health"",""default"":200}],
+                ""channels"": [""Hit""],
+                ""templates"": [{""name"":""npc""},{""name"":""hero""}]
+            }";
+            using var oldBlob = ColumnsPacks.Create(oldJson);
+            using var nextBlob = ColumnsPacks.Create(nextJson);
+            using var world = new World("sv remap");
+            var manager = world.EntityManager;
+            var system = world.CreateSystem<ColumnsStepSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = oldBlob, Capacity = 128 });
+            var hero = manager.CreateEntity(typeof(ColumnsTemplate));
+            manager.AddBuffer<ColumnsLaneValue>(hero).Add(new ColumnsLaneValue { Lane = 1, Value = 55 });
+            system.Update(world.Unmanaged);
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(hero));
+
+            manager.AddComponent<Disabled>(hero);
+            if (observeGap)
+            {
+                manager.RemoveComponent<ColumnsWorldConfig>(config);
+                system.Update(world.Unmanaged);
+                Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(hero));
+                manager.AddComponent<ColumnsWorldConfig>(config);
+            }
+
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = nextBlob, Capacity = 128 });
+            var npc = manager.CreateEntity(typeof(ColumnsTemplate));
+            system.Update(world.Unmanaged);
+            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(hero));
+            manager.RemoveComponent<Disabled>(hero);
+            system.Update(world.Unmanaged);
+
+            var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            host.Complete();
+            var pack = host.World.Pack;
+            var heroSlot = manager.GetComponentData<ColumnsSlot>(hero).Value;
+            var npcSlot = manager.GetComponentData<ColumnsSlot>(npc).Value;
+            Assert.AreEqual(pack.Template("hero"), host.World.TemplateOf(heroSlot));
+            Assert.AreEqual(pack.Template("npc"), host.World.TemplateOf(npcSlot));
+            Assert.AreEqual(pack.Template("hero"), manager.GetComponentData<ColumnsTemplate>(hero).Value);
+            Assert.AreEqual(pack.Lane("Shield"), manager.GetBuffer<ColumnsLaneValue>(hero)[0].Lane);
+            Assert.AreEqual(55, host.World.Get(heroSlot, pack.Lane("Shield")));
+            Assert.AreEqual(200, host.World.Get(heroSlot, pack.Lane("Health")));
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void Pending_bindings_follow_two_pack_swaps_even_when_names_are_temporarily_missing(bool missingTemplate, bool missingLane)
+        {
+            const string original = @"{""lanes"":[{""name"":""Health""},{""name"":""Shield""}],""channels"":[""Hit""],""templates"":[{""name"":""hero""},{""name"":""npc""}]}";
+            const string reordered = @"{""lanes"":[{""name"":""Shield""},{""name"":""Health""}],""channels"":[""Hit""],""templates"":[{""name"":""npc""},{""name"":""hero""}]}";
+            var middle = reordered;
+            if (missingTemplate)
+            {
+                middle = middle.Replace(@",{""name"":""hero""}", "");
+            }
+
+            if (missingLane)
+            {
+                middle = middle.Replace(@"{""name"":""Shield""},", "");
+            }
+
+            using var first = ColumnsPacks.Create(original);
+            using var second = ColumnsPacks.Create(middle);
+            using var third = ColumnsPacks.Create(original.Replace("Hit", "Strike"));
+            using var world = new World("sv pending binding");
+            var manager = world.EntityManager;
+            var system = world.CreateSystem<ColumnsStepSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            var unit = manager.CreateEntity(typeof(ColumnsTemplate));
+            manager.AddBuffer<ColumnsLaneValue>(unit).Add(new ColumnsLaneValue { Lane = 1, Value = 55 });
+            SetPack(first);
+            Assert.IsTrue(manager.HasComponent<ColumnsSlot>(unit));
+            manager.AddComponent<Disabled>(unit);
+            SetPack(second);
+            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(unit));
+
+            if (missingTemplate || missingLane)
+            {
+                manager.RemoveComponent<Disabled>(unit);
+                var reason = missingTemplate ? "template 'hero' is absent from the pack" : "lane override 'Shield' is absent from the pack";
+                LogAssert.Expect(LogType.Error, $"sv columns: {unit} could not spawn: {reason}");
+                system.Update(world.Unmanaged);
+                Assert.IsFalse(manager.HasComponent<ColumnsSlot>(unit));
+                manager.AddComponent<Disabled>(unit);
+            }
+
+            SetPack(third);
+            manager.RemoveComponent<Disabled>(unit);
+            system.Update(world.Unmanaged);
+            var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            host.Complete();
+            var slot = manager.GetComponentData<ColumnsSlot>(unit).Value;
+            Assert.AreEqual(host.World.Pack.Template("hero"), host.World.TemplateOf(slot));
+            Assert.AreEqual(55, host.World.Get(slot, host.World.Pack.Lane("Shield")));
+
+            void SetPack(BlobAssetReference<ColumnsPackBlob> blob)
+            {
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64 });
+                system.Update(world.Unmanaged);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Live_baked_ids_from_the_incoming_pack_are_not_remapped_as_outgoing_ids(bool missingLane)
+        {
+            const string before = @"{""lanes"":[{""name"":""Health""},{""name"":""Shield""}],""channels"":[""Hit""],""templates"":[{""name"":""hero""},{""name"":""npc""}]}";
+            const string after = @"{""lanes"":[{""name"":""Shield""},{""name"":""Health""}],""channels"":[""Hit""],""templates"":[{""name"":""npc""},{""name"":""hero""}]}";
+            using var previousPack = ColumnsPacks.Create(before);
+            using var restoredPack = ColumnsPacks.Create(after);
+            var storage = new BlobAssetStore(128);
+            var root = new GameObject("columns");
+            var authoredUnit = new GameObject("hero");
+            var text = new TextAsset(missingLane ? after.Replace(@"{""name"":""Shield""},", "") : after);
+            var baked = new World("incoming bake");
+            try
+            {
+                var authoring = root.AddComponent<ColumnsWorldAuthoring>();
+                authoring.Pack = text;
+                var authored = authoredUnit.AddComponent<ColumnsEntityAuthoring>();
+                authored.World = authoring;
+                authored.Template = "hero";
+                authored.Lanes = new[] { new ColumnsEntityAuthoring.LaneOverride { Lane = "Shield", Value = 99 } };
+                Bake(baked, storage, root, authoredUnit);
+                var bakedManager = baked.EntityManager;
+                using var bakedConfigs = bakedManager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsWorldConfig>());
+                using var bakedTemplates = bakedManager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsTemplate>());
+                var incoming = bakedTemplates.GetSingletonEntity();
+
+                using var world = new World("sv live bake");
+                var manager = world.EntityManager;
+                var system = world.CreateSystem<ColumnsStepSystem>();
+                var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+                var settings = new ColumnsWorldConfig { Pack = previousPack, Capacity = 128 };
+                manager.SetComponentData(config, settings);
+                var olderStamp = UnityEngine.Hash128.Compute(before);
+                var rebaked = Create(37);
+                var outgoing = Create(42);
+                system.Update(world.Unmanaged);
+
+                manager.SetComponentData(rebaked, bakedManager.GetComponentData<ColumnsTemplate>(incoming));
+                var rebakedValues = manager.GetBuffer<ColumnsLaneValue>(rebaked);
+                rebakedValues[0] = bakedManager.GetBuffer<ColumnsLaneValue>(incoming)[0];
+                settings.Pack = bakedConfigs.GetSingleton<ColumnsWorldConfig>().Pack;
+                manager.SetComponentData(config, settings);
+                if (missingLane)
+                {
+                    var first = rebaked.CompareTo(outgoing) < 0 ? rebaked : outgoing;
+                    var second = first == rebaked ? outgoing : rebaked;
+                    LogAssert.Expect(LogType.Error, $"sv columns: {first} could not spawn: lane override 'Shield' is absent from the pack");
+                    LogAssert.Expect(LogType.Error, $"sv columns: {second} could not spawn: lane override 'Shield' is absent from the pack");
+                }
+
+                system.Update(world.Unmanaged);
+                if (missingLane)
+                {
+                    Assert.IsFalse(manager.HasComponent<ColumnsSlot>(rebaked));
+                    Assert.IsFalse(manager.HasComponent<ColumnsSlot>(outgoing));
+                    settings.Pack = restoredPack;
+                    manager.SetComponentData(config, settings);
+                    system.Update(world.Unmanaged);
+                }
+
+                var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+                host.Complete();
+                AssertBinding(rebaked, 99);
+                AssertBinding(outgoing, 42);
+
+                Entity Create(int shield)
+                {
+                    var entity = manager.CreateEntity(typeof(ColumnsTemplate));
+                    manager.SetComponentData(entity, new ColumnsTemplate { Value = 0, Pack = olderStamp });
+                    manager.AddBuffer<ColumnsLaneValue>(entity).Add(new ColumnsLaneValue { Lane = 1, Value = shield, Pack = olderStamp });
+                    return entity;
+                }
+
+                void AssertBinding(Entity entity, int shield)
+                {
+                    var slot = manager.GetComponentData<ColumnsSlot>(entity).Value;
+                    Assert.AreEqual(host.World.Pack.Template("hero"), host.World.TemplateOf(slot));
+                    Assert.AreEqual(shield, host.World.Get(slot, host.World.Pack.Lane("Shield")));
+                }
+            }
+            finally
+            {
+                baked.Dispose();
+                storage.Dispose();
+                UnityEngine.Object.DestroyImmediate(authoredUnit);
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(text);
+            }
+        }
+
+        [TestCase(-1)]
+        [TestCase(int.MaxValue)]
+        public void AnInvalidTemplateLeavesOnlyThatEntityPending(int invalidTemplate)
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            using var world = new World("sv invalid template");
+            var manager = world.EntityManager;
+            var system = world.CreateSystem<ColumnsStepSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64 });
+            var first = manager.CreateEntity(typeof(ColumnsTemplate));
+            var second = manager.CreateEntity(typeof(ColumnsTemplate));
+            var invalid = first.CompareTo(second) < 0 ? first : second;
+            var valid = invalid == first ? second : first;
+            manager.SetComponentData(invalid, new ColumnsTemplate { Value = invalidTemplate });
+
+            LogAssert.Expect(LogType.Error, $"sv columns: {invalid} could not spawn: template ID {invalidTemplate} is out of range");
+            system.Update(world.Unmanaged);
+            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(invalid));
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(valid));
+            var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            host.Complete();
+            Assert.AreEqual(1, host.World.Frame);
+            var validSlot = manager.GetComponentData<ColumnsSlot>(valid).Value;
+            Assert.IsTrue(host.World.IsAlive(validSlot));
+
+            manager.AddBuffer<ColumnsLaneValue>(invalid).Add(new ColumnsLaneValue { Lane = 0, Value = 20 });
+            LogAssert.Expect(LogType.Error, $"sv columns: {invalid} could not spawn: template ID {invalidTemplate} is out of range");
+            system.Update(world.Unmanaged);
+            host.Complete();
+            Assert.AreEqual(2, host.World.Frame);
+
+            manager.SetComponentData(invalid, new ColumnsTemplate());
+            system.Update(world.Unmanaged);
+            host.Complete();
+            Assert.AreEqual(3, host.World.Frame);
+            Assert.AreEqual(2, host.World.Count);
+            Assert.AreEqual(validSlot, manager.GetComponentData<ColumnsSlot>(valid).Value);
+            Assert.IsTrue(manager.HasComponent<ColumnsSlotCleanup>(invalid));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Replacing_the_config_rebinds_slots_to_the_new_pack(bool observeEmptyUpdate)
+        {
+            const string oldJson = "{\"lanes\":[{\"name\":\"Health\",\"default\":100}],\"channels\":[\"Hit\"],\"templates\":[{\"name\":\"unit\"}]}";
+            using var oldPack = ColumnsPacks.Create(oldJson);
+            using var newPack = ColumnsPacks.Create(oldJson.Replace("100", "200"));
+            using var world = new World("sv config replacement");
+            var manager = world.EntityManager;
+            var system = world.CreateSystem<ColumnsStepSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = oldPack, Capacity = 64 });
+            var survivor = manager.CreateEntity(typeof(ColumnsTemplate));
+            var gone = manager.CreateEntity(typeof(ColumnsTemplate));
+            system.Update(world.Unmanaged);
+            var oldHost = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            oldHost.Complete();
+            Assert.AreEqual(2, oldHost.World.Count);
+
+            manager.DestroyEntity(gone);
+            manager.DestroyEntity(config);
+            if (observeEmptyUpdate)
+            {
+                system.Update(world.Unmanaged);
+                using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+                Assert.IsTrue(hosts.IsEmpty);
+                Assert.IsFalse(manager.HasComponent<ColumnsSlot>(survivor));
+            }
+
+            config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = newPack, Capacity = 128 });
+            var newcomer = manager.CreateEntity(typeof(ColumnsTemplate));
+            system.Update(world.Unmanaged);
+            var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            host.Complete();
+            Assert.AreNotSame(oldHost, host);
+            Assert.AreEqual(128, host.World.Capacity);
+            Assert.AreEqual(2, host.World.Count);
+            Assert.IsFalse(manager.Exists(gone));
+            foreach (var entity in new[] { survivor, newcomer })
+            {
+                var slot = manager.GetComponentData<ColumnsSlot>(entity).Value;
+                Assert.AreEqual(200, host.World.Get(slot, host.World.Pack.Lane("Health")));
+            }
         }
 
         [Test]
