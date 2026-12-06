@@ -294,6 +294,63 @@ namespace Sv.Columns.Entities.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void An_outbox_samples_the_source_gate_after_the_same_tick_card_edit(bool replacePack)
+        {
+            const string json = @"{
+                ""lanes"": [{""name"":""Health""},{""name"":""Poison""},{""name"":""Aim""}],
+                ""channels"": [""Fire""],
+                ""cards"": [{""name"":""poison"",""lane"":""Poison"",""ops"":[]}],
+                ""templates"": [{""name"":""unit""}],
+                ""rules"": [
+                    {""scale"": {""channels"":[""Fire""],""times"":2,""sourceWhen"":""Poison > 0""}},
+                    {""flow"": {""lane"":""Health"",""add"":[""Fire""]}}
+                ]
+            }";
+            using var blob = ColumnsPacks.Create(json);
+            using var replacement = ColumnsPacks.Create(json
+                .Replace(@"{""name"":""Poison""},{""name"":""Aim""}", @"{""name"":""Aim""},{""name"":""Poison""}")
+                .Replace(@"""channels"": [""Fire""]", @"""channels"": [""Other"",""Fire""]"));
+            using var world = BothClocks(typeof(ColumnsOutboxSystem<FireOut>), typeof(ColumnsCardSystem<PoisonCard>));
+            var manager = world.EntityManager;
+            var config = Config(manager, blob, ColumnsClock.FixedStep);
+            var source = manager.CreateEntity(typeof(ColumnsTemplate), typeof(FireOut), typeof(PoisonCard));
+            var target = manager.CreateEntity(typeof(ColumnsTemplate));
+            var group = world.GetExistingSystemManaged<ColumnsFixedStepGroup>();
+            group.Update();
+            group.Update();
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+            var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+            host.Complete();
+
+            manager.SetComponentData(source, new PoisonCard { Value = 1 });
+            manager.SetComponentData(source, new FireOut { Value = 10 });
+            if (replacePack)
+            {
+                var settings = manager.GetComponentData<ColumnsWorldConfig>(config);
+                settings.Pack = replacement;
+                manager.SetComponentData(config, settings);
+                group.Update();
+                var newHost = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+                Assert.AreNotSame(host, newHost);
+                Assert.AreEqual(10, manager.GetComponentData<FireOut>(source).Value);
+                host = newHost;
+                host.Complete();
+            }
+
+            var sourceSlot = manager.GetComponentData<ColumnsSlot>(source).Value;
+            var targetSlot = manager.GetComponentData<ColumnsSlot>(target).Value;
+            var pack = host.World.Pack;
+            host.World.Set(sourceSlot, pack.Lane("Aim"), targetSlot + 1);
+
+            group.Update();
+            host.Complete();
+
+            Assert.AreEqual(20, host.World.Get(targetSlot, pack.Lane("Health")));
+            Assert.AreEqual(0, manager.GetComponentData<FireOut>(source).Value);
+        }
+
         [TestCaseSource(nameof(RenderRates))]
         public void CardsAndOutboxCellsOnTheFixedClockGiveTheHandSteppedDigestEveryTick(int renderFps)
         {

@@ -147,11 +147,6 @@ namespace Sv.Columns
 
         void OpenHistory(int history)
         {
-            if (history < 0 || history > HistoryLimit)
-            {
-                throw new ArgumentOutOfRangeException(nameof(history), "history is 0 to " + HistoryLimit + " frames");
-            }
-
             if (history == 0)
             {
                 return;
@@ -344,14 +339,8 @@ namespace Sv.Columns
                         return action.Done(-1, false);
                     }
 
-                    try
-                    {
-                        return action.Done(Spawn(action.Template), true);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        return action.Done(-1, false);
-                    }
+                    var spawned = TrySpawn(action.Template, out var slot);
+                    return action.Done(slot, spawned);
                 case ColumnActionKind.Despawn:
                     if (!IsAlive(action.Slot))
                     {
@@ -395,6 +384,7 @@ namespace Sv.Columns
             {
                 writerOffsets[w] = at;
                 at += writers[w].Count;
+                log->Refused += writers[w].PendingRefusals;
             }
         }
 
@@ -406,7 +396,7 @@ namespace Sv.Columns
             return log->Records + from;
         }
 
-        void LogRecords(int writer, ulong* records, int count, long refused)
+        void LogRecords(int writer, ulong* records, int count)
         {
             if (logs == null || resimulating)
             {
@@ -414,7 +404,6 @@ namespace Sv.Columns
             }
 
             var log = LogOf(frame - 1);
-            log->Refused += refused;
             Buffer.MemoryCopy(records, log->Records + writerOffsets[writer], (long)count * 8, (long)count * 8);
         }
 
@@ -597,7 +586,7 @@ namespace Sv.Columns
             CheckHistory();
             for (var w = 0; w < writers.Length; w++)
             {
-                if (writers[w].Count > 0)
+                if (writers[w].Count > 0 || writers[w].PendingRefusals != 0)
                 {
                     throw new InvalidOperationException("records are waiting for this frame: resimulate before sending them");
                 }

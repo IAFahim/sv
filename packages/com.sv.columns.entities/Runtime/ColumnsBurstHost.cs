@@ -16,6 +16,7 @@ namespace Sv.Columns.Entities
         readonly int startsLength;
         ColumnsRecords records;
         ColumnsLaneSets sets;
+        readonly UnsafeList<ColumnsOutboxIntent>* outbox;
         ColumnFrame* frame;
         RecordBucket* buckets;
         RecordBucket* dense;
@@ -23,6 +24,7 @@ namespace Sv.Columns.Entities
         UnsafeList<ulong>* spare;
         int* starts;
         long* outside;
+        long* frameRefused;
         int* probes;
         JobHandle pending;
         bool open;
@@ -42,6 +44,8 @@ namespace Sv.Columns.Entities
             this.kernel = kernel;
             records = ColumnsRecords.Create(world.View, 64 + capacity / Math.Max(1, JobsUtility.ThreadIndexCount));
             sets = ColumnsLaneSets.Create(16);
+            outbox = Alloc<UnsafeList<ColumnsOutboxIntent>>(1);
+            *outbox = new UnsafeList<ColumnsOutboxIntent>(16, Allocator.Persistent);
             var threads = records.ThreadCount;
             bucketCount = world.FrameRecordSets + threads;
             startsLength = world.Chunks + 2;
@@ -52,6 +56,7 @@ namespace Sv.Columns.Entities
             spare = Alloc<UnsafeList<ulong>>(threads);
             starts = Alloc<int>((long)threads * startsLength);
             outside = Alloc<long>(threads * 8L);
+            frameRefused = Alloc<long>(threads * 8L);
             probes = Alloc<int>(16);
             for (var t = 0; t < threads; t++)
             {
@@ -72,6 +77,8 @@ namespace Sv.Columns.Entities
 
         public ColumnsLaneSets.ParallelWriter Sets => sets.AsParallelWriter();
 
+        internal ColumnsOutboxQueue Outbox => new ColumnsOutboxQueue { Intents = outbox };
+
         public int PendingSets => sets.Pending;
 
         public long RefusedSets { get; private set; }
@@ -86,7 +93,9 @@ namespace Sv.Columns.Entities
         {
             Live();
             Complete();
+            dependsOn.Complete();
             RefusedSets += sets.Apply(world);
+            SendOutbox();
             *frame = world.OpenFrame(kernel);
             open = true;
             var bucketed = new BucketJob
@@ -98,10 +107,12 @@ namespace Sv.Columns.Entities
                 Spare = spare,
                 Starts = starts,
                 Outside = outside,
+                Refused = records.Refused,
+                FrameRefused = frameRefused,
                 Probe = probes,
                 Sets = world.FrameRecordSets,
                 StartsLength = startsLength,
-            }.Schedule(bucketCount, 1, dependsOn);
+            }.Schedule(bucketCount, 1);
             pending = new ResolveJob
             {
                 Frame = frame,
@@ -111,6 +122,19 @@ namespace Sv.Columns.Entities
                 BucketCount = bucketCount,
             }.Schedule(world.ResolveParts, 1, bucketed);
             return pending;
+        }
+
+        void SendOutbox()
+        {
+            var view = world.View;
+            var sender = Sender;
+            for (var i = 0; i < outbox->Length; i++)
+            {
+                var intent = (*outbox)[i];
+                sender.SendFrom(intent.Source, ColumnsCells.Target(view, intent.Source, intent.TargetLane), intent.Channel, intent.Amount);
+            }
+
+            outbox->Clear();
         }
 
         public void Complete()
@@ -123,16 +147,17 @@ namespace Sv.Columns.Entities
             }
 
             var lost = 0L;
+            var refused = 0L;
             for (var t = 0; t < records.ThreadCount; t++)
             {
                 world.KeepFrameRecords(spare[t].Ptr, spare[t].Length);
                 spare[t].Clear();
                 lost += outside[t * 8];
-                outside[t * 8] = 0;
+                refused += frameRefused[t * 8];
             }
 
             open = false;
-            world.CloseFrame(records.TakeRefused(), lost);
+            world.CloseFrame(refused, lost);
         }
 
         public void Step()
@@ -155,13 +180,14 @@ namespace Sv.Columns.Entities
             world.Rewind(frame);
             records.Clear();
             sets.Clear();
+            outbox->Clear();
         }
 
         public void Resimulate()
         {
             Live();
             Complete();
-            if (records.Pending > 0)
+            if (records.Pending > 0 || records.HasPendingRefusals || outbox->Length > 0)
             {
                 throw new InvalidOperationException("records are waiting for this frame: resimulate before sending them");
             }
@@ -209,6 +235,8 @@ namespace Sv.Columns.Entities
 
             records.Dispose();
             sets.Dispose();
+            outbox->Dispose();
+            Free(outbox);
             Free(frame);
             Free(buckets);
             Free(dense);
@@ -216,6 +244,7 @@ namespace Sv.Columns.Entities
             Free(spare);
             Free(starts);
             Free(outside);
+            Free(frameRefused);
             Free(probes);
             world.Dispose();
             ownedPack?.Dispose();
@@ -259,6 +288,12 @@ namespace Sv.Columns.Entities
             public long* Outside;
 
             [NativeDisableUnsafePtrRestriction]
+            public long* Refused;
+
+            [NativeDisableUnsafePtrRestriction]
+            public long* FrameRefused;
+
+            [NativeDisableUnsafePtrRestriction]
             public int* Probe;
 
             public int Sets;
@@ -287,6 +322,8 @@ namespace Sv.Columns.Entities
                 var swapped = *list;
                 *list = *sent;
                 *sent = swapped;
+                FrameRefused[thread * 8] = Refused[thread * 8];
+                Refused[thread * 8] = 0;
                 var into = Sorted + thread;
                 if (into->Capacity < sent->Length)
                 {

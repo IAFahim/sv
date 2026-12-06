@@ -69,7 +69,7 @@ namespace Sv.Columns
             {
                 var count = writers[w].Count;
                 SetRecords(w, writers[w].Records, count);
-                LogRecords(w, writers[w].Records, count, 0);
+                LogRecords(w, writers[w].Records, count);
             }
 
             if (resimulating)
@@ -183,18 +183,15 @@ namespace Sv.Columns
             }
 
             dropped[0] += lost;
-            var refused = refusedElsewhere;
             for (var w = 0; w < writers.Length; w++)
             {
-                var writerRefused = writers[w].TakeRefused();
-                dropped[w * 8] += writerRefused;
-                refused += writerRefused;
+                dropped[w * 8] += writers[w].TakeRefused();
                 writers[w].Clear();
             }
 
             if (logs != null && !resimulating)
             {
-                LogOf(frame - 1)->Refused += refused;
+                LogOf(frame - 1)->Refused += refusedElsewhere;
             }
 
             framed = false;

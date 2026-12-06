@@ -1,5 +1,6 @@
 using Unity.Burst;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
 namespace Sv.Columns.Entities
@@ -18,6 +19,20 @@ namespace Sv.Columns.Entities
         string? TargetLane { get; }
 
         int Amount { get; set; }
+    }
+
+    internal struct ColumnsOutboxIntent
+    {
+        public int Source;
+        public int TargetLane;
+        public int Channel;
+        public int Amount;
+    }
+
+    internal unsafe struct ColumnsOutboxQueue : IComponentData
+    {
+        [NativeDisableUnsafePtrRestriction]
+        public UnsafeList<ColumnsOutboxIntent>* Intents;
     }
 
     public static class ColumnsCells
@@ -119,7 +134,7 @@ namespace Sv.Columns.Entities
 
     [BurstCompile]
     [UpdateInGroup(typeof(ColumnsSendGroup))]
-    public partial struct ColumnsOutboxSystem<TCell> : ISystem, ISystemStartStop
+    public unsafe partial struct ColumnsOutboxSystem<TCell> : ISystem, ISystemStartStop
         where TCell : unmanaged, IComponentData, IColumnsOutboxCell
     {
         EntityQuery cells;
@@ -137,7 +152,7 @@ namespace Sv.Columns.Entities
         public void OnCreate(ref SystemState state)
         {
             cells = new EntityQueryBuilder(Allocator.Temp).WithAllRW<TCell>().WithAll<ColumnsSlot>().Build(ref state);
-            states = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsState, ColumnsHostHandle>().Build(ref state);
+            states = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsState, ColumnsHostHandle, ColumnsOutboxQueue>().Build(ref state);
             fixedConfigs = ColumnsStepper.Configs(ref state, ColumnsClock.FixedStep);
             cellHandle = state.GetComponentTypeHandle<TCell>(false);
             slotHandle = state.GetComponentTypeHandle<ColumnsSlot>(true);
@@ -164,8 +179,7 @@ namespace Sv.Columns.Entities
             ColumnsCells.Witness(ref Probe);
             states.CompleteDependency();
             cells.CompleteDependency();
-            var columns = states.GetSingleton<ColumnsState>();
-            var sender = columns.Sender;
+            var intents = states.GetSingleton<ColumnsOutboxQueue>().Intents;
             cellHandle.Update(ref state);
             slotHandle.Update(ref state);
             var chunks = cells.ToArchetypeChunkArray(Allocator.Temp);
@@ -181,8 +195,7 @@ namespace Sv.Columns.Entities
                         continue;
                     }
 
-                    var source = slots[row].Value;
-                    sender.SendFrom(source, ColumnsCells.Target(columns.View, source, targetLane), channel, cell.Amount);
+                    intents->Add(new ColumnsOutboxIntent { Source = slots[row].Value, TargetLane = targetLane, Channel = channel, Amount = cell.Amount });
                     Sent++;
                     cell.Amount = 0;
                     values[row] = cell;

@@ -33,6 +33,18 @@ namespace Sv.Columns.Entities
     [UpdateInGroup(typeof(ColumnsFixedStepGroup))]
     public partial class ColumnsSendGroup : ComponentSystemGroup
     {
+        protected override void OnUpdate()
+        {
+            var unmanaged = World.Unmanaged;
+            var step = unmanaged.GetExistingUnmanagedSystem<ColumnsFixedStepSystem>();
+            if (step != SystemHandle.Null)
+            {
+                ref var state = ref unmanaged.ResolveSystemStateRef(step);
+                unmanaged.GetUnsafeSystemRef<ColumnsFixedStepSystem>(step).DropStaleHost(ref state);
+            }
+
+            base.OnUpdate();
+        }
     }
 
     [UpdateInGroup(typeof(ColumnsFixedStepGroup))]
@@ -46,6 +58,8 @@ namespace Sv.Columns.Entities
         public void OnUpdate(ref SystemState state) => stepper.Update(ref state);
 
         public void OnDestroy(ref SystemState state) => stepper.Destroy(ref state);
+
+        internal void DropStaleHost(ref SystemState state) => stepper.DropStaleHost(ref state);
     }
 
     [UpdateInGroup(typeof(ColumnsFixedStepGroup))]
@@ -57,10 +71,13 @@ namespace Sv.Columns.Entities
     internal struct ColumnsStepper
     {
         Entity hostEntity;
+        Entity configEntity;
+        ColumnsWorldConfig hostConfig;
         EntityQuery configs;
         EntityQuery spawns;
         EntityQuery despawns;
         EntityQuery orphans;
+        EntityQuery bindings;
 
         public static EntityQuery Configs(ref SystemState state, ColumnsClock clock) => clock == ColumnsClock.FixedStep
             ? new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsWorldConfig, ColumnsFixedStep>().Build(ref state)
@@ -72,16 +89,23 @@ namespace Sv.Columns.Entities
             spawns = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsTemplate>().WithNone<ColumnsSlotCleanup>().Build(ref state);
             despawns = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlotCleanup>().WithNone<ColumnsTemplate>().Build(ref state);
             orphans = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlot>().WithNone<ColumnsTemplate>().Build(ref state);
+            bindings = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlotCleanup>().Build(ref state);
             state.GetComponentTypeHandle<ColumnsState>(false);
-            state.RequireForUpdate(configs);
         }
 
         public void Update(ref SystemState state)
         {
             var manager = state.EntityManager;
+            DropStaleHost(ref state);
             if (hostEntity == Entity.Null)
             {
-                CreateHost(manager);
+                if (configs.IsEmpty)
+                {
+                    return;
+                }
+
+                var entity = configs.GetSingletonEntity();
+                CreateHost(manager, entity, manager.GetComponentData<ColumnsWorldConfig>(entity));
             }
 
             manager.CompleteDependencyBeforeRW<ColumnsState>();
@@ -111,6 +135,27 @@ namespace Sv.Columns.Entities
             state.Dependency = host.Schedule(state.Dependency);
         }
 
+        public void DropStaleHost(ref SystemState state)
+        {
+            if (hostEntity == Entity.Null)
+            {
+                return;
+            }
+
+            var manager = state.EntityManager;
+            if (!configs.IsEmpty && configs.GetSingletonEntity() == configEntity && MatchesHost(manager.GetComponentData<ColumnsWorldConfig>(configEntity)))
+            {
+                return;
+            }
+
+            Destroy(ref state);
+            manager.RemoveComponent<ColumnsSlot>(bindings);
+            manager.RemoveComponent<ColumnsSlotCleanup>(bindings);
+        }
+
+        bool MatchesHost(ColumnsWorldConfig config) => config.Pack == hostConfig.Pack && config.Capacity == hostConfig.Capacity &&
+            config.Writers == hostConfig.Writers && config.ResolveParts == hostConfig.ResolveParts && config.Kernel == hostConfig.Kernel && config.History == hostConfig.History;
+
         public void Destroy(ref SystemState state)
         {
             if (hostEntity == Entity.Null)
@@ -126,6 +171,7 @@ namespace Sv.Columns.Entities
                 return;
             }
 
+            manager.CompleteDependencyBeforeRW<ColumnsState>();
             var pointer = manager.GetComponentData<ColumnsHostHandle>(entity).Value;
             manager.DestroyEntity(entity);
             if (pointer == System.IntPtr.Zero)
@@ -138,9 +184,8 @@ namespace Sv.Columns.Entities
             handle.Free();
         }
 
-        void CreateHost(EntityManager manager)
+        void CreateHost(EntityManager manager, Entity entity, ColumnsWorldConfig config)
         {
-            var config = configs.GetSingleton<ColumnsWorldConfig>();
             var pack = PackJson.Read(ColumnsPacks.JsonOf(ref config.Pack.Value)).Compile();
             ColumnsBurstHost host;
             try
@@ -153,10 +198,13 @@ namespace Sv.Columns.Entities
                 throw;
             }
 
-            hostEntity = manager.CreateEntity(typeof(ColumnsState), typeof(ColumnsHostHandle));
+            hostEntity = manager.CreateEntity(typeof(ColumnsState), typeof(ColumnsHostHandle), typeof(ColumnsOutboxQueue));
             manager.SetName(hostEntity, "sv columns");
             manager.SetComponentData(hostEntity, new ColumnsHostHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(host)) });
             manager.SetComponentData(hostEntity, new ColumnsState { View = host.View, Sender = host.Sender, Sets = host.Sets });
+            manager.SetComponentData(hostEntity, host.Outbox);
+            configEntity = entity;
+            hostConfig = config;
         }
 
         void Despawn(EntityManager manager, ColumnWorld world)
@@ -180,29 +228,38 @@ namespace Sv.Columns.Entities
 
         void Spawn(EntityManager manager, ColumnWorld world)
         {
-            var entities = spawns.ToEntityArray(Allocator.Temp);
+            using var entities = spawns.ToEntityArray(Allocator.Temp);
             entities.Sort();
-            var slots = new NativeArray<int>(entities.Length, Allocator.Temp);
+            var components = new ComponentTypeSet(ComponentType.ReadWrite<ColumnsSlot>(), ComponentType.ReadWrite<ColumnsSlotCleanup>());
+            var packLanes = world.View.Lanes - 2;
             for (var i = 0; i < entities.Length; i++)
             {
                 var entity = entities[i];
-                var slot = world.Spawn(manager.GetComponentData<ColumnsTemplate>(entity).Value);
-                slots[i] = slot;
-                if (manager.HasBuffer<ColumnsLaneValue>(entity))
+                var values = manager.HasBuffer<ColumnsLaneValue>(entity) ? manager.GetBuffer<ColumnsLaneValue>(entity, true) : default;
+                if (values.IsCreated)
                 {
-                    var values = manager.GetBuffer<ColumnsLaneValue>(entity, true);
+                    for (var v = 0; v < values.Length; v++)
+                    {
+                        var lane = values[v].Lane;
+                        if ((uint)lane >= (uint)packLanes)
+                        {
+                            throw new System.ArgumentOutOfRangeException(nameof(lane), "only pack lanes can be set");
+                        }
+                    }
+                }
+
+                var slot = world.Spawn(manager.GetComponentData<ColumnsTemplate>(entity).Value);
+                if (values.IsCreated)
+                {
                     for (var v = 0; v < values.Length; v++)
                     {
                         world.Set(slot, values[v].Lane, values[v].Value);
                     }
                 }
-            }
 
-            manager.AddComponent(entities, new ComponentTypeSet(ComponentType.ReadWrite<ColumnsSlot>(), ComponentType.ReadWrite<ColumnsSlotCleanup>()));
-            for (var i = 0; i < entities.Length; i++)
-            {
-                manager.SetComponentData(entities[i], new ColumnsSlot { Value = slots[i] });
-                manager.SetComponentData(entities[i], new ColumnsSlotCleanup { Value = slots[i] });
+                manager.AddComponent(entity, components);
+                manager.SetComponentData(entity, new ColumnsSlot { Value = slot });
+                manager.SetComponentData(entity, new ColumnsSlotCleanup { Value = slot });
             }
         }
     }

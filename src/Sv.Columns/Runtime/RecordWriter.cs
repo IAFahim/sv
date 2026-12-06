@@ -26,6 +26,8 @@ namespace Sv.Columns
 
         internal ulong* Records => records;
 
+        internal long PendingRefusals => refusedAtSend;
+
         public void Send(int target, int channel, long amount, int hits = 1)
         {
             if ((uint)target >= slotCount || (uint)channel >= ChannelLimit)

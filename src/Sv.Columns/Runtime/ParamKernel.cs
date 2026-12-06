@@ -103,9 +103,21 @@ namespace Sv.Columns
             }
 
             var plan = tables->Templates[template];
-            if (plan.RuleCount == 0 || (snapshot != null && plan.Anchored == 0 && Unchanged(tables, self, chunk, alive, template, plan, snapshot)))
+            if (plan.RuleCount == 0)
             {
                 return;
+            }
+
+            if (snapshot != null)
+            {
+                if (plan.Anchored != 0)
+                {
+                    snapshot[0] = 0;
+                }
+                else if (Unchanged(tables, self, chunk, alive, template, plan, snapshot))
+                {
+                    return;
+                }
             }
 
             var sums = stackalloc long[Law.Rows];
