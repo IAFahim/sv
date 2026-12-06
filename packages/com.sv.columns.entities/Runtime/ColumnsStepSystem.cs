@@ -172,8 +172,7 @@ namespace Sv.Columns.Entities
             RetireIfChanged(manager, entity, config, requestedClock);
             if (!unboundNames.IsEmpty)
             {
-                manager.RemoveComponent<ColumnsLaneValue>(unboundNames);
-                manager.RemoveComponent<ColumnsNameChar>(unboundNames);
+                DropNames(manager);
             }
 
             if (!unbound.IsEmpty)
@@ -321,6 +320,39 @@ namespace Sv.Columns.Entities
             hostConfig = config;
             hostClock = clock;
             hostPack = packId;
+        }
+
+        void DropNames(EntityManager manager)
+        {
+            using var entities = unboundNames.ToEntityArray(Allocator.Temp);
+            foreach (var entity in entities)
+            {
+                if (!manager.HasBuffer<ColumnsLaneValue>(entity))
+                {
+                    continue;
+                }
+
+                var lanes = manager.GetBuffer<ColumnsLaneValue>(entity);
+                var kept = 0;
+                for (var i = 0; i < lanes.Length; i++)
+                {
+                    if (!lanes[i].Name.IsSet)
+                    {
+                        lanes[kept++] = lanes[i];
+                    }
+                }
+
+                if (kept == 0)
+                {
+                    manager.RemoveComponent<ColumnsLaneValue>(entity);
+                }
+                else
+                {
+                    lanes.ResizeUninitialized(kept);
+                }
+            }
+
+            manager.RemoveComponent<ColumnsNameChar>(unboundNames);
         }
 
         void Despawn(EntityManager manager, ColumnWorld world)

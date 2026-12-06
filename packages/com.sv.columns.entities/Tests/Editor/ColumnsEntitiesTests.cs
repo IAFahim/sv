@@ -797,6 +797,38 @@ namespace Sv.Columns.Entities.Tests
         }
 
         [Test]
+        public void A_pooled_named_entity_keeps_numeric_overrides_staged_for_its_next_spawn()
+        {
+            const string json = @"{""lanes"":[{""name"":""Health""},{""name"":""Shield""}],""channels"":[""Hit""],""templates"":[{""name"":""hero""}]}";
+            using var blob = ColumnsPacks.Create(json);
+            using var world = new World("sv named to numeric");
+            var manager = world.EntityManager;
+            var system = world.CreateSystem<ColumnsStepSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64 });
+            var entity = manager.CreateEntity();
+            ColumnsBindings.SetNamed(manager, entity, "hero", new[] { new ColumnsNamedLane { Name = "Shield", Value = 55 } });
+            system.Update(world.Unmanaged);
+            manager.RemoveComponent<ColumnsTemplate>(entity);
+            manager.GetBuffer<ColumnsLaneValue>(entity).Add(new ColumnsLaneValue { Lane = 0, Value = 37 });
+            system.Update(world.Unmanaged);
+
+            Assert.IsFalse(manager.HasBuffer<ColumnsNameChar>(entity));
+            var lanes = manager.GetBuffer<ColumnsLaneValue>(entity, true);
+            Assert.AreEqual(1, lanes.Length);
+            Assert.AreEqual(0, lanes[0].Lane);
+            Assert.AreEqual(37, lanes[0].Value);
+
+            manager.AddComponent<ColumnsTemplate>(entity);
+            system.Update(world.Unmanaged);
+            var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            host.Complete();
+            var slot = manager.GetComponentData<ColumnsSlot>(entity).Value;
+            Assert.AreEqual(37, host.World.Get(slot, 0));
+            Assert.AreEqual(0, host.World.Get(slot, 1));
+        }
+
+        [Test]
         public void An_unchanged_pending_wave_does_zero_binding_comparisons()
         {
             const string json = @"{""lanes"":[{""name"":""Health""},{""name"":""Shield""}],""channels"":[""Hit""],""templates"":[{""name"":""hero""}]}";
