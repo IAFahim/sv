@@ -6,6 +6,7 @@ using Sv.Columns.Entities.Tests.Glue;
 using Unity.Burst;
 using Unity.Core;
 using Unity.Entities;
+using UnityEngine.TestTools;
 
 namespace Sv.Columns.Entities.Tests
 {
@@ -208,6 +209,58 @@ namespace Sv.Columns.Entities.Tests
             var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
             host.Complete();
             return host.World.Frame;
+        }
+
+        [TestCase(ColumnsClock.RenderFrame)]
+        [TestCase(ColumnsClock.FixedStep)]
+        public void Destroying_the_active_clock_releases_the_host_in_a_live_world(ColumnsClock clock)
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            using var world = BothClocks(typeof(ColumnsEventGroup));
+            var manager = world.EntityManager;
+            Config(manager, blob, clock);
+            var unit = manager.CreateEntity(typeof(ColumnsTemplate));
+            var active = clock == ColumnsClock.RenderFrame
+                ? world.GetExistingSystem<ColumnsStepSystem>()
+                : world.GetExistingSystem<ColumnsFixedStepSystem>();
+            var inactive = clock == ColumnsClock.RenderFrame
+                ? world.GetExistingSystem<ColumnsFixedStepSystem>()
+                : world.GetExistingSystem<ColumnsStepSystem>();
+            active.Update(world.Unmanaged);
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+            var host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+
+            world.DestroySystem(inactive);
+            Assert.IsFalse(hosts.IsEmpty);
+            world.DestroySystem(active);
+
+            Assert.IsTrue(hosts.IsEmpty);
+            Assert.IsFalse(manager.HasComponent<ColumnsSlot>(unit));
+            Assert.IsFalse(manager.HasComponent<ColumnsSlotCleanup>(unit));
+            Assert.Throws<ObjectDisposedException>(() => host.World.Spawn(0));
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [TestCase(ColumnsClock.RenderFrame)]
+        [TestCase(ColumnsClock.FixedStep)]
+        public void Disposing_a_world_with_both_clocks_releases_the_host_without_logging(ColumnsClock clock)
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            ColumnsBurstHost host;
+            using (var world = BothClocks(typeof(ColumnsEventGroup)))
+            {
+                var manager = world.EntityManager;
+                Config(manager, blob, clock);
+                var active = clock == ColumnsClock.RenderFrame
+                    ? world.GetExistingSystem<ColumnsStepSystem>()
+                    : world.GetExistingSystem<ColumnsFixedStepSystem>();
+                active.Update(world.Unmanaged);
+                using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+                host = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+            }
+
+            Assert.Throws<ObjectDisposedException>(() => host.World.Spawn(0));
+            LogAssert.NoUnexpectedReceived();
         }
 
         static void Render(World world, int renderFps, int renders)

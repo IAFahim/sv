@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Unity.Collections;
 using Unity.Entities;
@@ -27,6 +28,8 @@ namespace Sv.Columns.Entities
     public struct ColumnsTemplate : IComponentData
     {
         public int Value;
+        public UnityEngine.Hash128 Pack;
+        public BlobAssetReference<BlobString> MissingName;
     }
 
     [InternalBufferCapacity(4)]
@@ -34,6 +37,8 @@ namespace Sv.Columns.Entities
     {
         public int Lane;
         public int Value;
+        public UnityEngine.Hash128 Pack;
+        public BlobAssetReference<BlobString> MissingName;
     }
 
     public struct ColumnsSlot : IComponentData
@@ -80,6 +85,41 @@ namespace Sv.Columns.Entities
         public IntPtr Value;
     }
 
+    internal sealed class ColumnsBindingNames : IDisposable
+    {
+        readonly Dictionary<string, BlobAssetReference<BlobString>> missingNames =
+            new Dictionary<string, BlobAssetReference<BlobString>>(StringComparer.Ordinal);
+
+        public CompiledPack? Previous { get; set; }
+
+        public void Remap(ColumnsPackRemap.NameMap map, ref int id, ref BlobAssetReference<BlobString> missing)
+        {
+            var wasMissing = id == -1 && missing.IsCreated;
+            var name = wasMissing ? missing.Value.ToString() : map.Name(id);
+            id = name == null ? -1 : map.Resolve(name);
+            if (id >= 0 || name == null)
+            {
+                missing = default;
+            }
+            else if (!wasMissing)
+            {
+                if (!missingNames.TryGetValue(name, out missing))
+                {
+                    missing = ColumnsPacks.CreateName(name);
+                    missingNames.Add(name, missing);
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var blob in missingNames.Values)
+            {
+                blob.Dispose();
+            }
+        }
+    }
+
     public static unsafe class ColumnsPacks
     {
         public static BlobAssetReference<ColumnsPackBlob> Create(string json)
@@ -99,6 +139,20 @@ namespace Sv.Columns.Entities
             }
 
             return builder.CreateBlobAssetReference<ColumnsPackBlob>(Allocator.Persistent);
+        }
+
+        public static BlobAssetReference<BlobString> CreateName(string name)
+        {
+            var builder = new BlobBuilder(Allocator.Temp);
+            try
+            {
+                builder.AllocateString(ref builder.ConstructRoot<BlobString>(), name);
+                return builder.CreateBlobAssetReference<BlobString>(Allocator.Persistent);
+            }
+            finally
+            {
+                builder.Dispose();
+            }
         }
 
         public static string JsonOf(ref ColumnsPackBlob blob) =>

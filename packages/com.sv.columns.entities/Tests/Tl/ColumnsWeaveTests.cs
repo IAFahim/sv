@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using NUnit.Framework;
 using Sv.Columns.Entities.Timelines;
 using Sv.Columns.Entities.TlTests.Glue;
@@ -608,6 +610,59 @@ namespace Sv.Columns.Entities.TlTests
             ""templates"":[{""name"":""unit""}],
             ""timelines"":{""params"":{""burn"":{""*"":{""terms"":[[""self.Dexterity"",""1""]]}}}}
         }";
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Destroying_the_publication_still_releases_the_weave(bool updateBeforeDisposing)
+        {
+            var released = DestroyWeavePublication(updateBeforeDisposing);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.IsFalse(released.IsAlive, "the old weave GCHandle still owns its target");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static unsafe WeakReference DestroyWeavePublication(bool updateBeforeDisposing)
+        {
+            var key = global::Tl.TlText.Of("burn").Value;
+            var type = (byte)global::Tl.ParamType.Int;
+            using var blob = ColumnsPacks.Create(Pack);
+            ColumnsWeave weave;
+            using (var world = new World("sv lost weave publication"))
+            {
+                var manager = world.EntityManager;
+                var step = world.CreateSystem<ColumnsFixedStepSystem>();
+                var system = world.CreateSystem<ColumnsWeaveSystem>();
+                var library = manager.CreateEntity(typeof(TimelineLibrary));
+                manager.SetComponentData(library, new TimelineLibrary
+                {
+                    Generation = 1,
+                    Kinds = new KindIndex { Stamp = 1, ParamCount = 1, ParamKeys = &key, ParamTypes = &type },
+                });
+                var config = manager.CreateEntity(typeof(ColumnsWorldConfig), typeof(ColumnsFixedStep));
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64 });
+                step.Update(world.Unmanaged);
+                system.Update(world.Unmanaged);
+                manager.CompleteAllTrackedJobs();
+
+                using var publications = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsWeaveHandle>());
+                var published = publications.GetSingletonEntity();
+                var handle = manager.GetComponentData<ColumnsWeaveHandle>(published);
+                weave = (ColumnsWeave)GCHandle.FromIntPtr(handle.Value).Target!;
+                Assert.IsTrue(weave.Rows.Header != null);
+                manager.DestroyEntity(published);
+                if (updateBeforeDisposing)
+                {
+                    system.Update(world.Unmanaged);
+                    Assert.AreNotEqual(published, publications.GetSingletonEntity());
+                    Assert.IsTrue(weave.Rows.Header == null);
+                }
+            }
+
+            Assert.IsTrue(weave.Rows.Header == null);
+            return new WeakReference(weave);
+        }
 
         [Test]
         public unsafe void A_replacement_host_rebuilds_param_rows_without_a_tl_library_reload()

@@ -5,6 +5,40 @@ namespace Sv.Columns.Tests;
 public sealed class RefusalHistoryRegressionTests
 {
     [Fact]
+    public void Try_spawn_refuses_bad_or_full_bindings_without_allocating_or_recording_actions()
+    {
+        using var pack = ArenaPack.Build().Compile();
+        using var world = new ColumnWorld(pack, 64, history: 4);
+        var template = pack.Template("dummy");
+        for (var row = 0; row < world.Capacity; row++)
+        {
+            Assert.True(world.TrySpawn(template, out var slot));
+            Assert.Equal(row, slot);
+        }
+
+        Assert.False(world.TrySpawn(template, out _));
+        Assert.False(world.TrySpawn(-1, out _));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var refused = 0;
+        for (var attempt = 0; attempt < 256; attempt++)
+        {
+            if (!world.TrySpawn(template, out var full) && full == -1 &&
+                !world.TrySpawn(-1, out var invalid) && invalid == -1)
+            {
+                refused++;
+            }
+        }
+
+        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(256, refused);
+        world.Step();
+        Assert.Equal(world.Capacity, world.Inputs(0).ActionCount);
+        world.Despawn(0);
+        Assert.True(world.TrySpawn(template, out var reused));
+        Assert.Equal(0, reused);
+    }
+
+    [Fact]
     public void Parallel_reductions_keep_every_refused_send_in_history()
     {
         const int writerCount = 16;

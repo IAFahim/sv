@@ -234,11 +234,12 @@ namespace Sv.Columns.Entities.Timelines
     {
         EntityQuery hosts;
         EntityQuery libraries;
-        EntityQuery weaves;
         EntityQuery boundRows;
         EntityQuery newRows;
         EntityQuery staleRows;
         Entity sourceHost;
+        Entity publication;
+        GCHandle weaveHandle;
         uint generation;
         bool failed;
 
@@ -246,7 +247,6 @@ namespace Sv.Columns.Entities.Timelines
         {
             hosts = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsState, ColumnsHostHandle>().Build(ref state);
             libraries = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.TimelineLibrary>().Build(ref state);
-            weaves = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsWeaveHandle>().WithAllRW<global::Tl.Unity.TimelineParams>().Build(ref state);
             boundRows = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsWeaveRow>()
                 .WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(ref state);
             newRows = new EntityQueryBuilder(Allocator.Temp)
@@ -283,15 +283,21 @@ namespace Sv.Columns.Entities.Timelines
                 failed = false;
             }
 
-            if (weaves.IsEmpty && (failed || !Create(manager, hostEntity, library.Kinds)))
+            if (!manager.Exists(publication) || manager.HasComponent<Disabled>(publication) ||
+                !manager.HasComponent<ColumnsWeaveHandle>(publication) ||
+                !manager.HasComponent<global::Tl.Unity.TimelineParams>(publication))
             {
-                return;
+                Release(manager);
+                if (failed || !Create(manager, hostEntity, library.Kinds))
+                {
+                    return;
+                }
             }
 
             RemoveRows(manager, staleRows);
             BindRows(manager);
 
-            var weave = WeaveOf(manager);
+            var weave = (ColumnsWeave)weaveHandle.Target!;
             var view = hosts.GetSingleton<ColumnsState>().View;
             state.Dependency = weave.Job(view).Schedule(weave.Chunks, 1, state.Dependency);
         }
@@ -325,21 +331,21 @@ namespace Sv.Columns.Entities.Timelines
         void Release(EntityManager manager)
         {
             RemoveRows(manager, boundRows);
-            if (weaves.IsEmptyIgnoreFilter)
+            if (!weaveHandle.IsAllocated)
             {
                 return;
             }
 
             manager.CompleteAllTrackedJobs();
-            var entity = weaves.GetSingletonEntity();
-            var handle = GCHandle.FromIntPtr(manager.GetComponentData<ColumnsWeaveHandle>(entity).Value);
-            (handle.Target as ColumnsWeave)?.Dispose();
-            handle.Free();
-            manager.DestroyEntity(entity);
-        }
+            if (manager.Exists(publication))
+            {
+                manager.DestroyEntity(publication);
+            }
 
-        ColumnsWeave WeaveOf(EntityManager manager) =>
-            (ColumnsWeave)GCHandle.FromIntPtr(manager.GetComponentData<ColumnsWeaveHandle>(weaves.GetSingletonEntity()).Value).Target!;
+            publication = Entity.Null;
+            ((ColumnsWeave)weaveHandle.Target!).Dispose();
+            weaveHandle.Free();
+        }
 
         bool Create(EntityManager manager, Entity hostEntity, global::Tl.Unity.KindIndex library)
         {
@@ -369,10 +375,11 @@ namespace Sv.Columns.Entities.Timelines
                 UnityEngine.Debug.LogWarning("sv weave: " + unfed + " of the tl library's " + library.ParamCount + " params have no source in this sv pack, so every entity plays their baked values");
             }
 
-            var entity = manager.CreateEntity(typeof(ColumnsWeaveHandle), typeof(global::Tl.Unity.TimelineParams));
-            manager.SetName(entity, "sv weave params");
-            manager.SetComponentData(entity, new ColumnsWeaveHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(weave)) });
-            manager.SetComponentData(entity, global::Tl.Unity.TimelineParams.For(library, weave.Rows));
+            weaveHandle = GCHandle.Alloc(weave);
+            publication = manager.CreateEntity(typeof(ColumnsWeaveHandle), typeof(global::Tl.Unity.TimelineParams));
+            manager.SetName(publication, "sv weave params");
+            manager.SetComponentData(publication, new ColumnsWeaveHandle { Value = GCHandle.ToIntPtr(weaveHandle) });
+            manager.SetComponentData(publication, global::Tl.Unity.TimelineParams.For(library, weave.Rows));
             return true;
         }
     }

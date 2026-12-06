@@ -5,34 +5,42 @@ namespace Sv.Columns.Entities
 {
     internal readonly struct ColumnsPackRemap
     {
-        readonly int[] templates;
-        readonly int[] lanes;
-
         public ColumnsPackRemap(CompiledPack previous, CompiledPack next)
         {
-            templates = ByName(previous.TemplateNames, next.TemplateNames, 0);
-            lanes = ByName(previous.LaneNames, next.LaneNames, 2);
+            Templates = new NameMap(previous.TemplateNames, next.TemplateNames, 0);
+            Lanes = new NameMap(previous.LaneNames, next.LaneNames, 2);
         }
 
-        public int Template(int index) => (uint)index < (uint)templates.Length ? templates[index] : -1;
+        public NameMap Templates { get; }
 
-        public int Lane(int index) => (uint)index < (uint)lanes.Length ? lanes[index] : -1;
+        public NameMap Lanes { get; }
 
-        static int[] ByName(IReadOnlyList<string> previous, IReadOnlyList<string> next, int reserved)
+        public int Template(int index) => Templates.Resolve(index);
+
+        public int Lane(int index) => Lanes.Resolve(index);
+
+        internal readonly struct NameMap
         {
-            var ids = new Dictionary<string, int>(next.Count - reserved, StringComparer.Ordinal);
-            for (var i = 0; i < next.Count - reserved; i++)
+            readonly IReadOnlyList<string> previous;
+            readonly int previousCount;
+            readonly Dictionary<string, int> nextIds;
+
+            public NameMap(IReadOnlyList<string> previous, IReadOnlyList<string> next, int reserved)
             {
-                ids.Add(next[i], i);
+                this.previous = previous;
+                previousCount = previous.Count - reserved;
+                nextIds = new Dictionary<string, int>(next.Count - reserved, StringComparer.Ordinal);
+                for (var i = 0; i < next.Count - reserved; i++)
+                {
+                    nextIds.Add(next[i], i);
+                }
             }
 
-            var remap = new int[previous.Count - reserved];
-            for (var i = 0; i < remap.Length; i++)
-            {
-                remap[i] = ids.TryGetValue(previous[i], out var index) ? index : -1;
-            }
+            public string? Name(int index) => (uint)index < (uint)previousCount ? previous[index] : null;
 
-            return remap;
+            public int Resolve(int index) => Name(index) is string name ? Resolve(name) : -1;
+
+            public int Resolve(string name) => nextIds.TryGetValue(name, out var index) ? index : -1;
         }
     }
 }

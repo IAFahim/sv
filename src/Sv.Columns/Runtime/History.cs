@@ -339,7 +339,7 @@ namespace Sv.Columns
                         return action.Done(-1, false);
                     }
 
-                    var spawned = TrySpawn(action.Template, out var slot);
+                    var spawned = TrySpawnCore(action.Template, out var slot);
                     return action.Done(slot, spawned);
                 case ColumnActionKind.Despawn:
                     if (!IsAlive(action.Slot))

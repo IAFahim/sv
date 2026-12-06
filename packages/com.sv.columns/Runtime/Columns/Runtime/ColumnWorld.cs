@@ -189,7 +189,7 @@ namespace Sv.Columns
                 throw new ArgumentOutOfRangeException(nameof(template));
             }
 
-            if (TrySpawn(template, out var slot))
+            if (TrySpawnCore(template, out var slot))
             {
                 return slot;
             }
@@ -197,7 +197,19 @@ namespace Sv.Columns
             throw new InvalidOperationException("the world is full: no chunk is free for template '" + pack.TemplateNames[template] + "'");
         }
 
-        bool TrySpawn(int template, out int slot)
+        public bool TrySpawn(int template, out int slot)
+        {
+            if (lanes == null || pack.IsDisposed || stepping || (resimulating && !applying) ||
+                (uint)template >= (uint)tables->TemplateCount)
+            {
+                slot = -1;
+                return false;
+            }
+
+            return TrySpawnCore(template, out slot);
+        }
+
+        bool TrySpawnCore(int template, out int slot)
         {
             BeforeEdit();
             var open = openChunks[template];
