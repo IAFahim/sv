@@ -4,6 +4,32 @@ using System.Collections.Generic;
 
 namespace Sv.Columns
 {
+    public readonly struct ColumnLaneSet : IComparable<ColumnLaneSet>
+    {
+        public readonly int Slot;
+        public readonly int Lane;
+        public readonly int Value;
+
+        public ColumnLaneSet(int slot, int lane, int value)
+        {
+            Slot = slot;
+            Lane = lane;
+            Value = value;
+        }
+
+        public int CompareTo(ColumnLaneSet other)
+        {
+            var bySlot = Slot.CompareTo(other.Slot);
+            if (bySlot != 0)
+            {
+                return bySlot;
+            }
+
+            var byLane = Lane.CompareTo(other.Lane);
+            return byLane != 0 ? byLane : Value.CompareTo(other.Value);
+        }
+    }
+
     public sealed unsafe partial class ColumnWorld : IDisposable
     {
         public const int Rows = Law.Rows;
@@ -303,11 +329,39 @@ namespace Sv.Columns
         {
             Editable();
             CheckAlive(slot);
-            if ((uint)lane >= (uint)(laneCount - 2))
+            if (!IsSettableLane(lane))
             {
                 throw new ArgumentOutOfRangeException(nameof(lane), "only pack lanes can be set");
             }
 
+            SetLane(slot, lane, value);
+        }
+
+        public long ApplySortedLaneSets(ReadOnlySpan<ColumnLaneSet> sets)
+        {
+            Editable();
+            var refused = 0L;
+            foreach (var set in sets)
+            {
+                if (CanSetLane(set.Slot, set.Lane))
+                {
+                    SetLane(set.Slot, set.Lane, set.Value);
+                }
+                else
+                {
+                    refused++;
+                }
+            }
+
+            return refused;
+        }
+
+        bool CanSetLane(int slot, int lane) => IsAlive(slot) && IsSettableLane(lane);
+
+        bool IsSettableLane(int lane) => (uint)lane < (uint)(laneCount - 2);
+
+        void SetLane(int slot, int lane, int value)
+        {
             BeforeEdit();
             var chunkLanes = ChunkLanes(slot / Rows);
             chunkLanes[lane * Rows + slot % Rows] = value;
