@@ -78,6 +78,8 @@ namespace Sv.Columns.Timelines
 
         public List<ulong> Digests { get; } = new List<ulong>();
 
+        public List<int> Playing { get; } = new List<int>();
+
         public int Frame { get; private set; }
 
         public int Spawn(string template)
@@ -122,6 +124,7 @@ namespace Sv.Columns.Timelines
             World.Step();
             Requests.Apply(players, World);
             Digests.Add(World.Digest());
+            Playing.Add(Enumerable.Range(0, Capacity).Sum(players.CountOf));
             Frame++;
         }
 
@@ -152,6 +155,7 @@ namespace Sv.Columns.Timelines
             SyncLayouts();
             Cells.RemoveAll(c => c.Frame >= frame);
             Digests.RemoveRange(frame, Digests.Count - frame);
+            Playing.RemoveRange(frame, Playing.Count - frame);
             script.Clear();
             script.AddRange(corrected);
             Frame = frame;
@@ -428,7 +432,8 @@ namespace Sv.Columns.Timelines
             }
 
             Assert.True(restored.World.Event(0, restored.Pack.Event("LowHealth")));
-            Assert.DoesNotContain(expected.Cells, c => c.Frame == 2 && c.Column == Rig.Card);
+            Assert.Single(expected.Cells, c => c.Frame == 2 && c.Column == Rig.Card);
+            Assert.Equal(2, expected.Playing[5]);
             restored.RollBack(1, Commands());
             while (restored.Frame < 11)
             {
@@ -437,6 +442,7 @@ namespace Sv.Columns.Timelines
 
             Assert.Equal(expected.Cells, restored.Cells);
             Assert.Equal(expected.Digests, restored.Digests);
+            Assert.Equal(expected.Playing, restored.Playing);
         }
 
         [Fact]
