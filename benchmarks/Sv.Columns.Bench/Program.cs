@@ -42,6 +42,11 @@ namespace Sv.Columns.Bench
                 return 0;
             }
 
+            if (mode == "checkpoint-storage")
+            {
+                return CheckpointStorage(Arg(args, 1, 32768), Arg(args, 2, 128), Arg(args, 3, 1), Arg(args, 4, 256));
+            }
+
             using var workers = new Workers(threads);
             if (mode == "params")
             {
@@ -94,6 +99,36 @@ namespace Sv.Columns.Bench
 
         static int Arg(string[] args, int at, int fallback) =>
             args.Length > at && int.TryParse(args[at], NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+
+        static int CheckpointStorage(int capacity, int history, int live, int frames)
+        {
+            using var pack = BenchPack.Build(8, 64, 12345).Compile();
+            using (var warm = new ColumnWorld(pack, 64, history: 1))
+            {
+                warm.Spawn(0);
+                warm.Step();
+                warm.Step();
+            }
+
+            var started = Stopwatch.GetTimestamp();
+            using var world = new ColumnWorld(pack, capacity, history: history);
+            var open = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            for (var i = 0; i < live; i++) world.Spawn(0);
+            for (var f = 0; f <= history; f++) world.Step();
+            var ready = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            started = Stopwatch.GetTimestamp();
+            for (var f = 0; f < frames; f++) world.Step();
+            var step = Stopwatch.GetElapsedTime(started).TotalMicroseconds / frames;
+            allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            var digest = world.Digest();
+            using var process = Process.GetCurrentProcess();
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "capacity={0} history={1} live={2} frames={3} open_ms={4:F3} step_us={5:F3} managed_B={6} peak_MiB={7:F2} digest={8:X16} ready_ms={9:F3} lanes={10}",
+                capacity, history, live, frames, open, step, allocated, process.PeakWorkingSet64 / 1048576.0, digest, ready, world.View.Lanes));
+            return allocated == 0 ? 0 : 1;
+        }
 
         static int Run(string name, int entities, int ops, int records, int threads, int frames, Workers workers)
         {

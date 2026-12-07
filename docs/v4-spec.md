@@ -114,7 +114,7 @@ The result of a frame depends only on the world before it and the multiset of re
 
 | Call | Does |
 |---|---|
-| `new ColumnWorld(pack, capacity, writers, parts, kernels)` | allocates all memory up front |
+| `new ColumnWorld(pack, capacity, writers, parts, kernels)` | allocates the fixed-capacity live world; optional history payload grows separately |
 | `StepFused(FrameKernel.Rows or Scalar)` | the same frame as `Step()`, as one fused pass: records bucketed by chunk, then per chunk fold, ops, resolve, gates (section 10) |
 | `OpenFrame(kernel)`, `ColumnFrame.Bucket`, `ColumnFrame.Resolve`, `KeepFrameRecords(records, count)`, `CloseFrame(refused, lost)` | the fused frame in pieces, for a job system; `View` reads lanes without the world object |
 | `ResimulateFused(kernel)` | `Resimulate()` on the fused frame (section 10) |
@@ -224,6 +224,10 @@ Cost (`Sv.Columns.Bench history <entities> 500 4 <frames> <H>`, 4 threads, Vecto
 "Was" is the same measurement before partial replay; 1M at H = 64 was not run then, and the every-chunk row, which replays the whole world, stands in for it. The 20k rows are the median of three runs, since one replayed frame there is a few tenths of a millisecond and thread hand-offs dominate; the 1M rows are one run.
 
 Memory per entity is `(H + 1) * (4 * lanes + 16)` bytes for checkpoints plus `(H + 1) * 8` bytes per record sent per entity per frame, at capacity.
+
+A history slot reserves snapshot data only up to the highest chunk allocated to a template so far, including chunks now empty. It grows geometrically, up to capacity, on the serial frame-opening path before resolves start. Previously grown slots hold their reservation until disposal; clearing entities does not shrink the window. Each reserved chunk contributes `64 * (4 * lanes + 16) + 12` bytes for lanes, gates, the alive word and template index, in addition to the log, open-chunk list and other bookkeeping. The live world's own storage is still capacity-sized. Thus sparse sessions often use much less history memory, but dense sessions should be budgeted at the original full-capacity cost.
+
+Run `dotnet run -c Release --project benchmarks/Sv.Columns.Bench -- checkpoint-storage 32768 128 1 512` for a sparse history window (capacity, history, live entities, timed steps). The output distinguishes construction from time to populate the world and fill the whole window (`ready_ms`); peak RSS includes the entire process. Set live entities equal to capacity to measure the dense case.
 
 Choosing H. History is off unless the host opens it, and nothing in the library fixes a window: 8 is only the value the tests and the sample use. Size it as the longest rollback you will accept, in frames: `H = ceil(max rollback latency in seconds x tick rate)`, where the latency is the slowest input you still correct (round trip plus input delay and jitter margin), and a later input is dropped or handled by the host. A 128 Hz game that corrects inputs up to 250 ms late needs `H = 32`; at 60 Hz the same 250 ms is 15; 500 ms at 128 Hz is 64. A wider window costs memory and the worst whole-world replay, not frame time: the per-frame checkpoint copy is one ring slot whatever H is, and a rewind is one slot copied back. The first lap around the ring is slower while the operating system maps the new slots' pages; after H frames the cost is the steady one in the table.
 

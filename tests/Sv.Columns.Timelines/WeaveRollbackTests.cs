@@ -148,6 +148,7 @@ namespace Sv.Columns.Timelines
         {
             World.Rewind(frame);
             players.Restore(images[frame % Ring]);
+            Requests.RestoreEventState(World);
             SyncLayouts();
             Cells.RemoveAll(c => c.Frame >= frame);
             Digests.RemoveRange(frame, Digests.Count - frame);
@@ -335,6 +336,107 @@ namespace Sv.Columns.Timelines
                 Assert.Equal(fresh.Cells, grown.Cells);
                 Assert.Equal(fresh.Digests, grown.Digests);
             }
+        }
+
+        [Theory]
+        [InlineData(0x5041)]
+        [InlineData(0xB04D)]
+        [InlineData(0x5347)]
+        public void Oldest_retained_timeline_frame_replays_after_ring_wrap(int seed)
+        {
+            const int firstLate = 132;
+            const int secondLate = 156;
+            const int final = 188;
+
+            static List<Command> Inputs(int seed, bool corrected)
+            {
+                var random = new Random(seed);
+                var rows = new[] { 0, 1, 62, 64, 65, 69 };
+                var verbs = new[] { "start burn", "start mend", "start poison" };
+                var result = new List<Command>();
+                for (var frame = 0; frame < final; frame++)
+                {
+                    var row = rows[random.Next(rows.Length)];
+                    var aim = rows[random.Next(rows.Length)];
+                    var verb = verbs[random.Next(verbs.Length)];
+                    if (frame % 3 == 0) result.Add(new Command(frame, row, "Aim", aim));
+                    if (frame % 2 == 0) result.Add(new Command(frame, row, verb, 0));
+                    if (frame % 11 == 0) result.Add(new Command(frame, row, "RegenRate", 2 + frame % 7));
+                    if (frame == 73)
+                    {
+                        result.Add(new Command(frame, 62, "Health", corrected ? 83 : 47));
+                        result.Add(new Command(frame, 64, "RegenRate", corrected ? 9 : 3));
+                        result.Add(new Command(frame, 64, "start mend", 0));
+                    }
+                    if (frame == 79) result.Add(new Command(frame, 63, "despawn", 0));
+                    if (frame == 80) result.Add(new Command(frame, 0, "spawn dummy", 0));
+                }
+                return result;
+            }
+
+            static void Advance(Weave weave, int end)
+            {
+                while (weave.Frame < end) weave.Step();
+            }
+
+            using var authoritative = new Weave(Inputs(seed, true));
+            using var predicted = new Weave(Inputs(seed, false));
+            for (var i = 0; i < 70; ++i)
+            {
+                Assert.Equal(i, authoritative.Spawn("dummy"));
+                Assert.Equal(i, predicted.Spawn("dummy"));
+            }
+
+            Advance(authoritative, final);
+            Advance(predicted, firstLate);
+            Assert.False(authoritative.Digests.Take(firstLate).SequenceEqual(predicted.Digests));
+
+            Assert.Equal(firstLate - Weave.Ring, predicted.World.OldestFrame);
+            predicted.RollBack(predicted.World.OldestFrame, Inputs(seed, true));
+            Advance(predicted, secondLate);
+            Assert.Equal(authoritative.Digests.Take(secondLate), predicted.Digests.AsEnumerable());
+
+            Assert.Equal(secondLate - Weave.Ring, predicted.World.OldestFrame);
+            predicted.RollBack(predicted.World.OldestFrame, Inputs(seed, true));
+            Advance(predicted, final);
+            Assert.Equal(authoritative.Digests, predicted.Digests);
+            Assert.Equal(authoritative.Cells, predicted.Cells);
+            Assert.Equal(authoritative.World.Count, predicted.World.Count);
+            Assert.Equal(authoritative.Bound, predicted.Bound);
+            Assert.Equal(authoritative.Layouts, predicted.Layouts);
+            Assert.Contains(predicted.Cells, c => c.Slot >= 64);
+        }
+
+        [Fact]
+        public void A_future_low_health_event_does_not_stop_an_earlier_timeline_after_rewind()
+        {
+            static List<Command> Commands() => new()
+            {
+                new Command(0, 0, "start poison", 0),
+                new Command(2, 0, "start poison", 0),
+                new Command(10, 0, "Health", 10),
+            };
+
+            using var expected = new Weave(Commands());
+            using var restored = new Weave(Commands());
+            Assert.Equal(0, expected.Spawn("dummy"));
+            Assert.Equal(0, restored.Spawn("dummy"));
+            while (expected.Frame < 11)
+            {
+                expected.Step();
+                restored.Step();
+            }
+
+            Assert.True(restored.World.Event(0, restored.Pack.Event("LowHealth")));
+            Assert.DoesNotContain(expected.Cells, c => c.Frame == 2 && c.Column == Rig.Card);
+            restored.RollBack(1, Commands());
+            while (restored.Frame < 11)
+            {
+                restored.Step();
+            }
+
+            Assert.Equal(expected.Cells, restored.Cells);
+            Assert.Equal(expected.Digests, restored.Digests);
         }
 
         [Fact]

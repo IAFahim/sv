@@ -79,6 +79,9 @@ namespace Sv.Columns.Timelines.Glue
         readonly ushort[] resolved = new ushort[Events.Length];
 
         int[] held = global::System.Array.Empty<int>();
+        ulong[] tracked = global::System.Array.Empty<ulong>();
+        readonly int watched;
+        readonly int lastEvent;
 
         public long Started;
 
@@ -90,52 +93,67 @@ namespace Sv.Columns.Timelines.Glue
             {
                 events[i] = pack.Event(Events[i]);
                 resolved[i] = world.Find(Timelines[i]);
+                watched |= 1 << events[i];
+                lastEvent = global::System.Math.Max(lastEvent, events[i]);
             }
         }
 
-        public void Apply(PlaybackTable players, global::Sv.Columns.ColumnWorld world)
+        public void RestoreEventState(global::Sv.Columns.ColumnWorld world) => Visit(null!, world, false);
+
+        public void Apply(PlaybackTable players, global::Sv.Columns.ColumnWorld world) => Visit(players, world, true);
+
+        void Visit(PlaybackTable players, global::Sv.Columns.ColumnWorld world, bool emit)
         {
             if (held.Length < world.Capacity)
             {
                 global::System.Array.Resize(ref held, world.Capacity);
+                global::System.Array.Resize(ref tracked, world.Chunks);
             }
 
-            for (var slot = 0; slot < world.Capacity; slot++)
+            var view = world.View;
+            var pack = world.Pack;
+            var levels = pack.Lane(global::Sv.Columns.PackLimits.EventsLane);
+            var edges = pack.Lane(global::Sv.Columns.PackLimits.EnteredLane);
+            var validate = lastEvent >= pack.EventNames.Count;
+            for (var chunk = 0; chunk < view.ChunkCount; chunk++)
             {
-                if (!world.IsAlive(slot))
+                var start = chunk * global::Sv.Columns.Law.Rows;
+                var live = view.ChunkAlive(chunk);
+                for (var dead = tracked[chunk] & ~live; dead != 0; dead &= dead - 1)
                 {
-                    held[slot] = 0;
-                    continue;
+                    held[start + KindStore.TrailingZeros(dead)] = 0;
                 }
-
-                var now = 0;
-                for (var i = 0; i < events.Length; i++)
+                var stillHeld = 0ul;
+                for (var bits = live; bits != 0; bits &= bits - 1)
                 {
-                    var bit = 1 << (events[i] & 31);
-                    var on = world.Event(slot, events[i]);
-                    if (on)
+                    var row = KindStore.TrailingZeros(bits);
+                    var slot = start + row;
+                    var now = view.Get(slot, levels) & watched;
+                    var entered = emit ? view.Get(slot, edges) & watched : 0;
+                    var stopped = emit ? held[slot] & ~now : 0;
+                    if (validate || (entered | stopped) != 0)
                     {
-                        now |= bit;
+                        for (var i = 0; i < events.Length; i++)
+                        {
+                            if (validate) _ = world.Event(slot, events[i]);
+                            if (!emit || resolved[i] == 0) continue;
+                            var bit = 1 << events[i];
+                            if ((entered & bit) != 0)
+                            {
+                                players.Start(slot, resolved[i]);
+                                Started++;
+                            }
+                            else if ((stopped & bit) != 0)
+                            {
+                                players.Stop(slot, resolved[i]);
+                                Stopped++;
+                            }
+                        }
                     }
-
-                    if (resolved[i] == 0)
-                    {
-                        continue;
-                    }
-
-                    if (world.Entered(slot, events[i]))
-                    {
-                        players.Start(slot, resolved[i]);
-                        Started++;
-                    }
-                    else if (!on && (held[slot] & bit) != 0)
-                    {
-                        players.Stop(slot, resolved[i]);
-                        Stopped++;
-                    }
+                    held[slot] = now;
+                    if (now != 0) stillHeld |= 1ul << row;
                 }
-
-                held[slot] = now;
+                tracked[chunk] = stillHeld;
             }
         }
     }

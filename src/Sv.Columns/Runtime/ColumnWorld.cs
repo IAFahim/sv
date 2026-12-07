@@ -115,6 +115,8 @@ namespace Sv.Columns
 
         public int Chunks => chunkCount;
 
+        int UsedChunkLimit => nextChunk == 0 && chunkTemplates[0] < 0 ? 0 : Math.Min(chunkCount, nextChunk + 1);
+
         public int Writers => writers.Length;
 
         public int ResolveParts => parts;
@@ -463,6 +465,7 @@ namespace Sv.Columns
             }
 
             OpenRecordLog((int)total);
+            PrepareCheckpoint(frame + 1);
             frame++;
             oldestKept = OldestFrame;
             stepping = true;
@@ -614,7 +617,7 @@ namespace Sv.Columns
             }
 
             var from = (int)((long)chunkCount * part / parts);
-            var to = (int)((long)chunkCount * (part + 1) / parts);
+            var to = Math.Min(UsedChunkLimit, (int)((long)chunkCount * (part + 1) / parts));
             var area = new Scratch(scratch + (long)part * scratchBytes, tables);
             for (var chunk = from; chunk < to; chunk++)
             {
@@ -685,7 +688,8 @@ namespace Sv.Columns
         {
             Live();
             var hash = 0xCBF29CE484222325ul;
-            for (var chunk = 0; chunk < chunkCount; chunk++)
+            var extent = UsedChunkLimit;
+            for (var chunk = 0; chunk < extent; chunk++)
             {
                 var chunkAlive = alive[chunk];
                 if (chunkAlive == 0)

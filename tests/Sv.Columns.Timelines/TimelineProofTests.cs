@@ -1,4 +1,6 @@
+using Sv.Columns.Timelines.Glue;
 using Sv.Pack;
+using Tl;
 using Xunit;
 
 namespace Sv.Columns.Timelines
@@ -77,6 +79,65 @@ namespace Sv.Columns.Timelines
             Assert.Equal(Design(run.Target, run.Caster), run.Cells);
             Assert.Equal(1, run.Started);
             Assert.Equal(1, run.Stopped);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public unsafe void The_bridge_preserves_queue_order_and_clears_reused_latches(bool sparse)
+        {
+            const int capacity = 192;
+            int[] edgeSlots = [1, 63, 64, 129];
+            using var pack = PackJson.Read(Rig.PackText()).Compile();
+            using var world = new ColumnWorld(pack, capacity, history: 8);
+            using var timelines = new TimelineWorld(TimelineCells.Library());
+            using var players = new PlaybackTable(capacity);
+            var requests = new TimelineRequests(timelines, pack);
+            var template = pack.Template("dummy");
+            var health = pack.Lane("Health");
+            for (var i = 0; i < capacity; i++) Assert.Equal(i, world.Spawn(template));
+            if (sparse)
+                for (var i = 0; i < capacity; i++)
+                    if (!edgeSlots.Contains(i)) world.Despawn(i);
+
+            void ReadQueue(RequestOp op, int[] slots)
+            {
+                var queue = players.Pending;
+                Assert.Equal(slots.Length, queue->Count);
+                for (var i = 0; i < slots.Length; i++)
+                {
+                    Assert.Equal(slots[i], queue->Item(i).Entity);
+                    Assert.Equal(op, queue->Item(i).Op);
+                    Assert.Equal(timelines.Find("poison"), queue->Item(i).Timeline);
+                }
+
+                RequestQueue.Clear(queue);
+            }
+
+            foreach (var slot in edgeSlots) world.Set(slot, health, 12);
+            world.Step();
+            requests.Apply(players, world);
+            ReadQueue(RequestOp.Start, edgeSlots);
+            var before = world.Frame;
+
+            foreach (var slot in edgeSlots.Skip(1)) world.Despawn(slot);
+            world.Step();
+            requests.Apply(players, world);
+            ReadQueue(RequestOp.Stop, []);
+            while (world.Count < capacity) world.Spawn(template);
+            world.Step();
+            requests.Apply(players, world);
+            ReadQueue(RequestOp.Stop, []);
+
+            world.Rewind(before);
+            requests.RestoreEventState(world);
+            ReadQueue(RequestOp.Start, []);
+            Assert.Equal(4L, requests.Started);
+            Assert.Equal(0L, requests.Stopped);
+            foreach (var slot in edgeSlots) world.Set(slot, health, 100);
+            world.Step();
+            requests.Apply(players, world);
+            ReadQueue(RequestOp.Stop, edgeSlots);
         }
 
         [Fact]
