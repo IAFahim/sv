@@ -124,8 +124,27 @@ namespace Sv.Columns.Timelines
             World.Step();
             Requests.Apply(players, World);
             Digests.Add(World.Digest());
-            Playing.Add(Enumerable.Range(0, Capacity).Sum(players.CountOf));
+            Playing.Add(Live());
             Frame++;
+        }
+
+        int Live()
+        {
+            var view = players.View;
+            var live = 0;
+            for (var entity = 0; entity < Capacity; entity++)
+            {
+                var run = view.RunOf(entity);
+                for (var slot = 0; slot < view.CountOf(entity); slot++)
+                {
+                    if (run[slot].Timeline != 0 && (run[slot].Flags & PlaybackFlags.Stopping) == 0)
+                    {
+                        live++;
+                    }
+                }
+            }
+
+            return live;
         }
 
         public int Bound => table.Rows.Bound;
@@ -433,7 +452,7 @@ namespace Sv.Columns.Timelines
 
             Assert.True(restored.World.Event(0, restored.Pack.Event("LowHealth")));
             Assert.Single(expected.Cells, c => c.Frame == 2 && c.Column == Rig.Card);
-            Assert.Equal(2, expected.Playing[5]);
+            Assert.Equal(2, expected.Playing[2]);
             restored.RollBack(1, Commands());
             while (restored.Frame < 11)
             {
