@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -80,25 +81,26 @@ namespace Sv.Pack
         public static byte[] Write(ContentPack pack, ulong hash)
         {
             var canonical = PackWriter.Write(pack);
-            using var stream = new MemoryStream();
-            using (var writer = new BinaryWriter(stream, new UTF8Encoding(false), true))
-            {
-                writer.Write(Magic);
-                writer.Write(hash);
-                Text(writer, canonical.Values);
-                Text(writer, canonical.Rules);
-                Text(writer, canonical.Cards);
-                Text(writer, canonical.Templates);
-            }
-
-            return stream.ToArray();
+            var values = Encoding.UTF8.GetByteCount(canonical.Values);
+            var rules = Encoding.UTF8.GetByteCount(canonical.Rules);
+            var cards = Encoding.UTF8.GetByteCount(canonical.Cards);
+            var templates = Encoding.UTF8.GetByteCount(canonical.Templates);
+            var image = new byte[checked(Magic.Length + sizeof(ulong) + 4 * sizeof(int) + values + rules + cards + templates)];
+            Magic.AsSpan().CopyTo(image);
+            BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(Magic.Length), hash);
+            var remaining = image.AsSpan(Magic.Length + sizeof(ulong));
+            remaining = Text(remaining, canonical.Values, values);
+            remaining = Text(remaining, canonical.Rules, rules);
+            remaining = Text(remaining, canonical.Cards, cards);
+            Text(remaining, canonical.Templates, templates);
+            return image;
         }
 
-        static void Text(BinaryWriter writer, string text)
+        static Span<byte> Text(Span<byte> destination, string text, int size)
         {
-            var bytes = Encoding.UTF8.GetBytes(text);
-            writer.Write(bytes.Length);
-            writer.Write(bytes);
+            BinaryPrimitives.WriteInt32LittleEndian(destination, size);
+            Encoding.UTF8.GetBytes(text.AsSpan(), destination.Slice(sizeof(int), size));
+            return destination.Slice(sizeof(int) + size);
         }
 
         public static PackSource Read(byte[] image, out ulong hash)
