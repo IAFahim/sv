@@ -118,7 +118,6 @@ namespace Sv.Columns
         public int* Templates;
         public int* Open;
         public int OpenCapacity;
-        public long* Dropped;
         public int NextChunk;
         public int Count;
     }
@@ -130,6 +129,7 @@ namespace Sv.Columns
         int ring;
         FrameLog* logs;
         Checkpoint* checkpoints;
+        long* checkpointDropped;
         int* writerOffsets;
         int editedFrom = int.MaxValue;
         int oldestKept;
@@ -158,6 +158,7 @@ namespace Sv.Columns
             ring = history + 1;
             logs = Native.Zeroed<FrameLog>(ring);
             checkpoints = Native.Zeroed<Checkpoint>(ring);
+            checkpointDropped = Native.Zeroed<long>((long)ring * writers.Length);
             writerOffsets = Native.Zeroed<int>(writers.Length);
             editedChunks = Native.Zeroed<ulong>(MaskWords);
             replayChunks = Native.Zeroed<ulong>(MaskWords);
@@ -166,7 +167,6 @@ namespace Sv.Columns
                 var ck = checkpoints + s;
                 ck->OpenCapacity = tables->TemplateCount;
                 ck->Open = Native.Zeroed<int>(ck->OpenCapacity);
-                ck->Dropped = Native.Zeroed<long>(writers.Length);
             }
         }
 
@@ -236,6 +236,8 @@ namespace Sv.Columns
 
         Checkpoint* CheckpointOf(int at) => checkpoints + at % ring;
 
+        long* DroppedOf(Checkpoint* checkpoint) => checkpointDropped + (checkpoint - checkpoints) * writers.Length;
+
         void BeforeEdit()
         {
             if (resimulating && !applying)
@@ -277,7 +279,7 @@ namespace Sv.Columns
                 return;
             }
 
-            var capacity = Math.Max(1024, log->RecordCapacity);
+            var capacity = Math.Max(Native.Alignment / sizeof(ulong), log->RecordCapacity);
             while (capacity < count)
             {
                 capacity = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
@@ -463,9 +465,10 @@ namespace Sv.Columns
             }
 
             KeepOpenChunks(ck);
+            var counters = DroppedOf(ck);
             for (var w = 0; w < writers.Length; w++)
             {
-                ck->Dropped[w] = dropped[w * 8];
+                counters[w] = dropped[w * 8];
             }
 
             ck->NextChunk = nextChunk;
@@ -566,9 +569,10 @@ namespace Sv.Columns
                 }
             }
 
+            var counters = DroppedOf(ck);
             for (var w = 0; w < writers.Length; w++)
             {
-                dropped[w * 8] = ck->Dropped[w];
+                dropped[w * 8] = counters[w];
                 writers[w].Clear();
                 writers[w].TakeRefused();
             }
@@ -814,11 +818,11 @@ namespace Sv.Columns
                 var ck = checkpoints + s;
                 Native.Free(ck->Lanes);
                 Native.Free(ck->Open);
-                Native.Free(ck->Dropped);
             }
 
             Native.Free(logs);
             Native.Free(checkpoints);
+            Native.Free(checkpointDropped);
             Native.Free(writerOffsets);
             Native.Free(editedChunks);
             Native.Free(replayChunks);
@@ -827,6 +831,7 @@ namespace Sv.Columns
             replayMask = null;
             logs = null;
             checkpoints = null;
+            checkpointDropped = null;
             writerOffsets = null;
         }
     }

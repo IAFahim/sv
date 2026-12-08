@@ -608,6 +608,39 @@ public sealed class HistoryTests
         Assert.Equal(12L * 2 + 1, world.Dropped);
     }
 
+    [Theory]
+    [InlineData(1, 3)]
+    [InlineData(5, 7)]
+    public void RewindRestoresDroppedTotalsAcrossCheckpointRingWrap(int writers, int history)
+    {
+        using var pack = Arena();
+        using var world = new ColumnWorld(pack, 256, writers, history: history);
+        world.Spawn(pack.Template("regen"));
+        var expected = new long[history * 3 + 1];
+        for (var f = 1; f < expected.Length; f++)
+        {
+            var refused = 0;
+            for (var w = 0; w < writers; w++)
+            {
+                var count = (f + 2 * w) % 5;
+                for (var i = 0; i < count; i++)
+                    world.Writer(w).Send(world.Capacity + 1, 0, 1);
+                refused += count;
+            }
+
+            world.Step();
+            expected[f] = expected[f - 1] + refused;
+            Assert.Equal(expected[f], world.Dropped);
+        }
+
+        var oldest = world.OldestFrame;
+        for (var f = world.Frame - 1; f >= oldest; f--)
+        {
+            world.Rewind(f);
+            Assert.Equal(expected[f], world.Dropped);
+        }
+    }
+
     [Fact]
     public void RewindKeepsAnEditToAFrameBeforeIt()
     {
