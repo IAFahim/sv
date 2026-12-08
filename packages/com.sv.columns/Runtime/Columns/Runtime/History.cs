@@ -277,7 +277,7 @@ namespace Sv.Columns
                 return;
             }
 
-            var capacity = Math.Max(1024, log->RecordCapacity);
+            var capacity = Math.Max(Native.Alignment / sizeof(ulong), log->RecordCapacity);
             while (capacity < count)
             {
                 capacity = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
