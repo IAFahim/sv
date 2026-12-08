@@ -5,6 +5,42 @@ public sealed class SparseCheckpointTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void SparseRecordHistoryGrowsOnLateEditsAndRetainsExactRecordOrder(bool fused)
+    {
+        using var pack = ArenaPack.Build().Compile();
+        using var world = new ColumnWorld(pack, 64, history: 8);
+        using var truth = new ColumnWorld(pack, 64);
+        var actor = world.Spawn(pack.Template("dummy"));
+        Assert.Equal(actor, truth.Spawn(pack.Template("dummy")));
+        var channel = pack.Channel("Physical");
+        var sparse = Record.Pack(actor, channel, 0, 0, 1);
+        var edited = new ulong[33];
+        for (var i = 0; i < edited.Length; i++) edited[i] = Record.Pack(actor, channel, 0, 0, i + 2);
+
+        for (var f = 0; f < 18; f++)
+        {
+            world.Writer(0).SendRecord(sparse);
+            truth.Writer(0).SendRecord(sparse);
+            if (f == 12)
+                foreach (var record in edited) truth.Writer(0).SendRecord(record);
+            if (fused) world.StepFused(); else world.Step();
+            truth.Step();
+            Assert.InRange(world.ReadLog(f).RecordCapacity * sizeof(ulong), sizeof(ulong), Native.Alignment);
+        }
+
+        var inputs = world.Inputs(12);
+        foreach (var record in edited) inputs.AddRecord(record);
+        Assert.Equal(sparse, inputs.Record(0));
+        Assert.Equal(1 + edited.Length, inputs.RecordCount);
+        for (var i = 0; i < edited.Length; i++) Assert.Equal(edited[i], inputs.Record(i + 1));
+        if (fused) world.ResimulateFused(); else world.Resimulate();
+        Assert.Equal(truth.Digest(), world.Digest());
+        Assert.Equal(truth.Dropped, world.Dropped);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void WrappedCheckpointsGrowAndRetainUneditedChunkDuringReplay(bool fused)
     {
         var spec = new ColumnPack();
