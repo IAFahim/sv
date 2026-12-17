@@ -1,6 +1,10 @@
 using System.Runtime.CompilerServices;
 using System;
 using System.Collections.Generic;
+#if NET
+using System.Numerics;
+using System.Runtime.Intrinsics;
+#endif
 
 namespace Sv.Columns
 {
@@ -39,6 +43,8 @@ namespace Sv.Columns
         readonly int chunkInts;
         readonly int classLongs;
         readonly int chunkCount;
+        readonly int* dynamicLanes;
+        readonly int dynamicCount;
         readonly RecordWriter[] writers;
         readonly List<int>[] openChunks;
         readonly bool[] listed;
@@ -106,6 +112,36 @@ namespace Sv.Columns
             }
 
             NoSourceFlags = tables->NoSourceFlags;
+            var dyn = Native.Zeroed<int>(laneCount);
+            var dynSeen = 0ul;
+            var dynCount = 0;
+            for (var w = 0; w < tables->WrittenCount; w++)
+            {
+                var lane = tables->Written[w];
+                var bit = 1ul << lane;
+                if ((dynSeen & bit) == 0)
+                {
+                    dynSeen |= bit;
+                    dyn[dynCount++] = lane;
+                }
+            }
+
+            if (tables->EventCount > 0)
+            {
+                if ((dynSeen & (1ul << tables->EventsLane)) == 0)
+                {
+                    dynSeen |= 1ul << tables->EventsLane;
+                    dyn[dynCount++] = tables->EventsLane;
+                }
+
+                if ((dynSeen & (1ul << tables->EnteredLane)) == 0)
+                {
+                    dyn[dynCount++] = tables->EnteredLane;
+                }
+            }
+
+            dynamicLanes = dyn;
+            dynamicCount = dynCount;
             OpenHistory(history);
         }
 
@@ -148,7 +184,8 @@ namespace Sv.Columns
             }
         }
 
-        internal SlotGate SourceGateOf(int slot) => (uint)slot < (uint)Capacity && ((alive[slot / Rows] >> (slot % Rows)) & 1ul) != 0 ? gates[slot] : new SlotGate { Flags = NoSourceFlags << 8 };
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal SlotGate SourceGateOf(int slot) => (uint)slot < (uint)Capacity && ((alive[(int)((uint)slot >> 6)] >> (slot & (Rows - 1))) & 1ul) != 0 ? gates[slot] : new SlotGate { Flags = NoSourceFlags << 8 };
 
         void Live()
         {
@@ -261,6 +298,7 @@ namespace Sv.Columns
                 listed[chunk] = true;
             }
 
+            RecordPendingChunk(chunk);
             var row = TrailingZeros(~alive[chunk]);
             alive[chunk] |= 1ul << row;
             var defaults = tables->Templates[template].Defaults;
@@ -290,8 +328,12 @@ namespace Sv.Columns
             return -1;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static int TrailingZeros(ulong value)
         {
+#if NET
+            return BitOperations.TrailingZeroCount(value);
+#else
             var count = 0;
             while ((value & 1ul) == 0)
             {
@@ -300,6 +342,7 @@ namespace Sv.Columns
             }
 
             return count;
+#endif
         }
 
         public void Despawn(int slot)
@@ -308,6 +351,7 @@ namespace Sv.Columns
             CheckAlive(slot);
             BeforeEdit();
             var chunk = slot / Rows;
+            RecordPendingChunk(chunk);
             var row = slot % Rows;
             alive[chunk] &= ~(1ul << row);
             var chunkLanes = ChunkLanes(chunk);
@@ -396,7 +440,9 @@ namespace Sv.Columns
         void SetLane(int slot, int lane, int value)
         {
             BeforeEdit();
-            var chunkLanes = ChunkLanes(slot / Rows);
+            var chunk = slot / Rows;
+            RecordPendingLane(chunk, lane);
+            var chunkLanes = ChunkLanes(chunk);
             chunkLanes[lane * Rows + slot % Rows] = value;
             gates[slot] = Law.GateOf(tables, chunkLanes, slot % Rows);
             Note(ColumnAction.Set(slot, lane, value));
@@ -540,7 +586,7 @@ namespace Sv.Columns
         internal static int AddInChunk(ulong* records, int at, int count, int chunk, long* block, SlotGate* chunkGates, ulong aliveWord, ulong allAdmit, long* factors, out long missed)
         {
             var lost = 0L;
-            for (; at < count; at++)
+            while (at < count)
             {
                 var record = records[at];
                 var target = (int)(record >> Record.TargetShift);
@@ -550,19 +596,75 @@ namespace Sv.Columns
                 }
 
                 var row = target & (Rows - 1);
-                var channel = (int)(record >> Record.ChannelShift) & 15;
-                var shift = (channel << 2) | ((int)(record >> Record.KindShift) & 3);
-                if (((aliveWord >> row) & (allAdmit >> shift) & 1ul) == 0)
+                var targetKey = record >> Record.TargetShift;
+                if (((aliveWord >> row) & 1ul) == 0)
                 {
-                    lost++;
+                    do
+                    {
+                        lost++;
+                        at++;
+                    }
+                    while (at < count && (records[at] >> Record.TargetShift) == targetKey);
                     continue;
                 }
 
                 var gate = chunkGates + row;
-                var admitted = -(long)((gate->Admit >> shift) & 1ul);
-                var amount = (long)((record & Record.AmountMask) ^ Record.AmountSign) - (long)Record.AmountSign;
-                var term = amount * factors[(channel << 8) | (int)(gate->Flags & (uint)(record >> Record.FlagsShift) & 255u)] & admitted;
-                block[((channel << 1) | (int)((ulong)term >> 63)) * Rows + row] += term;
+                var admit = gate->Admit;
+                var gateFlags = gate->Flags & 255u;
+                var blockRow = block + row;
+                if (gateFlags == 0u)
+                {
+                    do
+                    {
+                        var shift = (int)(record >> Record.KindShift) & 63;
+                        if (((allAdmit >> shift) & 1ul) == 0)
+                        {
+                            lost++;
+                        }
+                        else if (((admit >> shift) & 1ul) != 0)
+                        {
+                            var term = (long)(record << (64 - Record.AmountBits)) >> (64 - Record.AmountBits);
+                            var channel = shift >> 2;
+                            blockRow[((channel << 1) | (int)((ulong)term >> 63)) << 6] += term;
+                        }
+
+                        at++;
+                        if (at >= count)
+                        {
+                            break;
+                        }
+
+                        record = records[at];
+                    }
+                    while ((record >> Record.TargetShift) == targetKey);
+                }
+                else
+                {
+                    do
+                    {
+                        var shift = (int)(record >> Record.KindShift) & 63;
+                        if (((allAdmit >> shift) & 1ul) == 0)
+                        {
+                            lost++;
+                        }
+                        else if (((admit >> shift) & 1ul) != 0)
+                        {
+                            var amount = (long)(record << (64 - Record.AmountBits)) >> (64 - Record.AmountBits);
+                            var channel = shift >> 2;
+                            var term = amount * factors[(channel << 8) | (int)(gateFlags & (uint)(record >> Record.FlagsShift))];
+                            blockRow[((channel << 1) | (int)((ulong)term >> 63)) << 6] += term;
+                        }
+
+                        at++;
+                        if (at >= count)
+                        {
+                            break;
+                        }
+
+                        record = records[at];
+                    }
+                    while ((record >> Record.TargetShift) == targetKey);
+                }
             }
 
             missed = lost;
@@ -633,7 +735,24 @@ namespace Sv.Columns
                     if (stamps[(long)w * chunkCount + chunk] == frame)
                     {
                         var block = blocks[(long)w * chunkCount + chunk];
-                        for (var i = 0; i < classLongs; i++)
+                        var i = 0;
+#if NET
+                        if (Vector256.IsHardwareAccelerated)
+                        {
+                            for (; i + 4 <= classLongs; i += 4)
+                            {
+                                (Vector256.Load(area.Totals + i) + Vector256.Load(block + i)).Store(area.Totals + i);
+                            }
+                        }
+                        else if (Vector128.IsHardwareAccelerated)
+                        {
+                            for (; i + 2 <= classLongs; i += 2)
+                            {
+                                (Vector128.Load(area.Totals + i) + Vector128.Load(block + i)).Store(area.Totals + i);
+                            }
+                        }
+#endif
+                        for (; i < classLongs; i++)
                         {
                             area.Totals[i] += block[i];
                         }
@@ -643,15 +762,39 @@ namespace Sv.Columns
                 var template = tables->Templates + chunkTemplates[chunk];
                 var chunkLanes = ChunkLanes(chunk);
                 var chunkGates = gates + (long)chunk * Rows;
+                var track = logs != null && dynamicCount > 0;
+                int* stageChunk = null;
+                if (track)
+                {
+                    stageChunk = stageLanes + (long)chunk * dynamicCount * Rows;
+                    SnapshotDynamic(chunkLanes, dynamicLanes, dynamicCount, stageChunk);
+                }
+
                 if (Vectorized)
                 {
                     Kernels.ResolveChunk(tables, template, chunkLanes, chunkGates, chunkAlive, area);
-                    KeepChunk(chunk, chunkLanes);
+                    if (track)
+                    {
+                        CommitDynamicStage(chunkLanes, dynamicLanes, dynamicCount, stageChunk, stageUniformVal + (long)chunk * dynamicCount, out stageChanged[chunk], out stageUniform[chunk]);
+                    }
+
                     continue;
                 }
 
                 if (KernelPath == KernelPath.Vector)
                 {
+#if NET
+                    if (Kernels.Supported128)
+                    {
+                        Kernels.ResolveChunk128(tables, template, chunkLanes, chunkGates, chunkAlive, area);
+                        if (track)
+                        {
+                            CommitDynamicStage(chunkLanes, dynamicLanes, dynamicCount, stageChunk, stageUniformVal + (long)chunk * dynamicCount, out stageChanged[chunk], out stageUniform[chunk]);
+                        }
+
+                        continue;
+                    }
+#endif
                     Simd.AddOps(tables, template, chunkLanes, chunkGates, chunkAlive, area);
                 }
                 else
@@ -668,7 +811,10 @@ namespace Sv.Columns
                     }
                 }
 
-                KeepChunk(chunk, chunkLanes);
+                if (track)
+                {
+                    CommitDynamicStage(chunkLanes, dynamicLanes, dynamicCount, stageChunk, stageUniformVal + (long)chunk * dynamicCount, out stageChanged[chunk], out stageUniform[chunk]);
+                }
             }
         }
 
@@ -753,6 +899,7 @@ namespace Sv.Columns
             Native.Free(alive);
             Native.Free(chunkTemplates);
             Native.Free(lanes);
+            Native.Free(dynamicLanes);
             blocks = null;
             stamps = null;
             dropped = null;

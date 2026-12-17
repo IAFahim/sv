@@ -250,6 +250,7 @@ namespace Sv.Columns
             }
             else
             {
+                var all = new Vector<int>(-1);
                 var right = atom->Other >= 0 ? Load(lanes + atom->Other * Rows + row) : new Vector<int>(atom->Value);
                 switch (atom->Op)
                 {
@@ -257,24 +258,24 @@ namespace Sv.Columns
                         mask = Vector.GreaterThan(left, right);
                         break;
                     case AtomOp.Ge:
-                        mask = ~Vector.LessThan(left, right);
+                        mask = Vector.LessThan(left, right) ^ all;
                         break;
                     case AtomOp.Lt:
                         mask = Vector.LessThan(left, right);
                         break;
                     case AtomOp.Le:
-                        mask = ~Vector.GreaterThan(left, right);
+                        mask = Vector.GreaterThan(left, right) ^ all;
                         break;
                     case AtomOp.Eq:
                         mask = Vector.Equals(left, right);
                         break;
                     default:
-                        mask = ~Vector.Equals(left, right);
+                        mask = Vector.Equals(left, right) ^ all;
                         break;
                 }
             }
 
-            return atom->Negated != 0 ? ~mask : mask;
+            return atom->Negated != 0 ? mask ^ new Vector<int>(-1) : mask;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

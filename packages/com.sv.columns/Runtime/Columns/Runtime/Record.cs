@@ -40,6 +40,6 @@ namespace Sv.Columns
         public static uint Flags(ulong record) => (uint)(record >> FlagsShift) & 255u;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static long Amount(ulong record) => (long)((record & AmountMask) ^ AmountSign) - (long)AmountSign;
+        public static long Amount(ulong record) => (long)(record << (64 - AmountBits)) >> (64 - AmountBits);
     }
 }

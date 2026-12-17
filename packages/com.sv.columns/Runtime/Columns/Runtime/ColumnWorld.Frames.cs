@@ -87,7 +87,7 @@ namespace Sv.Columns
                 partLost[p * 8] = 0;
             }
 
-            var kept = logs != null ? CheckpointOf(frame) : null;
+            var track = logs != null && dynamicCount > 0;
             return new ColumnFrame
             {
                 Tables = tables,
@@ -110,8 +110,12 @@ namespace Sv.Columns
                 WriterScratch = frameScratch,
                 WriterLost = writerLost,
                 ReplayMask = replayMask,
-                KeepLanes = kept != null ? kept->Lanes : null,
-                KeepGates = kept != null ? kept->Gates : null,
+                DynamicLanes = dynamicLanes,
+                DynamicCount = dynamicCount,
+                StageLanes = track ? stageLanes : null,
+                StageChanged = track ? stageChanged : null,
+                StageUniform = track ? stageUniform : null,
+                StageUniformVal = track ? stageUniformVal : null,
                 Kernel = kernel,
                 Number = frame,
             };

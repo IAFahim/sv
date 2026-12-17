@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #if NET
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -205,6 +206,25 @@ namespace Sv
                 return;
             }
 
+            if (!down && Vector128.IsHardwareAccelerated)
+            {
+                var high = Vector128.Create(int.MaxValue / ratio);
+                var low = Vector128.Create(int.MinValue / ratio);
+                var factor = Vector128.Create(ratio);
+                var max = Vector128.Create(int.MaxValue);
+                var min = Vector128.Create(int.MinValue);
+                for (var at = 0; at < Lanes.Rows; at += 4)
+                {
+                    var v = Vector128.Load(value + at);
+                    var scaled = v * factor;
+                    var above = Vector128.GreaterThan(v, high);
+                    var below = Vector128.LessThan(v, low);
+                    Vector128.ConditionalSelect(above, max, Vector128.ConditionalSelect(below, min, scaled)).Store(output + at);
+                }
+
+                return;
+            }
+
             if (down && Avx.IsSupported)
             {
                 var divisor = Vector256.Create((double)ratio);
@@ -212,6 +232,22 @@ namespace Sv
                 {
                     var quotient = Avx.Divide(Avx.ConvertToVector256Double(Vector128.Load(value + at)), divisor);
                     Avx.ConvertToVector128Int32WithTruncation(quotient).Store(output + at);
+                }
+
+                return;
+            }
+
+            if (down && AdvSimd.Arm64.IsSupported)
+            {
+                var divisor = Vector128.Create((double)ratio);
+                for (var at = 0; at < Lanes.Rows; at += 4)
+                {
+                    var src = Vector128.Load(value + at);
+                    var d0 = AdvSimd.Arm64.ConvertToDouble(AdvSimd.SignExtendWideningLower(src.GetLower()));
+                    var d1 = AdvSimd.Arm64.ConvertToDouble(AdvSimd.SignExtendWideningUpper(src));
+                    var q0 = AdvSimd.Arm64.ConvertToInt64RoundToZero(AdvSimd.Arm64.Divide(d0, divisor));
+                    var q1 = AdvSimd.Arm64.ConvertToInt64RoundToZero(AdvSimd.Arm64.Divide(d1, divisor));
+                    AdvSimd.ExtractNarrowingUpper(AdvSimd.ExtractNarrowingLower(q0), q1).Store(output + at);
                 }
 
                 return;
@@ -233,6 +269,16 @@ namespace Sv
                     var v = Vector256.Load(value + at);
                     var c = Vector256.Load(cap + at);
                     Vector256.ConditionalSelect(Vector256.GreaterThan(v, c), c, v).Store(output + at);
+                }
+
+                return;
+            }
+
+            if (Vector128.IsHardwareAccelerated)
+            {
+                for (var at = 0; at < Lanes.Rows; at += 4)
+                {
+                    Vector128.Min(Vector128.Load(value + at), Vector128.Load(cap + at)).Store(output + at);
                 }
 
                 return;
@@ -282,6 +328,47 @@ namespace Sv
 
                 return;
             }
+
+            if (Vector128.IsHardwareAccelerated)
+            {
+                if (added == 0)
+                {
+                    if (value != output)
+                    {
+                        for (var at = 0; at < Lanes.Rows; at += 4)
+                        {
+                            Vector128.Load(value + at).Store(output + at);
+                        }
+                    }
+
+                    return;
+                }
+
+                var delta = Vector128.Create(added);
+                if (AdvSimd.IsSupported)
+                {
+                    for (var at = 0; at < Lanes.Rows; at += 16)
+                    {
+                        AdvSimd.AddSaturate(Vector128.Load(value + at), delta).Store(output + at);
+                        AdvSimd.AddSaturate(Vector128.Load(value + at + 4), delta).Store(output + at + 4);
+                        AdvSimd.AddSaturate(Vector128.Load(value + at + 8), delta).Store(output + at + 8);
+                        AdvSimd.AddSaturate(Vector128.Load(value + at + 12), delta).Store(output + at + 12);
+                    }
+
+                    return;
+                }
+
+                var top = Vector128.Create(int.MaxValue);
+                for (var at = 0; at < Lanes.Rows; at += 4)
+                {
+                    var v = Vector128.Load(value + at);
+                    var sum = v + delta;
+                    var overflow = Vector128.LessThan((v ^ sum) & (delta ^ sum), Vector128<int>.Zero);
+                    Vector128.ConditionalSelect(overflow, Vector128.ShiftRightArithmetic(v, 31) ^ top, sum).Store(output + at);
+                }
+
+                return;
+            }
 #endif
             for (var row = 0; row < Lanes.Rows; row++)
             {
@@ -299,6 +386,17 @@ namespace Sv
                 {
                     var v = Vector256.Load(value + at);
                     Vector256.ConditionalSelect(Vector256.GreaterThan(v, limit), limit, v).Store(output + at);
+                }
+
+                return;
+            }
+
+            if (Vector128.IsHardwareAccelerated)
+            {
+                var limit = Vector128.Create(cap);
+                for (var at = 0; at < Lanes.Rows; at += 4)
+                {
+                    Vector128.Min(Vector128.Load(value + at), limit).Store(output + at);
                 }
 
                 return;
