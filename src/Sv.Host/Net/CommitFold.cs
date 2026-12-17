@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 #if NET
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 #endif
 
 namespace Sv.Host.Net
@@ -82,8 +83,41 @@ namespace Sv.Host.Net
             return changed;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static Vector128<int> FoldUnmasked(int* value, int* delta, int* floor, int* ceiling, int at)
+        {
+            var before = Vector128.Load(value + at);
+            var moved = Vector128.Load(delta + at);
+            Vector128<int> sat;
+            if (AdvSimd.IsSupported)
+            {
+                sat = AdvSimd.AddSaturate(before, moved);
+            }
+            else
+            {
+                var sum = before + moved;
+                var overflow = Vector128.LessThan((before ^ sum) & (moved ^ sum), Vector128<int>.Zero);
+                sat = Vector128.ConditionalSelect(overflow, Vector128.ShiftRightArithmetic(before, 31) ^ Vector128.Create(int.MaxValue), sum);
+            }
+
+            var high = Vector128.Load(ceiling + at);
+            var low = Vector128.Min(Vector128.Load(floor + at), high);
+            var after = Vector128.Max(Vector128.Min(sat, high), low);
+            after.Store(value + at);
+            return Vector128.Equals(after, before);
+        }
+
         public static ulong Lane128(int* value, int* delta, int* floor, int* ceiling, ulong rows)
         {
+            if (AdvSimd.Arm64.IsSupported && rows == ulong.MaxValue)
+            {
+                var b0 = LaneScan.PackMask16(FoldUnmasked(value, delta, floor, ceiling, 0), FoldUnmasked(value, delta, floor, ceiling, 4), FoldUnmasked(value, delta, floor, ceiling, 8), FoldUnmasked(value, delta, floor, ceiling, 12));
+                var b1 = LaneScan.PackMask16(FoldUnmasked(value, delta, floor, ceiling, 16), FoldUnmasked(value, delta, floor, ceiling, 20), FoldUnmasked(value, delta, floor, ceiling, 24), FoldUnmasked(value, delta, floor, ceiling, 28));
+                var b2 = LaneScan.PackMask16(FoldUnmasked(value, delta, floor, ceiling, 32), FoldUnmasked(value, delta, floor, ceiling, 36), FoldUnmasked(value, delta, floor, ceiling, 40), FoldUnmasked(value, delta, floor, ceiling, 44));
+                var b3 = LaneScan.PackMask16(FoldUnmasked(value, delta, floor, ceiling, 48), FoldUnmasked(value, delta, floor, ceiling, 52), FoldUnmasked(value, delta, floor, ceiling, 56), FoldUnmasked(value, delta, floor, ceiling, 60));
+                return LaneScan.ReduceMask64(b0, b1, b2, b3) ^ ulong.MaxValue;
+            }
+
             var rowBits = Vector128.Create(1, 2, 4, 8);
             var top = Vector128.Create(int.MaxValue);
             var changed = 0ul;
@@ -98,13 +132,21 @@ namespace Sv.Host.Net
                 var selected = Vector128.Equals(Vector128.Create(group) & rowBits, rowBits);
                 var before = Vector128.Load(value + at);
                 var moved = Vector128.Load(delta + at);
-                var sum = before + moved;
-                var overflow = Vector128.LessThan((before ^ sum) & (moved ^ sum), Vector128<int>.Zero);
-                var saturated = Vector128.ConditionalSelect(overflow, Vector128.ShiftRightArithmetic(before, 31) ^ top, sum);
+                Vector128<int> saturated;
+                if (AdvSimd.IsSupported)
+                {
+                    saturated = AdvSimd.AddSaturate(before, moved);
+                }
+                else
+                {
+                    var sum = before + moved;
+                    var overflow = Vector128.LessThan((before ^ sum) & (moved ^ sum), Vector128<int>.Zero);
+                    saturated = Vector128.ConditionalSelect(overflow, Vector128.ShiftRightArithmetic(before, 31) ^ top, sum);
+                }
+
                 var high = Vector128.Load(ceiling + at);
-                var low = Vector128.ConditionalSelect(Vector128.LessThan(Vector128.Load(floor + at), high), Vector128.Load(floor + at), high);
-                var below = Vector128.ConditionalSelect(Vector128.GreaterThan(saturated, high), high, saturated);
-                var clamped = Vector128.ConditionalSelect(Vector128.LessThan(saturated, low), low, below);
+                var low = Vector128.Min(Vector128.Load(floor + at), high);
+                var clamped = Vector128.Max(Vector128.Min(saturated, high), low);
                 var after = Vector128.ConditionalSelect(selected, clamped, before);
                 after.Store(value + at);
                 changed |= (ulong)(Vector128.Equals(after, before).ExtractMostSignificantBits() ^ 0xFu) << at;

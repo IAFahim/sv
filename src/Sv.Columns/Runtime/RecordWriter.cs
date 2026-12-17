@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 
 namespace Sv.Columns
 {
@@ -28,6 +29,7 @@ namespace Sv.Columns
 
         internal long PendingRefusals => refusedAtSend;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Send(int target, int channel, long amount, int hits = 1)
         {
             if ((uint)target >= slotCount || (uint)channel >= ChannelLimit)
@@ -39,6 +41,7 @@ namespace Sv.Columns
             Append(Record.Pack(target, channel, 0, world.NoSourceFlags, AmountTimesHits(amount, hits)));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void SendFrom(int source, int target, int channel, long amount, int hits = 1)
         {
             if (records == null)
@@ -56,8 +59,10 @@ namespace Sv.Columns
             Append(Record.Pack(target, channel, gate.Kind, gate.Flags >> 8, AmountTimesHits(amount, hits)));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void SendRecord(ulong record) => Append(record);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long AmountTimesHits(long amount, int hits)
         {
             var bounded = amount > Record.AmountMax ? Record.AmountMax : amount < Record.AmountMin ? Record.AmountMin : amount;
@@ -82,6 +87,7 @@ namespace Sv.Columns
             return refused;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void Append(ulong record)
         {
             if (Count == limit)
@@ -119,11 +125,19 @@ namespace Sv.Columns
                 throw new InvalidOperationException("a writer holds at most " + (int.MaxValue / 2) + " records per frame");
             }
 
-            var grown = Native.Zeroed<ulong>((long)capacity * 2);
+            var nextCapacity = capacity >= 65536
+                ? (int)Math.Min((long)int.MaxValue / 2, ((long)capacity + (capacity >> 1) + 63L) & ~63L)
+                : capacity * 2;
+            if (nextCapacity <= capacity)
+            {
+                nextCapacity = int.MaxValue / 2;
+            }
+
+            var grown = Native.Zeroed<ulong>(nextCapacity);
             Buffer.MemoryCopy(records, grown, (long)capacity * 8, (long)capacity * 8);
             Native.Free(records);
             records = grown;
-            capacity *= 2;
+            capacity = nextCapacity;
             limit = capacity;
         }
 

@@ -1,4 +1,9 @@
 using System;
+using System.Runtime.CompilerServices;
+#if NET
+using System.Numerics;
+using System.Runtime.Intrinsics;
+#endif
 
 namespace Sv.Columns
 {
@@ -108,10 +113,22 @@ namespace Sv.Columns
         public int ActionCapacity;
     }
 
+    internal struct UndoHeader
+    {
+        public int Chunk;
+        public int Lane;
+        public int PageOrValue;
+        public int Uniform;
+    }
+
     internal unsafe struct Checkpoint
     {
-        public int* Lanes;
-        public SlotGate* Gates;
+        public UndoHeader* Undo;
+        public int UndoCount;
+        public int UndoCapacity;
+        public int* UndoPages;
+        public int UndoPageCount;
+        public int UndoPageCapacity;
         public int StoredChunks;
         public int UsedChunks;
         public ulong* Alive;
@@ -140,6 +157,25 @@ namespace Sv.Columns
         ulong* replayChunks;
         ulong* replayMask;
         bool structureEdited;
+        ulong* pendingMask;
+        int* pendingChunks;
+        int pendingChunkCount;
+        UndoHeader* pendingUndo;
+        int pendingUndoCount;
+        int pendingUndoCapacity;
+        int* pendingPages;
+        int pendingPageCount;
+        int pendingPageCapacity;
+        UndoHeader* mergeUndo;
+        int mergeUndoCapacity;
+        int* mergePages;
+        int mergePageCapacity;
+        int* stageLanes;
+        ulong* stageChanged;
+        ulong* stageUniform;
+        int* stageUniformVal;
+        int stageChunks;
+        ulong* dirtyGates;
 
         public int History => historyFrames;
 
@@ -162,6 +198,9 @@ namespace Sv.Columns
             writerOffsets = Native.Zeroed<int>(writers.Length);
             editedChunks = Native.Zeroed<ulong>(MaskWords);
             replayChunks = Native.Zeroed<ulong>(MaskWords);
+            dirtyGates = Native.Zeroed<ulong>(MaskWords);
+            pendingMask = Native.Zeroed<ulong>(chunkCount);
+            pendingChunks = Native.Zeroed<int>(chunkCount);
             for (var s = 0; s < ring; s++)
             {
                 var ck = checkpoints + s;
@@ -402,6 +441,247 @@ namespace Sv.Columns
             Buffer.MemoryCopy(records, log->Records + writerOffsets[writer], (long)count * 8, (long)count * 8);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool IsUniformLane(int* lane, out int value)
+        {
+            var first = lane[0];
+#if NET
+            if (Vector128.IsHardwareAccelerated)
+            {
+                var diff = Vector128<int>.Zero;
+                var target = Vector128.Create(first);
+                for (var row = 0; row < Rows; row += 16)
+                {
+                    diff |= Vector128.Load(lane + row) ^ target;
+                    diff |= Vector128.Load(lane + row + 4) ^ target;
+                    diff |= Vector128.Load(lane + row + 8) ^ target;
+                    diff |= Vector128.Load(lane + row + 12) ^ target;
+                }
+
+                var wide = diff.AsUInt64();
+                value = first;
+                return (wide.GetElement(0) | wide.GetElement(1)) == 0ul;
+            }
+#endif
+            for (var row = 1; row < Rows; row++)
+            {
+                if (lane[row] != first)
+                {
+                    value = 0;
+                    return false;
+                }
+            }
+
+            value = first;
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool LanesEqual(int* a, int* b)
+        {
+#if NET
+            if (Vector128.IsHardwareAccelerated)
+            {
+                var diff = Vector128<int>.Zero;
+                for (var row = 0; row < Rows; row += 16)
+                {
+                    diff |= Vector128.Load(a + row) ^ Vector128.Load(b + row);
+                    diff |= Vector128.Load(a + row + 4) ^ Vector128.Load(b + row + 4);
+                    diff |= Vector128.Load(a + row + 8) ^ Vector128.Load(b + row + 8);
+                    diff |= Vector128.Load(a + row + 12) ^ Vector128.Load(b + row + 12);
+                }
+
+                var wide = diff.AsUInt64();
+                return (wide.GetElement(0) | wide.GetElement(1)) == 0ul;
+            }
+#endif
+            for (var row = 0; row < Rows; row++)
+            {
+                if (a[row] != b[row])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void FillLane(int* dst, int value)
+        {
+#if NET
+            if (Vector128.IsHardwareAccelerated)
+            {
+                var fill = Vector128.Create(value);
+                for (var row = 0; row < Rows; row += 16)
+                {
+                    fill.Store(dst + row);
+                    fill.Store(dst + row + 4);
+                    fill.Store(dst + row + 8);
+                    fill.Store(dst + row + 12);
+                }
+
+                return;
+            }
+#endif
+            for (var row = 0; row < Rows; row++)
+            {
+                dst[row] = value;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyLane(int* src, int* dst)
+        {
+            Buffer.MemoryCopy(src, dst, (long)Rows * sizeof(int), (long)Rows * sizeof(int));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void SnapshotDynamic(int* chunkLanes, int* dynamicLanes, int dynamicCount, int* stageChunk)
+        {
+            for (var d = 0; d < dynamicCount; d++)
+            {
+                CopyLane(chunkLanes + (long)dynamicLanes[d] * Rows, stageChunk + (long)d * Rows);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CommitDynamicStage(int* chunkLanes, int* dynamicLanes, int dynamicCount, int* stageChunk, int* stageUniChunk, out ulong changed, out ulong uniform)
+        {
+            var ch = 0ul;
+            var uni = 0ul;
+            for (var d = 0; d < dynamicCount; d++)
+            {
+                var pre = stageChunk + (long)d * Rows;
+                var post = chunkLanes + (long)dynamicLanes[d] * Rows;
+                if (LanesEqual(pre, post))
+                {
+                    continue;
+                }
+
+                ch |= 1ul << d;
+                if (IsUniformLane(pre, out var val))
+                {
+                    uni |= 1ul << d;
+                    stageUniChunk[d] = val;
+                }
+            }
+
+            changed = ch;
+            uniform = uni;
+        }
+
+        static void EnsureUndoSpace(ref UndoHeader* undo, ref int capacity, int needed)
+        {
+            if (needed <= capacity)
+            {
+                return;
+            }
+
+            var grown = Math.Max(needed, Math.Max(64, capacity * 2));
+            var next = Native.Zeroed<UndoHeader>(grown);
+            if (capacity != 0)
+            {
+                Buffer.MemoryCopy(undo, next, (long)grown * sizeof(UndoHeader), (long)capacity * sizeof(UndoHeader));
+                Native.Free(undo);
+            }
+
+            undo = next;
+            capacity = grown;
+        }
+
+        static void EnsurePageSpace(ref int* pages, ref int capacity, int neededPages)
+        {
+            if (neededPages <= capacity)
+            {
+                return;
+            }
+
+            var grown = Math.Max(neededPages, Math.Max(64, capacity * 2));
+            var next = Native.Zeroed<int>((long)grown * Rows);
+            if (capacity != 0)
+            {
+                Buffer.MemoryCopy(pages, next, (long)grown * Rows * sizeof(int), (long)capacity * Rows * sizeof(int));
+                Native.Free(pages);
+            }
+
+            pages = next;
+            capacity = grown;
+        }
+
+        static void AppendUndoLane(ref UndoHeader* undo, ref int undoCount, ref int undoCap, ref int* pages, ref int pageCount, ref int pageCap, int chunk, int lane, int* laneData)
+        {
+            EnsureUndoSpace(ref undo, ref undoCap, undoCount + 1);
+            if (IsUniformLane(laneData, out var val))
+            {
+                undo[undoCount++] = new UndoHeader { Chunk = chunk, Lane = lane, PageOrValue = val, Uniform = 1 };
+                return;
+            }
+
+            var pageIdx = pageCount;
+            EnsurePageSpace(ref pages, ref pageCap, pageIdx + 1);
+            CopyLane(laneData, pages + (long)pageIdx * Rows);
+            pageCount = pageIdx + 1;
+            undo[undoCount++] = new UndoHeader { Chunk = chunk, Lane = lane, PageOrValue = pageIdx, Uniform = 0 };
+        }
+
+        void RecordPendingLane(int chunk, int lane)
+        {
+            if (logs == null)
+            {
+                return;
+            }
+
+            var bit = 1ul << lane;
+            var mask = pendingMask[chunk];
+            if ((mask & bit) != 0)
+            {
+                return;
+            }
+
+            if (mask == 0)
+            {
+                pendingChunks[pendingChunkCount++] = chunk;
+            }
+
+            pendingMask[chunk] = mask | bit;
+            AppendUndoLane(ref pendingUndo, ref pendingUndoCount, ref pendingUndoCapacity, ref pendingPages, ref pendingPageCount, ref pendingPageCapacity, chunk, lane, ChunkLanes(chunk) + (long)lane * Rows);
+        }
+
+        void RecordPendingChunk(int chunk)
+        {
+            if (logs == null)
+            {
+                return;
+            }
+
+            var mask = pendingMask[chunk];
+            if (laneCount == 64 ? mask == ulong.MaxValue : mask == (1ul << laneCount) - 1ul)
+            {
+                return;
+            }
+
+            if (mask == 0)
+            {
+                pendingChunks[pendingChunkCount++] = chunk;
+            }
+
+            var chunkLanes = ChunkLanes(chunk);
+            for (var l = 0; l < laneCount; l++)
+            {
+                var bit = 1ul << l;
+                if ((mask & bit) != 0)
+                {
+                    continue;
+                }
+
+                mask |= bit;
+                AppendUndoLane(ref pendingUndo, ref pendingUndoCount, ref pendingUndoCapacity, ref pendingPages, ref pendingPageCount, ref pendingPageCapacity, chunk, l, chunkLanes + (long)l * Rows);
+            }
+
+            pendingMask[chunk] = mask;
+        }
+
         void PrepareCheckpoint(int at)
         {
             if (logs == null)
@@ -411,42 +691,58 @@ namespace Sv.Columns
 
             var ck = CheckpointOf(at);
             var needed = UsedChunkLimit;
+            if (needed > stageChunks)
+            {
+                var grownStage = Math.Min(chunkCount, Math.Max(needed, stageChunks * 2));
+                Native.Free(stageLanes);
+                Native.Free(stageChanged);
+                Native.Free(stageUniform);
+                Native.Free(stageUniformVal);
+                stageLanes = dynamicCount > 0 ? Native.Zeroed<int>((long)grownStage * dynamicCount * Rows) : null;
+                stageChanged = Native.Zeroed<ulong>(grownStage);
+                stageUniform = Native.Zeroed<ulong>(grownStage);
+                stageUniformVal = dynamicCount > 0 ? Native.Zeroed<int>((long)grownStage * dynamicCount) : null;
+                stageChunks = grownStage;
+            }
+
+            if (needed > 0)
+            {
+                Native.Clear(stageChanged, (long)needed * sizeof(ulong));
+            }
+
             if (needed <= ck->StoredChunks)
             {
                 return;
             }
 
             var grown = Math.Min(chunkCount, Math.Max(needed, ck->StoredChunks * 2));
-            var laneBytes = (long)grown * chunkInts * sizeof(int);
-            var gateBytes = (long)grown * Rows * sizeof(SlotGate);
-            var block = (byte*)Native.Zeroed(laneBytes + gateBytes + (long)grown * (sizeof(ulong) + sizeof(int)));
-            var nextGates = block + laneBytes;
+            var next = (byte*)Native.Zeroed((long)grown * (sizeof(ulong) + sizeof(int)));
             if (ck->StoredChunks != 0)
             {
-                Buffer.MemoryCopy(ck->Lanes, block, laneBytes, (long)ck->StoredChunks * chunkInts * sizeof(int));
-                Buffer.MemoryCopy(ck->Gates, nextGates, gateBytes, (long)ck->StoredChunks * Rows * sizeof(SlotGate));
-                Native.Free(ck->Lanes);
+                Buffer.MemoryCopy(ck->Alive, next, (long)grown * sizeof(ulong), (long)ck->StoredChunks * sizeof(ulong));
+                Buffer.MemoryCopy(ck->Templates, next + (long)grown * sizeof(ulong), (long)grown * sizeof(int), (long)ck->StoredChunks * sizeof(int));
+                Native.Free(ck->Alive);
             }
 
-            ck->Lanes = (int*)block;
-            ck->Gates = (SlotGate*)nextGates;
-            ck->Alive = (ulong*)(nextGates + gateBytes);
-            ck->Templates = (int*)(ck->Alive + grown);
+            ck->Alive = (ulong*)next;
+            ck->Templates = (int*)(next + (long)grown * sizeof(ulong));
             ck->StoredChunks = grown;
         }
 
-        void KeepChunk(int chunk, int* chunkLanes)
+        static void AppendEntry(ref UndoHeader* undo, ref int undoCount, ref int undoCap, ref int* pages, ref int pageCount, ref int pageCap, UndoHeader entry, int* srcPages)
         {
-            if (logs == null)
+            EnsureUndoSpace(ref undo, ref undoCap, undoCount + 1);
+            if (entry.Uniform != 0)
             {
+                undo[undoCount++] = entry;
                 return;
             }
 
-            var ck = CheckpointOf(frame);
-            var bytes = (long)chunkInts * 4;
-            Buffer.MemoryCopy(chunkLanes, ck->Lanes + (long)chunk * chunkInts, bytes, bytes);
-            var gateBytes = (long)Rows * sizeof(SlotGate);
-            Buffer.MemoryCopy(gates + (long)chunk * Rows, ck->Gates + (long)chunk * Rows, gateBytes, gateBytes);
+            var pageIdx = pageCount;
+            EnsurePageSpace(ref pages, ref pageCap, pageIdx + 1);
+            CopyLane(srcPages + (long)entry.PageOrValue * Rows, pages + (long)pageIdx * Rows);
+            pageCount = pageIdx + 1;
+            undo[undoCount++] = new UndoHeader { Chunk = entry.Chunk, Lane = entry.Lane, PageOrValue = pageIdx, Uniform = 0 };
         }
 
         void KeepFrame()
@@ -457,11 +753,138 @@ namespace Sv.Columns
             }
 
             var ck = CheckpointOf(frame);
-            ck->UsedChunks = UsedChunkLimit;
-            if (ck->UsedChunks != 0)
+            var used = UsedChunkLimit;
+            ck->UsedChunks = used;
+            if (used != 0)
             {
-                Buffer.MemoryCopy(alive, ck->Alive, (long)ck->UsedChunks * 8, (long)ck->UsedChunks * 8);
-                Buffer.MemoryCopy(chunkTemplates, ck->Templates, (long)ck->UsedChunks * 4, (long)ck->UsedChunks * 4);
+                Buffer.MemoryCopy(alive, ck->Alive, (long)used * 8, (long)used * 8);
+                Buffer.MemoryCopy(chunkTemplates, ck->Templates, (long)used * 4, (long)used * 4);
+            }
+
+            if (resimulating && replayMask != null)
+            {
+                var mCount = 0;
+                var mPages = 0;
+                for (var i = 0; i < ck->UndoCount; i++)
+                {
+                    var entry = ck->Undo[i];
+                    if (!Replays(entry.Chunk))
+                    {
+                        AppendEntry(ref mergeUndo, ref mCount, ref mergeUndoCapacity, ref mergePages, ref mPages, ref mergePageCapacity, entry, ck->UndoPages);
+                    }
+                }
+
+                for (var i = 0; i < pendingUndoCount; i++)
+                {
+                    var entry = pendingUndo[i];
+                    if (Replays(entry.Chunk))
+                    {
+                        AppendEntry(ref mergeUndo, ref mCount, ref mergeUndoCapacity, ref mergePages, ref mPages, ref mergePageCapacity, entry, pendingPages);
+                    }
+                }
+
+                for (var c = 0; c < used; c++)
+                {
+                    var ch = stageChanged[c];
+                    if (ch == 0 || !Replays(c))
+                    {
+                        continue;
+                    }
+
+                    var pMask = pendingMask[c];
+                    var uni = stageUniform[c];
+                    var stageBase = stageLanes + (long)c * dynamicCount * Rows;
+                    var uniBase = stageUniformVal + (long)c * dynamicCount;
+                    while (ch != 0)
+                    {
+                        var d = TrailingZeros(ch);
+                        ch &= ch - 1ul;
+                        var lane = dynamicLanes[d];
+                        if ((pMask & (1ul << lane)) != 0)
+                        {
+                            continue;
+                        }
+
+                        EnsureUndoSpace(ref mergeUndo, ref mergeUndoCapacity, mCount + 1);
+                        if (((uni >> d) & 1ul) != 0)
+                        {
+                            mergeUndo[mCount++] = new UndoHeader { Chunk = c, Lane = lane, PageOrValue = uniBase[d], Uniform = 1 };
+                        }
+                        else
+                        {
+                            var pageIdx = mPages;
+                            EnsurePageSpace(ref mergePages, ref mergePageCapacity, pageIdx + 1);
+                            CopyLane(stageBase + (long)d * Rows, mergePages + (long)pageIdx * Rows);
+                            mPages = pageIdx + 1;
+                            mergeUndo[mCount++] = new UndoHeader { Chunk = c, Lane = lane, PageOrValue = pageIdx, Uniform = 0 };
+                        }
+                    }
+                }
+
+                var tmpUndo = ck->Undo;
+                var tmpUndoCap = ck->UndoCapacity;
+                var tmpPages = ck->UndoPages;
+                var tmpPageCap = ck->UndoPageCapacity;
+                ck->Undo = mergeUndo;
+                ck->UndoCount = mCount;
+                ck->UndoCapacity = mergeUndoCapacity;
+                ck->UndoPages = mergePages;
+                ck->UndoPageCount = mPages;
+                ck->UndoPageCapacity = mergePageCapacity;
+                mergeUndo = tmpUndo;
+                mergeUndoCapacity = tmpUndoCap;
+                mergePages = tmpPages;
+                mergePageCapacity = tmpPageCap;
+                ClearReplayedPending();
+            }
+            else
+            {
+                ck->UndoCount = 0;
+                ck->UndoPageCount = 0;
+                for (var i = 0; i < pendingUndoCount; i++)
+                {
+                    AppendEntry(ref ck->Undo, ref ck->UndoCount, ref ck->UndoCapacity, ref ck->UndoPages, ref ck->UndoPageCount, ref ck->UndoPageCapacity, pendingUndo[i], pendingPages);
+                }
+
+                for (var c = 0; c < used; c++)
+                {
+                    var ch = stageChanged[c];
+                    if (ch == 0)
+                    {
+                        continue;
+                    }
+
+                    var pMask = pendingMask[c];
+                    var uni = stageUniform[c];
+                    var stageBase = stageLanes + (long)c * dynamicCount * Rows;
+                    var uniBase = stageUniformVal + (long)c * dynamicCount;
+                    while (ch != 0)
+                    {
+                        var d = TrailingZeros(ch);
+                        ch &= ch - 1ul;
+                        var lane = dynamicLanes[d];
+                        if ((pMask & (1ul << lane)) != 0)
+                        {
+                            continue;
+                        }
+
+                        EnsureUndoSpace(ref ck->Undo, ref ck->UndoCapacity, ck->UndoCount + 1);
+                        if (((uni >> d) & 1ul) != 0)
+                        {
+                            ck->Undo[ck->UndoCount++] = new UndoHeader { Chunk = c, Lane = lane, PageOrValue = uniBase[d], Uniform = 1 };
+                        }
+                        else
+                        {
+                            var pageIdx = ck->UndoPageCount;
+                            EnsurePageSpace(ref ck->UndoPages, ref ck->UndoPageCapacity, pageIdx + 1);
+                            CopyLane(stageBase + (long)d * Rows, ck->UndoPages + (long)pageIdx * Rows);
+                            ck->UndoPageCount = pageIdx + 1;
+                            ck->Undo[ck->UndoCount++] = new UndoHeader { Chunk = c, Lane = lane, PageOrValue = pageIdx, Uniform = 0 };
+                        }
+                    }
+                }
+
+                ClearAllPending();
             }
 
             KeepOpenChunks(ck);
@@ -486,6 +909,67 @@ namespace Sv.Columns
                 replayMask = null;
                 ApplyLoggedActions(LogOf(frame));
             }
+        }
+
+        void ClearAllPending()
+        {
+            for (var i = 0; i < pendingChunkCount; i++)
+            {
+                pendingMask[pendingChunks[i]] = 0;
+            }
+
+            pendingChunkCount = 0;
+            pendingUndoCount = 0;
+            pendingPageCount = 0;
+        }
+
+        void ClearReplayedPending()
+        {
+            if (pendingUndoCount == 0)
+            {
+                return;
+            }
+
+            var keptChunks = 0;
+            for (var i = 0; i < pendingChunkCount; i++)
+            {
+                var c = pendingChunks[i];
+                if (Replays(c))
+                {
+                    pendingMask[c] = 0;
+                }
+                else
+                {
+                    pendingChunks[keptChunks++] = c;
+                }
+            }
+
+            pendingChunkCount = keptChunks;
+            var keptUndo = 0;
+            var keptPages = 0;
+            for (var i = 0; i < pendingUndoCount; i++)
+            {
+                var entry = pendingUndo[i];
+                if (Replays(entry.Chunk))
+                {
+                    continue;
+                }
+
+                if (entry.Uniform == 0)
+                {
+                    if (entry.PageOrValue != keptPages)
+                    {
+                        CopyLane(pendingPages + (long)entry.PageOrValue * Rows, pendingPages + (long)keptPages * Rows);
+                    }
+
+                    entry.PageOrValue = keptPages++;
+                }
+
+                pendingUndo[keptUndo++] = entry;
+            }
+
+            pendingUndoCount = keptUndo;
+            pendingPageCount = keptPages;
         }
 
         void KeepOpenChunks(Checkpoint* ck)
@@ -515,30 +999,71 @@ namespace Sv.Columns
             }
         }
 
+        void ApplyUndoArray(UndoHeader* undo, int count, int* pages)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var entry = undo[i];
+                var c = entry.Chunk;
+                if (!Replays(c))
+                {
+                    continue;
+                }
+
+                dirtyGates[c >> 6] |= 1ul << (c & 63);
+                var dst = ChunkLanes(c) + (long)entry.Lane * Rows;
+                if (entry.Uniform != 0)
+                {
+                    FillLane(dst, entry.PageOrValue);
+                }
+                else
+                {
+                    CopyLane(pages + (long)entry.PageOrValue * Rows, dst);
+                }
+            }
+        }
+
         void Restore(int at)
         {
             var ck = CheckpointOf(at);
             var bytes = (long)chunkInts * 4;
             var gateBytes = (long)Rows * sizeof(SlotGate);
+            Native.Clear(dirtyGates, (long)MaskWords * 8);
+
+            if (pendingUndoCount != 0)
+            {
+                ApplyUndoArray(pendingUndo, pendingUndoCount, pendingPages);
+                if (replayMask == null)
+                {
+                    ClearAllPending();
+                }
+                else
+                {
+                    ClearReplayedPending();
+                }
+            }
+
+            for (var f = frame; f > at; f--)
+            {
+                var stepCk = CheckpointOf(f);
+                if (stepCk->UndoCount != 0)
+                {
+                    ApplyUndoArray(stepCk->Undo, stepCk->UndoCount, stepCk->UndoPages);
+                }
+            }
+
             var extent = Math.Max(UsedChunkLimit, ck->UsedChunks);
             for (var c = 0; c < extent; c++)
             {
-                var then = c < ck->UsedChunks ? ck->Alive[c] : 0ul;
-                var now = alive[c];
-                if ((then | now) == 0 || !Replays(c))
+                if (!Replays(c))
                 {
                     continue;
                 }
 
-                if (then != 0)
+                var then = c < ck->UsedChunks ? ck->Alive[c] : 0ul;
+                if (then != alive[c])
                 {
-                    Buffer.MemoryCopy(ck->Lanes + (long)c * chunkInts, ChunkLanes(c), bytes, bytes);
-                    Buffer.MemoryCopy(ck->Gates + (long)c * Rows, gates + (long)c * Rows, gateBytes, gateBytes);
-                }
-                else
-                {
-                    Native.Clear(ChunkLanes(c), bytes);
-                    Native.Clear(gates + (long)c * Rows, gateBytes);
+                    dirtyGates[c >> 6] |= 1ul << (c & 63);
                 }
             }
 
@@ -553,6 +1078,47 @@ namespace Sv.Columns
             {
                 alive[c] = 0;
                 chunkTemplates[c] = -1;
+            }
+
+            for (var w = 0; w < MaskWords; w++)
+            {
+                var dirty = dirtyGates[w];
+                if (dirty == 0)
+                {
+                    continue;
+                }
+
+                var baseChunk = w << 6;
+                while (dirty != 0)
+                {
+                    var bit = TrailingZeros(dirty);
+                    dirty &= dirty - 1ul;
+                    var c = baseChunk + bit;
+                    if (c >= extent || !Replays(c))
+                    {
+                        continue;
+                    }
+
+                    var chunkAlive = alive[c];
+                    var chunkGates = gates + (long)c * Rows;
+                    if (chunkAlive == 0)
+                    {
+                        Native.Clear(ChunkLanes(c), bytes);
+                        Native.Clear(chunkGates, gateBytes);
+                    }
+                    else
+                    {
+                        Native.Clear(chunkGates, gateBytes);
+                        var chunkLanes = ChunkLanes(c);
+                        var rem = chunkAlive;
+                        while (rem != 0)
+                        {
+                            var row = TrailingZeros(rem);
+                            rem &= rem - 1ul;
+                            chunkGates[row] = Law.GateOf(tables, chunkLanes, row);
+                        }
+                    }
+                }
             }
 
             Array.Clear(listed, 0, extent);
@@ -816,9 +1382,42 @@ namespace Sv.Columns
                 Native.Free(logs[s].Records);
                 Native.Free(logs[s].Actions);
                 var ck = checkpoints + s;
-                Native.Free(ck->Lanes);
+                Native.Free(ck->Undo);
+                Native.Free(ck->UndoPages);
+                Native.Free(ck->Alive);
                 Native.Free(ck->Open);
             }
+
+            Native.Free(pendingMask);
+            Native.Free(pendingChunks);
+            Native.Free(pendingUndo);
+            Native.Free(pendingPages);
+            Native.Free(mergeUndo);
+            Native.Free(mergePages);
+            Native.Free(stageLanes);
+            Native.Free(stageChanged);
+            Native.Free(stageUniform);
+            Native.Free(stageUniformVal);
+            Native.Free(dirtyGates);
+            pendingMask = null;
+            pendingChunks = null;
+            pendingUndo = null;
+            pendingPages = null;
+            mergeUndo = null;
+            mergePages = null;
+            stageLanes = null;
+            stageChanged = null;
+            stageUniform = null;
+            stageUniformVal = null;
+            dirtyGates = null;
+            pendingChunkCount = 0;
+            pendingUndoCount = 0;
+            pendingUndoCapacity = 0;
+            pendingPageCount = 0;
+            pendingPageCapacity = 0;
+            mergeUndoCapacity = 0;
+            mergePageCapacity = 0;
+            stageChunks = 0;
 
             Native.Free(logs);
             Native.Free(checkpoints);

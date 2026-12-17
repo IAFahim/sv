@@ -34,8 +34,12 @@ namespace Sv.Columns
         internal ulong** WriterScratch;
         internal long* WriterLost;
         internal ulong* ReplayMask;
-        internal int* KeepLanes;
-        internal SlotGate* KeepGates;
+        internal int* DynamicLanes;
+        internal int DynamicCount;
+        internal int* StageLanes;
+        internal ulong* StageChanged;
+        internal ulong* StageUniform;
+        internal int* StageUniformVal;
         internal FrameKernel Kernel;
         internal int Number;
 
@@ -169,6 +173,13 @@ namespace Sv.Columns
 
                 var template = Tables->Templates + ChunkTemplates[chunk];
                 var chunkLanes = Lanes + (long)chunk * ChunkInts;
+                int* stageChunk = null;
+                if (StageLanes != null)
+                {
+                    stageChunk = StageLanes + (long)chunk * DynamicCount * Law.Rows;
+                    ColumnWorld.SnapshotDynamic(chunkLanes, DynamicLanes, DynamicCount, stageChunk);
+                }
+
                 if (Kernel == FrameKernel.Rows)
                 {
                     RowOps.AddOps(Tables, template, chunkLanes, chunkGates, chunkAlive, area);
@@ -187,19 +198,9 @@ namespace Sv.Columns
                     }
                 }
 
-                if (KeepLanes != null)
+                if (StageLanes != null)
                 {
-                    var keptLanes = KeepLanes + (long)chunk * ChunkInts;
-                    for (var i = 0; i < ChunkInts; i++)
-                    {
-                        keptLanes[i] = chunkLanes[i];
-                    }
-
-                    var keptGates = KeepGates + (long)chunk * Law.Rows;
-                    for (var row = 0; row < Law.Rows; row++)
-                    {
-                        keptGates[row] = chunkGates[row];
-                    }
+                    ColumnWorld.CommitDynamicStage(chunkLanes, DynamicLanes, DynamicCount, stageChunk, StageUniformVal + (long)chunk * DynamicCount, out StageChanged[chunk], out StageUniform[chunk]);
                 }
             }
 
