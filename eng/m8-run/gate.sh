@@ -1,4 +1,3 @@
-# Paths: Windows defaults, or Linux when the editor is under ~/Unity. Override with U, R, P, O.
 if [ -x "$HOME/Unity/Hub/Editor/7000.0.0a16/Editor/Unity" ]; then
   U=${U:-$HOME/Unity/Hub/Editor/7000.0.0a16/Editor/Unity}; B=${B:-$HOME/sv-proto}
 else
