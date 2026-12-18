@@ -117,8 +117,23 @@ namespace Sv.Columns.Entities.Samples.Arena.Tests
                 var attacker = manager.CreateEntity(typeof(ColumnsTemplate), typeof(ArenaAttack));
                 manager.SetComponentData(attacker, new ColumnsTemplate { Value = pack.Template("dummy") });
                 manager.SetComponentData(attacker, new ArenaAttack { Target = victim, Channel = fire, Amount = 30 });
-                var victimSlot = mirror.Spawn(pack.Template("dummy"));
-                var attackerSlot = mirror.Spawn(pack.Template("dummy"));
+                var spawnOrder = new List<Entity> { victim, attacker };
+                spawnOrder.Sort();
+                var victimSlot = -1;
+                var attackerSlot = -1;
+                foreach (var entity in spawnOrder)
+                {
+                    var slot = mirror.Spawn(pack.Template("dummy"));
+                    if (entity == victim)
+                    {
+                        victimSlot = slot;
+                    }
+                    else
+                    {
+                        attackerSlot = slot;
+                    }
+                }
+
                 for (var frame = 0; frame < 6; frame++)
                 {
                     if (frame > 0)
