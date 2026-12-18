@@ -133,7 +133,8 @@ namespace Sv.Unity.Tests
             manager.DestroyEntity(config);
             rig.Frame();
             Assert.That(sv.IsDisposed, Is.True, "destroying the config entity left its world running");
-            Assert.That(SvWorlds.Count, Is.EqualTo(0));
+            twin.Dispose();
+            Assert.That(SvWorlds.Count, Is.EqualTo(0), "a world is still live after the config entity and the twin went");
         }
 
         [Test]
