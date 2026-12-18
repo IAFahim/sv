@@ -287,14 +287,14 @@ All of these are rows in `packs/reference` or `packs/lego`, each with scenario t
 
 ## 6. Unity
 
-**Use exactly Unity 7000.0.0a16** with Entities 7.0.0, Collections 7.0.0 and Burst 2.0.0 (the same editor as tl.unity). Add to `Packages/manifest.json`, pinned to a release tag:
+**Use the newest Unity 7 editor** with Entities 7.0.0, Collections 7.0.0 and Burst 2.0.0, as for tl.unity; the `sv Unity` CI job runs the newest editor installed on its runner, 7000.0.0b1 on 2026-12-17. Add to `Packages/manifest.json`, pinned to a commit of `main`:
 
 ```json
-"com.sv.engine": "https://github.com/IAFahim/sv.git?path=/packages/com.sv.engine#v3.1.0",
-"com.sv.unity.v4": "https://github.com/IAFahim/sv.git?path=/packages/com.sv.unity.v4#v3.1.0"
+"com.sv.engine": "https://github.com/IAFahim/sv.git?path=/packages/com.sv.engine#<commit>",
+"com.sv.unity.v4": "https://github.com/IAFahim/sv.git?path=/packages/com.sv.unity.v4#<commit>"
 ```
 
-The repository is public, so Unity clones it without credentials. With a local checkout use `"file:<sv checkout>/packages/com.sv.engine"` (and the same for the adapter) instead. `SV_GIT_REF=<tag> bash eng/player-smoke.sh` builds a player from exactly these git packages.
+The newest release tag, `v3.0.0`, is older than the packages this chapter describes, and `v3.1.0` in the CHANGELOG is proposed but not tagged yet; once it is, pin `#v3.1.0` instead. The repository is public, so Unity clones it without credentials. With a local checkout use `"file:<sv checkout>/packages/com.sv.engine"` (and the same for the adapter) instead. `SV_GIT_REF=<tag> bash eng/player-smoke.sh` builds a player from exactly these git packages.
 
 Generate with **Window > sv > Pack Authoring** (Regenerate) or `sv pack <folder> --host unity --namespace <ns> --out <dir>`. That adds `PackJobs.g.cs`: every frame phase as a Burst job. Then:
 
@@ -304,7 +304,7 @@ var world = MyGame.Sv.PackWorld.Create(new HostOptions { Workers = 11, EntityCap
 
 The quickest start is the **Hello sv** sample (Package Manager > sv Unity Adapter v4 > Samples): chapter 1 in Unity, with the same numbers and digests, and a guide for designers. `SvWorld` has the same calls as chapter 5. For ECS, `SvEntities.Publish` and `SvEntities.Attach` give entities slots and `SvStepSystem` steps the world. Details and the tl setup: `docs/UNITY.md`.
 
-What is proven in Unity: every phase runs as Burst at 1 and 11 job workers with digests equal to .NET (98 EditMode tests, also from a fresh clone into a new project; one of them enters Play mode and proves the auto-created `SvStepSystem` in the default world steps sv and frees the slots of destroyed entities), and a built **Linux player** (CoreCLR, Burst compiled ahead of time) replays 37 recorded scenarios with every digest equal to .NET (`eng/player-smoke.sh`).
+What is proven in Unity: every phase runs as Burst at 1 and 11 job workers with digests equal to .NET (141 EditMode tests with the tl leg, all green in the `sv Unity` job on 7000.0.0b1 at 0fa09a6; also from a fresh clone into a new project; one of them enters Play mode and proves the auto-created `SvStepSystem` in the default world steps sv and frees the slots of destroyed entities), and a built **Linux player** (CoreCLR, Burst compiled ahead of time) replays 37 recorded scenarios with every digest equal to .NET (`eng/player-smoke.sh`).
 
 ---
 
@@ -387,7 +387,7 @@ Runs every suite under three CPU modes (default, no AVX2, scalar), the integrati
 
 Honest list.
 
-- **One Unity editor.** Only Unity 7000.0.0a16 (an alpha, CoreCLR only, C# 9) is supported, as for tl.unity. Unity 6 is not.
+- **One Unity editor line.** Only the newest Unity 7 editor (a pre-release, CoreCLR only, C# 9 in the engine) is tested, as for tl.unity. Unity 6 is not supported.
 - **Players.** Only a Linux CoreCLR player has been run. Windows, macOS, mobile and console players, and IL2CPP, have not.
 - **tl at a million.** tl's own kind job takes about 8.45 ms at 1,000,000 rows on its own, so sv plus tl at that size does not fit a 30 Hz budget of 8.3 ms. That is tl's cost (issue 0149); size your scenes for both.
 - **Random load.** A million records with random targets **and** random sources per frame costs about 18 ms (decision D20). Timeline and gameplay load that is grouped by entity is inside the gate.

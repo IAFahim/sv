@@ -82,10 +82,10 @@ var hp = world.Get(knight, pack.Lane("Health"));
 ## 5. Unity
 
 ```json
-"com.sv.columns": "https://github.com/IAFahim/sv.git?path=/packages/com.sv.columns#v3.1.0"
+"com.sv.columns": "https://github.com/IAFahim/sv.git?path=/packages/com.sv.columns#<commit>"
 ```
 
-Unity 7 (CoreCLR), no package dependencies. `ColumnHost` (a MonoBehaviour) opens a world from a JSON `TextAsset`, steps it in `LateUpdate`, `FixedUpdate` or on demand, raises `Stepped` and disposes everything with its object. `ColumnStepper(world).Schedule(dependsOn)` runs a frame on the job system. The package is `src/Sv.Columns` copied verbatim (`eng/columns-sync.sh`), and its EditMode tests assert the same pinned digest as .NET on every kernel, on jobs and through `ColumnHost`.
+Pin a commit of `main`: `v3.1.0` is proposed in the CHANGELOG but not tagged yet. Unity 7 (CoreCLR), no package dependencies. `ColumnHost` (a MonoBehaviour) opens a world from a JSON `TextAsset`, steps it in `LateUpdate`, `FixedUpdate` or on demand, raises `Stepped` and disposes everything with its object. `ColumnStepper(world).Schedule(dependsOn)` runs a frame on the job system. The package is `src/Sv.Columns` copied verbatim (`eng/columns-sync.sh`), and its EditMode tests assert the same pinned digest as .NET on every kernel, on jobs and through `ColumnHost`.
 
 ## 6. With tl (timelines)
 

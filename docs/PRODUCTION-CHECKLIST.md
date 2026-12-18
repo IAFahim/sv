@@ -9,7 +9,7 @@ For a first real-project test of sv v3 on .NET 10 or Unity 7. The previous engin
 | Engine (`Sv.Core`, `Sv.Host`, `Sv.Rules`) | 3.1.0 | `src/`, Unity copy `packages/com.sv.engine` |
 | Unity adapter (Burst jobs, `SvWorld`, ECS systems, authoring window) | 4.1.0 | `packages/com.sv.unity.v4` |
 | Contract | v3.0.0 + v3.0.1 (integer stats) + v3.1.0 (rule bricks) + v3.2.0 (stat layers, derived stats) | `contract/` |
-| Editors and runtimes | .NET 10; Unity 7000.0.0a16, Entities 7.0.0, Collections 7.0.0, Burst 2.0.0 | |
+| Editors and runtimes | .NET 10; the newest Unity 7 editor (CI: 7000.0.0b1), Entities 7.0.0, Collections 7.0.0, Burst 2.0.0 | |
 | tl | tl main, tl.unity `com.tl.unity` (plain host) | `tests/Sv.NorthStar3`, `packages/com.sv.unity.v4/Tests/Tl` |
 
 
@@ -106,6 +106,6 @@ Record a twin journal on the side you trust (`tests/Sv.NorthStar3/Rig.cs` `Journ
 - A same-frame lethal check is not available: a revive acts one frame late (Lego 13).
 - Masks and exclusive groups use 64 bits (Lego 7).
 - Uniformly random cross-entity load runs at about 18 ms per 1M records (D20). Games whose records come from timelines and Collect are inside the gate.
-- Unity: proven in the editor (EditMode, Burst, 1 and 11 workers, fresh clone and fresh project) and in built players with AOT Burst (`eng/player-smoke.sh`, 37 journals at 1 and 11 workers, every digest equal to .NET): Linux CoreCLR, and Windows CoreCLR and IL2CPP on 7000.0.0a22 (`windows-player` workflow on the self-hosted `unity-win` runner, issue 99). Every pull request also compiles the adapter, runs the EditMode suite and the Unity-side benchmark on a self-hosted runner with a licensed editor (`sv Unity` workflow, `docs/CI-RUNNER.md`; 7000.0.0a21 since 2026-11-25). Not covered: macOS, mobile and console players, and IL2CPP on Linux (the Linux editor ships no IL2CPP). tl in Unity runs on tl's plain host; the ECS/SubScene timeline path is not built.
-- Unity 7000.0.0a16 is an alpha editor (CoreCLR only, C# 9).
-- Unity 7000.0.0a22: 14 lego twin replays differ from the .NET host from frame 0 to 2 (29 of 140 adapter tests), though the same sv commit passes all 140 on 7000.0.0a21 and the v4 columns job passes on a22. Until issue 0534 is closed, check your game's twin journal on the editor you ship with before trusting a22.
+- Unity: proven in the editor (EditMode, Burst, 1 and 11 workers, fresh clone and fresh project) and in built players with AOT Burst (`eng/player-smoke.sh`, 37 journals at 1 and 11 workers, every digest equal to .NET): Linux CoreCLR, and Windows CoreCLR and IL2CPP on 7000.0.0a22 (`windows-player` workflow on the self-hosted `unity-win` runner, issue 99). Every pull request also compiles the adapter, runs the EditMode suite and the Unity-side benchmark on a self-hosted runner with a licensed editor (`sv Unity` workflow, `docs/CI-RUNNER.md`; the newest editor installed on the runner, 7000.0.0b1 on 2026-12-17). Not covered: macOS, mobile and console players, and IL2CPP on Linux (the Linux editor ships no IL2CPP). tl in Unity runs on tl's plain host; the ECS/SubScene timeline path is not built.
+- Unity 7 is a pre-release editor line (CoreCLR only, C# 9 in the engine).
+- From 7000.0.0a22 on, Unity compiles the engine against .NET 10, so its `Vector256` lane helpers run under Burst; issue 0534 (14 lego twin replays differing on a22) is closed, and the adapter's 141 EditMode tests and the columns job's 98 pass on 7000.0.0b1. Still check your game's twin journal on the editor you ship with.
