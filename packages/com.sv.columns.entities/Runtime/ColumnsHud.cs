@@ -105,6 +105,7 @@ namespace Sv.Columns.Entities
         where THud : unmanaged, IComponentData, IColumnsHud
     {
         EntityQuery huds;
+        EntityQuery shown;
         EntityQuery states;
         ComponentTypeHandle<THud> hudHandle;
         ComponentTypeHandle<ColumnsSlot> slotHandle;
@@ -121,11 +122,11 @@ namespace Sv.Columns.Entities
         public void OnCreate(ref SystemState state)
         {
             huds = new EntityQueryBuilder(Allocator.Temp).WithAllRW<THud>().WithAll<ColumnsSlot>().Build(ref state);
+            shown = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsHudShown>().WithAbsent<THud>().Build(ref state);
             states = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsState, ColumnsHudPackNames>().Build(ref state);
             hudHandle = state.GetComponentTypeHandle<THud>(false);
             slotHandle = state.GetComponentTypeHandle<ColumnsSlot>(true);
             state.RequireForUpdate(states);
-            state.RequireForUpdate(huds);
         }
 
         public void OnStartRunning(ref SystemState state)
@@ -149,6 +150,16 @@ namespace Sv.Columns.Entities
         [BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
+            if (!shown.IsEmptyIgnoreFilter)
+            {
+                state.EntityManager.AddComponent(shown, ComponentType.ReadWrite<THud>());
+            }
+
+            if (huds.IsEmptyIgnoreFilter)
+            {
+                return;
+            }
+
             ColumnsCells.Witness(ref Probe);
             states.CompleteDependency();
             huds.CompleteDependency();
@@ -206,6 +217,7 @@ namespace Sv.Columns.Entities
         where TRow : unmanaged, IBufferElementData, IColumnsHudRow
     {
         EntityQuery owners;
+        EntityQuery shown;
         EntityQuery states;
         BufferTypeHandle<TRow> rowsHandle;
         ComponentTypeHandle<ColumnsSlot> slotHandle;
@@ -222,11 +234,11 @@ namespace Sv.Columns.Entities
         public void OnCreate(ref SystemState state)
         {
             owners = new EntityQueryBuilder(Allocator.Temp).WithAllRW<TRow>().WithAll<ColumnsSlot>().Build(ref state);
+            shown = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsHudRowsShown>().WithAbsent<TRow>().Build(ref state);
             states = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsState, ColumnsHudPackNames>().Build(ref state);
             rowsHandle = state.GetBufferTypeHandle<TRow>(false);
             slotHandle = state.GetComponentTypeHandle<ColumnsSlot>(true);
             state.RequireForUpdate(states);
-            state.RequireForUpdate(owners);
         }
 
         public void OnStartRunning(ref SystemState state)
@@ -250,6 +262,16 @@ namespace Sv.Columns.Entities
         [BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
+            if (!shown.IsEmptyIgnoreFilter)
+            {
+                state.EntityManager.AddComponent(shown, ComponentType.ReadWrite<TRow>());
+            }
+
+            if (owners.IsEmptyIgnoreFilter)
+            {
+                return;
+            }
+
             ColumnsCells.Witness(ref Probe);
             states.CompleteDependency();
             owners.CompleteDependency();
