@@ -93,8 +93,22 @@ namespace Sv.Unity.Tests
             Assert.That(rig.Pack.Refused, Is.EqualTo(1));
 
             using var twin = PackWorld.Create(SvPackWorlds.OptionsOf(Config(default(PackWorldSource).Pack)));
-            var twinPlayer = twin.Spawn((int)Template.player);
-            var twinSniper = twin.Spawn((int)Template.sniper);
+            var entityOrder = new[] { player, sniper };
+            Array.Sort(entityOrder);
+            var twinPlayer = -1;
+            var twinSniper = -1;
+            foreach (var entity in entityOrder)
+            {
+                if (entity == player)
+                {
+                    twinPlayer = twin.Spawn((int)Template.player);
+                }
+                else
+                {
+                    twinSniper = twin.Spawn((int)Template.sniper);
+                }
+            }
+
             Assert.That(manager.GetComponentData<SvSlot>(player).Value, Is.EqualTo(twinPlayer));
             Assert.That(manager.GetComponentData<SvSlot>(sniper).Value, Is.EqualTo(twinSniper));
             twin.Step();
