@@ -41,6 +41,8 @@ namespace Sv.Columns.Entities.Samples.Arena
 
         public string Lane = "Health";
 
+        public string DeadEvent = "Dead";
+
         sealed class Baker : Baker<ArenaHealthAuthoring>
         {
             public override void Bake(ArenaHealthAuthoring authoring)
@@ -53,7 +55,7 @@ namespace Sv.Columns.Entities.Samples.Arena
 
                 DependsOn(authoring.World.Pack);
                 using var pack = PackJson.Read(authoring.World.Pack.text).Compile();
-                AddComponent(GetEntity(TransformUsageFlags.None), new ArenaHealth { Lane = pack.Lane(authoring.Lane) });
+                AddComponent(GetEntity(TransformUsageFlags.None), new ArenaHealth { Lane = pack.Lane(authoring.Lane), DeadEvent = pack.Event(authoring.DeadEvent) });
             }
         }
     }
