@@ -30,16 +30,24 @@ namespace Sv.Unity
 
     public static class SvEntities
     {
-        public static Entity Publish(EntityManager manager, ISvWorld world) => Publish(manager, world, SvClock.RenderFrame);
-
-        public static Entity Publish(EntityManager manager, ISvWorld world, SvClock clock)
+        public static Entity Publish(EntityManager manager, ISvWorld world)
         {
             RequireEmptyWorld(manager);
             var entity = manager.CreateEntity(typeof(SvWorldHandle), typeof(SvFrame));
             manager.SetComponentData(entity, new SvWorldHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(world)) });
+            return entity;
+        }
+
+        public static Entity Publish(EntityManager manager, ISvWorld world, SvClock clock)
+        {
+            var entity = Publish(manager, world);
             if (clock == SvClock.FixedStep)
             {
                 manager.AddComponent<SvFixedStep>(entity);
+            }
+            else if (clock == SvClock.RenderFrame)
+            {
+                manager.AddComponent<SvRenderFrame>(entity);
             }
 
             return entity;

@@ -437,5 +437,26 @@ namespace Sv.Unity.TlEntitiesTests
                 world.Dispose();
             }
         }
+
+        [Test]
+        public void An_explicit_render_frame_sv_world_keeps_its_clock_when_a_tl_library_is_published()
+        {
+            using var sv = PackWorld.Create(new HostOptions { Workers = 1, EntityCapacity = 1 << 12, RawCapacity = 1 << 12 });
+            using var library = TlLibrary.FromBytes(BakedLibrary());
+            using var world = new EcsWorld("sv-explicit-render-clock");
+            DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type>
+            {
+                typeof(SvTimelineClockSystem),
+                typeof(SvStepSystem),
+            });
+            var manager = world.EntityManager;
+            var handle = SvEntities.Publish(manager, sv, SvClock.RenderFrame);
+            library.Publish(manager);
+            world.GetExistingSystemManaged<InitializationSystemGroup>().Update();
+            Assert.That(SvEntities.ClockOf(manager, handle), Is.EqualTo(SvClock.RenderFrame));
+
+            world.GetExistingSystemManaged<SimulationSystemGroup>().Update();
+            Assert.That(sv.Frame, Is.EqualTo(1));
+        }
     }
 }

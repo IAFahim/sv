@@ -21,18 +21,19 @@ namespace Sv.Unity.Timelines
     [UpdateInGroup(typeof(InitializationSystemGroup))]
     public partial struct SvTimelineClockSystem : ISystem
     {
-        EntityQuery renderFrameWorlds;
+        EntityQuery automaticClockWorlds;
 
         [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
-            renderFrameWorlds = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldHandle>().WithAbsent<SvFixedStep>().Build(ref state);
-            state.RequireForUpdate(renderFrameWorlds);
+            automaticClockWorlds = new EntityQueryBuilder(Allocator.Temp)
+                .WithAll<SvWorldHandle>().WithAbsent<SvFixedStep, SvRenderFrame>().Build(ref state);
+            state.RequireForUpdate(automaticClockWorlds);
             state.RequireForUpdate<global::Tl.Unity.TimelineLibrary>();
         }
 
         [BurstCompile]
-        public void OnUpdate(ref SystemState state) => state.EntityManager.AddComponent<SvFixedStep>(renderFrameWorlds);
+        public void OnUpdate(ref SystemState state) => state.EntityManager.AddComponent<SvFixedStep>(automaticClockWorlds);
     }
 
     [BurstCompile]
