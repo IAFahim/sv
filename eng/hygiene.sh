@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -uo pipefail
+set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -11,26 +11,37 @@ report() {
   if [ -n "$hits" ]; then
     failed=1
     echo "FAIL $rule:"
-    printf '%s\n' "$hits" | head -20
+    head -20 <<< "$hits"
   else
     echo "ok   $rule"
   fi
 }
 
-sources=$(git ls-files -- '*.cs')
+scan() {
+  local rule=$1 pattern=$2 hits status
+  hits=$(git grep -nE -e "$pattern" -- '*.cs') || {
+    status=$?
+    if [ "$status" -ne 1 ]; then
+      echo "Cannot check $rule (git grep exited $status)" >&2
+      exit "$status"
+    fi
+  }
+  report "$rule" "$hits"
+}
 
-report "no comments in C# (AGENTS.md)" \
-  "$(printf '%s\n' "$sources" | xargs -r grep -nE '^\s*(//|/\*|\*/)|[;{}),]\s*(//|/\*)' 2>/dev/null)"
+scan "no comments in C# (AGENTS.md)" \
+  '^\s*(//|/\*|\*/)|[;{}),]\s*(//|/\*)'
 
-report "no fused multiply-add (AGENTS.md zero-FMA)" \
-  "$(printf '%s\n' "$sources" | xargs -r grep -nE 'FusedMultiplyAdd|MultiplyAddEstimate|\bFma\.|\bmath\.mad\(' 2>/dev/null)"
+scan "no fused multiply-add (AGENTS.md zero-FMA)" \
+  'FusedMultiplyAdd|MultiplyAddEstimate|\bFma\.|\bmath\.mad\('
 
-report "no ~ on a System.Runtime.Intrinsics vector (issues 0534, 0535: Burst turns it into all bits set)" \
-  "$(printf '%s\n' "$sources" | xargs -r grep -nE '~\s*\(?\s*Vector(64|128|256|512)?\s*[.<]' 2>/dev/null)"
+scan "no ~ on a System.Runtime.Intrinsics vector (issues 0534, 0535: Burst turns it into all bits set)" \
+  '~\s*\(?\s*Vector(64|128|256|512)?\s*[.<]'
 
 vendored="packages/com.sv.unity.v4/Tests/Tl/Generator/Tl.Gen.Plain.dll"
-report "no prebuilt binaries besides $vendored (eng/tl-plain-sync.sh)" \
-  "$(git ls-files | grep -iE '\.(dll|so|dylib|exe|nupkg|pdb|a)$' | grep -vxF "$vendored")"
+binaries=$(git ls-files -- ':(icase)*.dll' ':(icase)*.so' ':(icase)*.dylib' \
+  ':(icase)*.exe' ':(icase)*.nupkg' ':(icase)*.pdb' ':(icase)*.a' ":(exclude,literal)$vendored")
+report "no prebuilt binaries besides $vendored (eng/tl-plain-sync.sh)" "$binaries"
 
 if [ $failed -ne 0 ]; then
   echo "hygiene: FAILED"

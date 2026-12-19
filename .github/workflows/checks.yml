@@ -16,7 +16,9 @@ jobs:
 
       - name: No comments, no FMA, no vector complement, no stray binaries
         shell: bash
-        run: bash eng/hygiene.sh
+        run: |
+          bash eng/hygiene-test.sh
+          bash eng/hygiene.sh
 
       - name: Unity package mirrors match their sources
         shell: bash
