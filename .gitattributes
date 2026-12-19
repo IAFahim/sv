@@ -8,3 +8,7 @@ packs/**/*.scenario.json text eol=lf
 tests/Sv.NorthStar3/Glue.g.cs text eol=lf
 tests/Sv.Kernels.NorthStar3/pack/*.sv.json text eol=lf
 samples/Sv.Hello/expected.txt text eol=lf
+samples/**/*.sv.json text eol=lf
+samples/**/*.scenario.json text eol=lf
+samples/*/pack.json text eol=lf
+samples/*/expected.txt text eol=lf
