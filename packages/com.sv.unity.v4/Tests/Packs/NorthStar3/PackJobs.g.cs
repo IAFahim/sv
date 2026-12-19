@@ -4,6 +4,8 @@ using Unity.Burst;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
 
+[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Unity.SvPackWorldSystem<global::Sv.Kernels.NorthStar3.PackWorldSource>))]
+
 namespace Sv.Kernels.NorthStar3
 {
     [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
@@ -187,5 +189,31 @@ namespace Sv.Kernels.NorthStar3
     public static class PackWorld
     {
         public static SvWorld<HostKernels> Create(HostOptions options) => new SvWorld<HostKernels>(PackData.Create(), options, new PackJobs());
+    }
+
+    public struct PackWorldSource : ISvPackSource
+    {
+        public string Pack => "Sv.Kernels.NorthStar3";
+
+        public string Templates => "player, worked_example_player, sniper, rifleman, hand, shield, poison_status, rifle_status, warded_player";
+
+        public int Template(string name)
+        {
+            switch (name)
+            {
+                case "player": return 0;
+                case "worked_example_player": return 1;
+                case "sniper": return 2;
+                case "rifleman": return 3;
+                case "hand": return 4;
+                case "shield": return 5;
+                case "poison_status": return 6;
+                case "rifle_status": return 7;
+                case "warded_player": return 8;
+                default: return -1;
+            }
+        }
+
+        public ISvWorld Create(HostOptions options) => PackWorld.Create(options);
     }
 }

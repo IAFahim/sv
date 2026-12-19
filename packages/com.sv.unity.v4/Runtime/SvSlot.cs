@@ -22,6 +22,7 @@ namespace Sv.Unity
 
     public struct SvWorldConfig : IComponentData
     {
+        public FixedString128Bytes Pack;
         public int Capacity;
         public int Workers;
         public int Parts;
@@ -55,7 +56,12 @@ namespace Sv.Unity
         public static void Unpublish(EntityManager manager, Entity handleEntity)
         {
             var handle = manager.GetComponentData<SvWorldHandle>(handleEntity);
-            if (handle.Value != IntPtr.Zero)
+            if (manager.HasComponent<SvWorldOwned>(handleEntity))
+            {
+                SvPackWorlds.Release(manager.GetComponentData<SvWorldOwned>(handleEntity).Value);
+                manager.RemoveComponent<SvWorldOwned>(handleEntity);
+            }
+            else if (handle.Value != IntPtr.Zero)
             {
                 GCHandle.FromIntPtr(handle.Value).Free();
             }
@@ -101,7 +107,7 @@ namespace Sv.Unity
             var entities = handles.ToEntityArray(Allocator.Temp);
             for (var at = 0; at < entities.Length; at++)
             {
-                if (!manager.Exists(entities[at]) || !manager.HasComponent<SvWorldHandle>(entities[at]))
+                if (!manager.Exists(entities[at]) || !manager.HasComponent<SvWorldHandle>(entities[at]) || manager.HasComponent<SvWorldOwned>(entities[at]))
                 {
                     continue;
                 }
@@ -133,14 +139,31 @@ namespace Sv.Unity
 
         public void OnUpdate(ref SystemState state)
         {
-            var world = SvEntities.WorldOf(handles.GetSingleton<SvWorldHandle>());
+            var manager = state.EntityManager;
+            var entity = handles.GetSingletonEntity();
+            var world = SvEntities.WorldOf(manager.GetComponentData<SvWorldHandle>(entity));
+            var publishes = manager.HasComponent<SvFrame>(entity);
+            if (publishes)
+            {
+                manager.CompleteDependencyBeforeRW<SvFrame>();
+            }
+
             if (world == null || world.IsDisposed)
             {
+                if (publishes)
+                {
+                    manager.SetComponentData(entity, default(SvFrame));
+                }
+
                 return;
             }
 
-            SvHandles.KillReleased(state.EntityManager, released, world);
+            SvHandles.KillReleased(manager, released, world);
             world.Step();
+            if (publishes)
+            {
+                manager.SetComponentData(entity, world.View());
+            }
         }
 
         public void OnDestroy(ref SystemState state) => SvHandles.FreeAll(state.EntityManager, all);

@@ -4,6 +4,8 @@ using Unity.Burst;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
 
+[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Unity.SvPackWorldSystem<global::Hello.Sv.PackWorldSource>))]
+
 namespace Hello.Sv
 {
     [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
@@ -187,5 +189,26 @@ namespace Hello.Sv
     public static class PackWorld
     {
         public static SvWorld<HostKernels> Create(HostOptions options) => new SvWorld<HostKernels>(PackData.Create(), options, new PackJobs());
+    }
+
+    public struct PackWorldSource : ISvPackSource
+    {
+        public string Pack => "Hello.Sv";
+
+        public string Templates => "hero, knight, goblin, dragon";
+
+        public int Template(string name)
+        {
+            switch (name)
+            {
+                case "hero": return 0;
+                case "knight": return 1;
+                case "goblin": return 2;
+                case "dragon": return 3;
+                default: return -1;
+            }
+        }
+
+        public ISvWorld Create(HostOptions options) => PackWorld.Create(options);
     }
 }
