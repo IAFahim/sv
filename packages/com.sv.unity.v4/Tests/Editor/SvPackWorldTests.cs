@@ -184,5 +184,159 @@ namespace Sv.Unity.Tests
                 Assert.That(published.LastDigest, Is.EqualTo(sv.LastDigest), "the published digest lags the sv world");
             }
         }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DuplicateAuthoredConfigsDoNotCreateAWorldUntilOnlyOneRemains(bool differentPacks)
+        {
+            using var ecs = new EcsWorld("sv duplicate authored configs");
+            var manager = ecs.EntityManager;
+            var referenceSystem = ecs.GetOrCreateSystem<SvPackWorldSystem<PackWorldSource>>();
+            var legoSystem = ecs.GetOrCreateSystem<SvPackWorldSystem<global::Sv.Kernels.Lego.PackWorldSource>>();
+            var releaseSystem = ecs.GetOrCreateSystem<SvWorldReleaseSystem>();
+            var referencePack = default(PackWorldSource).Pack;
+            var legoPack = default(global::Sv.Kernels.Lego.PackWorldSource).Pack;
+            var reference = manager.CreateEntity(typeof(SvWorldConfig));
+            var duplicate = manager.CreateEntity(typeof(SvWorldConfig), typeof(SvFixedStep));
+            manager.SetComponentData(reference, Config(referencePack));
+            manager.SetComponentData(duplicate, Config(differentPacks ? legoPack : referencePack));
+            var unit = Spawning(manager, "player");
+            LogAssert.Expect(LogType.Error, new Regex("More than one authored sv world.*Keep one"));
+
+            for (var frame = 0; frame < 2; frame++)
+            {
+                releaseSystem.Update(ecs.Unmanaged);
+                legoSystem.Update(ecs.Unmanaged);
+                referenceSystem.Update(ecs.Unmanaged);
+            }
+
+            Assert.That(SvWorlds.Count, Is.Zero);
+            Assert.That(manager.HasComponent<SvTemplate>(unit), Is.True);
+            Assert.That(manager.HasComponent<SvSlot>(unit), Is.False);
+
+            manager.DestroyEntity(duplicate);
+            releaseSystem.Update(ecs.Unmanaged);
+            referenceSystem.Update(ecs.Unmanaged);
+            Assert.That(SvWorlds.Count, Is.EqualTo(1));
+            Assert.That(manager.HasComponent<SvWorldHandle>(reference), Is.True);
+            Assert.That(manager.HasComponent<SvSlot>(unit), Is.True);
+        }
+
+        [Test]
+        public void UnloadingTheConfigClearsBindingsAndSurvivingUnitsSpawnAgain()
+        {
+            using var rig = new Rig();
+            var manager = rig.Manager;
+            var oldConfig = manager.CreateEntity(typeof(SvWorldConfig));
+            manager.SetComponentData(oldConfig, Config(default(PackWorldSource).Pack));
+            var survivor = Spawning(manager, "player");
+            var removed = Spawning(manager, "sniper");
+            rig.Frame();
+            var firstWorld = rig.World(oldConfig);
+
+            manager.DestroyEntity(removed);
+            manager.DestroyEntity(oldConfig);
+            rig.Frame();
+            Assert.That(firstWorld!.IsDisposed, Is.True);
+            Assert.That(manager.Exists(removed), Is.False);
+            Assert.That(manager.HasComponent<SvSlot>(survivor), Is.False);
+            Assert.That(manager.HasComponent<SvSlotCleanup>(survivor), Is.False);
+            Assert.That(manager.HasComponent<SvTemplate>(survivor), Is.True);
+
+            var replacementConfig = manager.CreateEntity(typeof(SvWorldConfig));
+            manager.SetComponentData(replacementConfig, Config(default(PackWorldSource).Pack));
+            rig.Frame();
+            Assert.That(rig.World(replacementConfig), Is.Not.Null);
+            Assert.That(manager.HasComponent<SvSlot>(survivor), Is.True);
+            Assert.That(manager.HasComponent<SvSlotCleanup>(survivor), Is.True);
+            Assert.That(rig.Pack.Spawned, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void AWorldPublishedFromCodePreventsAnAuthoredSecondWorld()
+        {
+            using var rig = new Rig();
+            using var manual = PackWorld.Create(SvPackWorlds.OptionsOf(Config(default(PackWorldSource).Pack)));
+            var manualHandle = SvEntities.Publish(rig.Manager, manual);
+            var config = rig.Manager.CreateEntity(typeof(SvWorldConfig));
+            rig.Manager.SetComponentData(config, Config(default(PackWorldSource).Pack));
+            LogAssert.Expect(LogType.Error, new Regex("More than one authored sv world.*Keep one"));
+
+            rig.Frame();
+            Assert.That(SvWorlds.Count, Is.EqualTo(1));
+            Assert.That(rig.World(config), Is.Null);
+            Assert.That(rig.World(manualHandle), Is.SameAs(manual));
+            SvEntities.Unpublish(rig.Manager, manualHandle);
+
+            rig.Frame();
+            Assert.That(rig.World(config), Is.Not.Null);
+        }
+
+        [Test]
+        public void AUnitWaitsForItsAssignedPackEvenWhenBothPacksHaveTheTemplate()
+        {
+            using var rig = new Rig();
+            var manager = rig.Manager;
+            var legoPack = default(global::Sv.Kernels.Lego.PackWorldSource).Pack;
+            var reference = manager.CreateEntity(typeof(SvWorldConfig));
+            manager.SetComponentData(reference, Config(default(PackWorldSource).Pack));
+            var unit = Spawning(manager, "sniper");
+            manager.SetComponentData(unit, new SvTemplate { Name = new FixedString64Bytes("sniper"), Pack = new FixedString128Bytes(legoPack) });
+
+            rig.Frame();
+            Assert.That(manager.HasComponent<SvSlot>(unit), Is.False);
+            Assert.That(manager.HasComponent<SvTemplate>(unit), Is.True);
+
+            manager.DestroyEntity(reference);
+            rig.Frame();
+            var lego = manager.CreateEntity(typeof(SvWorldConfig));
+            manager.SetComponentData(lego, Config(legoPack));
+            var legoSystem = rig.Ecs.GetOrCreateSystem<SvPackWorldSystem<global::Sv.Kernels.Lego.PackWorldSource>>();
+            legoSystem.Update(rig.Ecs.Unmanaged);
+            Assert.That(rig.World(lego), Is.Not.Null);
+            Assert.That(manager.HasComponent<SvSlot>(unit), Is.True);
+        }
+
+        [Test]
+        public void SeparateEcsWorldsKeepTheirOwnSvWorldsAndSlots()
+        {
+            using var first = new Rig();
+            using var second = new Rig();
+            var config = Config(default(PackWorldSource).Pack);
+            var firstConfig = first.Manager.CreateEntity(typeof(SvWorldConfig));
+            var secondConfig = second.Manager.CreateEntity(typeof(SvWorldConfig));
+            first.Manager.SetComponentData(firstConfig, config);
+            second.Manager.SetComponentData(secondConfig, config);
+            Spawning(first.Manager, "sniper");
+            var survivor = Spawning(second.Manager, "player");
+            first.Frame();
+            second.Frame();
+            var firstWorld = first.World(firstConfig);
+            var secondWorld = second.World(secondConfig);
+            Assert.That(firstWorld, Is.Not.SameAs(secondWorld));
+            Assert.That(SvWorlds.Count, Is.EqualTo(2));
+
+            first.Dispose();
+            Assert.That(firstWorld!.IsDisposed, Is.True);
+            Assert.That(secondWorld!.IsDisposed, Is.False);
+            second.Frame();
+            Assert.That(second.Manager.HasComponent<SvSlot>(survivor), Is.True);
+            Assert.That(SvWorlds.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ExplicitPublicationRejectsASecondClockInTheSameEcsWorld()
+        {
+            using var rig = new Rig();
+            var options = SvPackWorlds.OptionsOf(Config(default(PackWorldSource).Pack));
+            using var fixedStep = PackWorld.Create(options);
+            using var renderFrame = PackWorld.Create(options);
+            var handle = SvEntities.Publish(rig.Manager, fixedStep, SvClock.FixedStep);
+
+            Assert.Throws<InvalidOperationException>(() => SvEntities.Publish(rig.Manager, renderFrame, SvClock.RenderFrame));
+            Assert.That(rig.World(handle), Is.SameAs(fixedStep));
+            SvEntities.Unpublish(rig.Manager, handle);
+            Assert.That(fixedStep.IsDisposed, Is.False);
+        }
     }
 }

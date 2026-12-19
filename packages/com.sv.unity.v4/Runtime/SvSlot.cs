@@ -34,6 +34,7 @@ namespace Sv.Unity
 
         public static Entity Publish(EntityManager manager, ISvWorld world, SvClock clock)
         {
+            RequireEmptyWorld(manager);
             var entity = manager.CreateEntity(typeof(SvWorldHandle), typeof(SvFrame));
             manager.SetComponentData(entity, new SvWorldHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(world)) });
             if (clock == SvClock.FixedStep)
@@ -46,6 +47,7 @@ namespace Sv.Unity
 
         public static Entity Publish(EntityManager manager, ISvWorld world, Entity config)
         {
+            RequireEmptyWorld(manager);
             manager.AddComponentData(config, new SvWorldHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(world)) });
             manager.AddComponent<SvFrame>(config);
             return config;
@@ -56,8 +58,10 @@ namespace Sv.Unity
         public static void Unpublish(EntityManager manager, Entity handleEntity)
         {
             var handle = manager.GetComponentData<SvWorldHandle>(handleEntity);
+            manager.CompleteDependencyBeforeRW<SvFrame>();
             if (manager.HasComponent<SvWorldOwned>(handleEntity))
             {
+                SvHandles.ClearBindings(manager);
                 SvPackWorlds.Release(manager.GetComponentData<SvWorldOwned>(handleEntity).Value);
                 manager.RemoveComponent<SvWorldOwned>(handleEntity);
             }
@@ -74,17 +78,39 @@ namespace Sv.Unity
 
         public static int Attach(EntityManager manager, Entity entity, ISvWorld world, int template)
         {
+            manager.CompleteDependencyBeforeRW<SvFrame>();
+            return AttachAfterFrameDependency(manager, entity, world, template);
+        }
+
+        internal static int AttachAfterFrameDependency(EntityManager manager, Entity entity, ISvWorld world, int template)
+        {
             var slot = world.Spawn(template);
             manager.AddComponentData(entity, new SvSlot { Value = slot });
             manager.AddComponentData(entity, new SvSlotCleanup { Value = slot });
             return slot;
+        }
+
+        static void RequireEmptyWorld(EntityManager manager)
+        {
+            using var occupied = SvPackWorlds.OccupiedQuery().Build(manager);
+            if (!occupied.IsEmptyIgnoreFilter)
+            {
+                throw new InvalidOperationException("sv: this ECS world already has an sv world. Keep one sv world per ECS world.");
+            }
         }
     }
 
     public static class SvHandles
     {
         public static EntityQuery ReleasedQuery(ref SystemState state) =>
-            new EntityQueryBuilder(Allocator.Temp).WithAll<SvSlotCleanup>().WithAbsent<SvSlot>().Build(ref state);
+            new EntityQueryBuilder(Allocator.Temp).WithAll<SvSlotCleanup>().WithAbsent<SvSlot>().WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(ref state);
+
+        internal static void ClearBindings(EntityManager manager)
+        {
+            using var bindings = new EntityQueryBuilder(Allocator.Temp).WithAll<SvSlotCleanup>().WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(manager);
+            manager.RemoveComponent<SvSlot>(bindings);
+            manager.RemoveComponent<SvSlotCleanup>(bindings);
+        }
 
         public static void KillReleased(EntityManager manager, EntityQuery released, ISvWorld world)
         {

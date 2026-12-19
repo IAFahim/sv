@@ -20,6 +20,7 @@ namespace Sv.Unity
     public struct SvTemplate : IComponentData
     {
         public FixedString64Bytes Name;
+        public FixedString128Bytes Pack;
     }
 
     public struct SvWorldOwned : ICleanupComponentData
@@ -50,14 +51,54 @@ namespace Sv.Unity
 
         public static HostOptions OptionsOf(in SvWorldConfig config) =>
             new HostOptions { EntityCapacity = config.Capacity, Workers = config.Workers, Parts = config.Parts };
+
+        internal static EntityQueryBuilder OccupiedQuery() =>
+            new EntityQueryBuilder(Allocator.Temp).WithAny<SvWorldHandle, SvWorldOwned>().WithOptions(EntityQueryOptions.IncludeDisabledEntities);
+
+        internal static Entity SelectConfig(EntityManager manager, EntityQuery configs, out bool duplicates)
+        {
+            duplicates = false;
+            var count = configs.CalculateEntityCount();
+            if (count == 0)
+            {
+                return Entity.Null;
+            }
+
+            if (count == 1)
+            {
+                var config = configs.GetSingletonEntity();
+                return manager.GetComponentData<SvWorldConfig>(config).Pack.IsEmpty ? Entity.Null : config;
+            }
+
+            var selected = Entity.Null;
+            var candidates = configs.ToEntityArray(Allocator.Temp);
+            foreach (var config in candidates)
+            {
+                if (manager.GetComponentData<SvWorldConfig>(config).Pack.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (selected != Entity.Null)
+                {
+                    duplicates = true;
+                    return Entity.Null;
+                }
+
+                selected = config;
+            }
+
+            return selected;
+        }
     }
 
     [UpdateInGroup(typeof(InitializationSystemGroup), OrderLast = true)]
+    [UpdateAfter(typeof(SvWorldReleaseSystem))]
     public partial struct SvPackWorldSystem<TSource> : ISystem
         where TSource : struct, ISvPackSource
     {
-        EntityQuery waiting;
-        EntityQuery running;
+        EntityQuery configs;
+        EntityQuery occupied;
         EntityQuery pending;
         FixedString128Bytes pack;
 
@@ -70,62 +111,49 @@ namespace Sv.Unity
         public void OnCreate(ref SystemState state)
         {
             pack = new FixedString128Bytes(default(TSource).Pack);
-            waiting = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldConfig>().WithAbsent<SvWorldHandle>().Build(ref state);
-            running = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldConfig, SvWorldHandle, SvWorldOwned>().Build(ref state);
+            configs = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldConfig>().Build(ref state);
+            occupied = SvPackWorlds.OccupiedQuery().Build(ref state);
             pending = new EntityQueryBuilder(Allocator.Temp).WithAll<SvTemplate>().WithAbsent<SvSlot>().Build(ref state);
-            state.RequireForUpdate<SvWorldConfig>();
+            state.RequireForUpdate(configs);
         }
 
         public void OnUpdate(ref SystemState state)
         {
             var manager = state.EntityManager;
-            CreateWaitingWorlds(manager);
-            if (pending.IsEmptyIgnoreFilter)
+            var configEntity = SvPackWorlds.SelectConfig(manager, configs, out _);
+            if (configEntity == Entity.Null)
             {
                 return;
             }
 
-            var world = RunningWorld(manager);
-            if (world != null)
+            var config = manager.GetComponentData<SvWorldConfig>(configEntity);
+            if (config.Pack != pack)
+            {
+                return;
+            }
+
+            if (!manager.HasComponent<SvWorldHandle>(configEntity))
+            {
+                if (!occupied.IsEmptyIgnoreFilter)
+                {
+                    return;
+                }
+
+                SvHandles.ClearBindings(manager);
+                SvPackWorlds.Own(manager, default(TSource).Create(SvPackWorlds.OptionsOf(config)), configEntity);
+                Created++;
+            }
+
+            if (pending.IsEmptyIgnoreFilter || !manager.HasComponent<SvWorldOwned>(configEntity))
+            {
+                return;
+            }
+
+            var world = SvEntities.WorldOf(manager.GetComponentData<SvWorldHandle>(configEntity));
+            if (world != null && !world.IsDisposed)
             {
                 SpawnPending(manager, world);
             }
-        }
-
-        void CreateWaitingWorlds(EntityManager manager)
-        {
-            if (waiting.IsEmptyIgnoreFilter)
-            {
-                return;
-            }
-
-            var configs = waiting.ToEntityArray(Allocator.Temp);
-            for (var at = 0; at < configs.Length; at++)
-            {
-                var config = manager.GetComponentData<SvWorldConfig>(configs[at]);
-                if (config.Pack != pack)
-                {
-                    continue;
-                }
-
-                SvPackWorlds.Own(manager, default(TSource).Create(SvPackWorlds.OptionsOf(config)), configs[at]);
-                Created++;
-            }
-        }
-
-        ISvWorld? RunningWorld(EntityManager manager)
-        {
-            var configs = running.ToEntityArray(Allocator.Temp);
-            for (var at = 0; at < configs.Length; at++)
-            {
-                if (manager.GetComponentData<SvWorldConfig>(configs[at]).Pack == pack)
-                {
-                    var world = SvEntities.WorldOf(manager.GetComponentData<SvWorldHandle>(configs[at]));
-                    return world == null || world.IsDisposed ? null : world;
-                }
-            }
-
-            return null;
         }
 
         void SpawnPending(EntityManager manager, ISvWorld world)
@@ -133,9 +161,16 @@ namespace Sv.Unity
             var source = default(TSource);
             var entities = pending.ToEntityArray(Allocator.Temp);
             entities.Sort();
+            var frameReadersCompleted = false;
             for (var at = 0; at < entities.Length; at++)
             {
-                var name = manager.GetComponentData<SvTemplate>(entities[at]).Name.ToString();
+                var binding = manager.GetComponentData<SvTemplate>(entities[at]);
+                if (!binding.Pack.IsEmpty && binding.Pack != pack)
+                {
+                    continue;
+                }
+
+                var name = binding.Name.ToString();
                 var template = source.Template(name);
                 if (template < 0)
                 {
@@ -145,43 +180,76 @@ namespace Sv.Unity
                     continue;
                 }
 
-                SvEntities.Attach(manager, entities[at], world, template);
+                if (!frameReadersCompleted)
+                {
+                    manager.CompleteDependencyBeforeRW<SvFrame>();
+                    frameReadersCompleted = true;
+                }
+
+                SvEntities.AttachAfterFrameDependency(manager, entities[at], world, template);
                 Spawned++;
             }
         }
     }
 
     [UpdateInGroup(typeof(InitializationSystemGroup), OrderLast = true)]
-    public partial struct SvWorldReleaseSystem : ISystem
+    public partial struct SvWorldReleaseSystem : ISystem, ISystemStartStop
     {
         EntityQuery orphans;
         EntityQuery owned;
-        EntityQuery handles;
-        EntityQuery released;
+        EntityQuery configs;
+        EntityQuery occupied;
+        bool reportedConflict;
 
         public long Released;
 
         public void OnCreate(ref SystemState state)
         {
-            orphans = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldOwned>().WithAbsent<SvWorldConfig>().Build(ref state);
-            owned = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldOwned>().Build(ref state);
-            handles = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldHandle>().Build(ref state);
-            released = SvHandles.ReleasedQuery(ref state);
-            state.RequireForUpdate(orphans);
+            orphans = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldOwned>().WithAbsent<SvWorldConfig>().WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(ref state);
+            owned = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldOwned>().WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(ref state);
+            configs = new EntityQueryBuilder(Allocator.Temp).WithAll<SvWorldConfig>().Build(ref state);
+            occupied = SvPackWorlds.OccupiedQuery().Build(ref state);
+            state.RequireForUpdate(new EntityQueryBuilder(Allocator.Temp).WithAny<SvWorldConfig, SvWorldOwned>().WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(ref state));
         }
+
+        public void OnStartRunning(ref SystemState state)
+        {
+        }
+
+        public void OnStopRunning(ref SystemState state) => reportedConflict = false;
 
         public void OnUpdate(ref SystemState state)
         {
             var manager = state.EntityManager;
-            ReleaseAll(manager, orphans);
-            manager.RemoveComponent<SvWorldOwned>(orphans);
-            if (handles.IsEmptyIgnoreFilter)
+            if (!orphans.IsEmptyIgnoreFilter)
             {
-                manager.RemoveComponent<SvSlotCleanup>(released);
+                manager.CompleteDependencyBeforeRW<SvFrame>();
+                SvHandles.ClearBindings(manager);
+                ReleaseAll(manager, orphans);
+                manager.RemoveComponent<SvFrame>(orphans);
+                manager.RemoveComponent<SvWorldHandle>(orphans);
+                manager.RemoveComponent<SvWorldOwned>(orphans);
             }
+
+            var config = SvPackWorlds.SelectConfig(manager, configs, out var duplicates);
+            var conflict = duplicates || (config != Entity.Null && !manager.HasComponent<SvWorldHandle>(config) && !occupied.IsEmptyIgnoreFilter);
+            if (conflict && !reportedConflict)
+            {
+                UnityEngine.Debug.LogError("More than one authored sv world, or an authored world and a world published from code, is configured in this ECS world. Keep one sv world per ECS world.");
+            }
+
+            reportedConflict = conflict;
         }
 
-        public void OnDestroy(ref SystemState state) => ReleaseAll(state.EntityManager, owned);
+        public void OnDestroy(ref SystemState state)
+        {
+            if (!owned.IsEmptyIgnoreFilter)
+            {
+                var manager = state.EntityManager;
+                manager.CompleteDependencyBeforeRW<SvFrame>();
+                ReleaseAll(manager, owned);
+            }
+        }
 
         void ReleaseAll(EntityManager manager, EntityQuery query)
         {
