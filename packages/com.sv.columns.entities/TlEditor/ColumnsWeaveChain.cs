@@ -479,7 +479,7 @@ namespace Sv.Columns.Entities.Timelines
                 EditorGUILayout.LabelField("Chain " + request.Field + " to sv", EditorStyles.boldLabel);
                 if (packs.Count == 0)
                 {
-                    EditorGUILayout.HelpBox("No sv pack in the open scenes. Open a scene with a ColumnsWorldAuthoring that has a pack, then chain again.", MessageType.Info);
+                    EditorGUILayout.HelpBox("No sv pack in the open scenes. Chain writes to the pack JSON of a ColumnsWorldAuthoring (an sv v4 columns world): open a scene that has one, then chain again. An sv v3 world (SvWorldAuthoring, or one a script creates) has no weave params in Unity yet.", MessageType.Info);
                     return;
                 }
 
