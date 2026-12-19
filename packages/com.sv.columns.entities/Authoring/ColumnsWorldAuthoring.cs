@@ -1,3 +1,5 @@
+using System.Text;
+using Unity.Collections;
 using Unity.Entities;
 using UnityEngine;
 
@@ -23,7 +25,7 @@ namespace Sv.Columns.Entities
         [Range(0, ColumnWorld.HistoryLimit)]
         public int History;
 
-        [Tooltip("Step in FixedStepSimulationSystemGroup, once per fixed tick, after tl.unity's timelines. Off: once per rendered frame.")]
+        [Tooltip("Step in FixedStepSimulationSystemGroup, once per fixed tick, after tl.unity's timelines. Off: once per rendered frame. The pack's timeline cards, outbox and starts run on the fixed step only; a render-frame world whose pack starts timelines logs one warning.")]
         public bool FixedStep;
 
         sealed class Baker : Baker<ColumnsWorldAuthoring>
@@ -37,13 +39,29 @@ namespace Sv.Columns.Entities
                 }
 
                 var json = authoring.Pack.text;
-                using (PackJson.Read(json).Compile())
+                var source = PackJson.Read(json);
+                using var compiled = source.Compile();
+                var starts = source.Timelines.Starts;
+                for (var i = 0; i < starts.Count; i++)
                 {
+                    if (Encoding.UTF8.GetByteCount(starts[i].Timeline) > FixedString64Bytes.UTF8MaxLengthInBytes)
+                    {
+                        throw new System.ArgumentException("ColumnsWorldAuthoring on " + authoring.name + ": the pack starts timeline '" + starts[i].Timeline + "', a name longer than " + FixedString64Bytes.UTF8MaxLengthInBytes + " bytes; rename the timeline");
+                    }
                 }
 
                 var blob = ColumnsPacks.Create(json);
                 AddBlobAsset(ref blob, out _);
                 var entity = GetEntity(TransformUsageFlags.None);
+                if (starts.Count > 0)
+                {
+                    var rules = AddBuffer<ColumnsTimelineStart>(entity);
+                    for (var i = 0; i < starts.Count; i++)
+                    {
+                        rules.Add(new ColumnsTimelineStart { Event = compiled.Event(starts[i].Event), Timeline = new FixedString64Bytes(starts[i].Timeline) });
+                    }
+                }
+
                 if (authoring.FixedStep)
                 {
                     AddComponent<ColumnsFixedStep>(entity);

@@ -152,6 +152,31 @@ namespace Sv.Columns.Entities
     {
         public int Event;
         public ushort Timeline;
+        public bool FromAuthoredStart;
+    }
+
+    [InternalBufferCapacity(4)]
+    public struct ColumnsTimelineStart : IBufferElementData
+    {
+        public int Event;
+        public FixedString64Bytes Timeline;
+        public ushort Resolved;
+        public bool Ambiguous;
+    }
+
+    public interface IColumnsHudRequest : IComponentData
+    {
+        ulong Family { get; }
+    }
+
+    public struct ColumnsHudShown : IColumnsHudRequest
+    {
+        public ulong Family { get; set; }
+    }
+
+    public struct ColumnsHudRowsShown : IColumnsHudRequest
+    {
+        public ulong Family { get; set; }
     }
 
     public struct ColumnsTimelineHeld : IComponentData

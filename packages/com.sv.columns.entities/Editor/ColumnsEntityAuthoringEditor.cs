@@ -26,6 +26,8 @@ namespace Sv.Columns.Entities
             }
 
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(ColumnsEntityAuthoring.Lanes)), true);
+            EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(ColumnsEntityAuthoring.Hud)));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(ColumnsEntityAuthoring.HudRows)));
             serializedObject.ApplyModifiedProperties();
             if (Extra != null && target is ColumnsEntityAuthoring authoring)
             {

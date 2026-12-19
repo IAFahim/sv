@@ -144,6 +144,28 @@ public sealed class TlGlueTests
     }
 
     [Fact]
+    public void GeneratedHudSchemaIncludesFormulasAndRowsEvenWhenTheLanesMatch()
+    {
+        var json = File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json"));
+        var original = PackJson.Read(json);
+        var changed = PackJson.Read(json);
+        var hud = changed.Timelines.Hud;
+        var percent = hud.Percent[0];
+        var originalSchema = HudSpec.SchemaOf(original);
+        Assert.Equal(originalSchema, HudSpec.SchemaOf(changed));
+
+        hud.Percent[0] = new HudPercent(percent.Lane, "Shield");
+        var changedFormula = HudSpec.SchemaOf(changed);
+        Assert.NotEqual(originalSchema, changedFormula);
+        Assert.Contains("ColumnsHudSchemaAttribute(\"" + changedFormula + "\"", ColumnsGlue.EmitEntities(changed, "Game"));
+
+        hud.Percent[0] = percent;
+        var row = hud.Rows[0];
+        hud.Rows[0] = new HudRows(row.Name, "HandSlot");
+        Assert.NotEqual(originalSchema, HudSpec.SchemaOf(changed));
+    }
+
+    [Fact]
     public void A_percent_of_a_lane_the_hud_does_not_list_reads_it_without_a_field()
     {
         var pack = PackJson.Read(WithTimelines("{ \"hud\": { \"percent\": [[\"Shield\", \"MaxHealth\"]] } }"));
