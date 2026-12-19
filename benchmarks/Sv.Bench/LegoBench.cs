@@ -44,6 +44,7 @@ namespace SvV3Bench
         public int Random;
         public int ActiveEvery = 1;
         public int Rotate = 1;
+        public ulong Pin;
     }
 
     internal sealed unsafe class LegoWorld : IDisposable
@@ -262,15 +263,17 @@ namespace SvV3Bench
     {
         public static readonly LegoShape[] Shapes =
         {
-            new LegoShape { Name = "a", Random = 100_000, ActiveEvery = 10 },
-            new LegoShape { Name = "b", Ticks = 1_000_000 },
-            new LegoShape { Name = "c", Ticks = 1_000_000, Random = 1_000_000 },
-            new LegoShape { Name = "d", Ticks = 1_000_000, Timeline = 500_000, Random = 1_500_000 },
-            new LegoShape { Name = "r", Random = 1_000_000 },
+            new LegoShape { Name = "a", Random = 100_000, ActiveEvery = 10, Pin = 0xDAF3A1D9BD73BA10ul },
+            new LegoShape { Name = "b", Ticks = 1_000_000, Pin = 0x6E7618BF0900D3F8ul },
+            new LegoShape { Name = "c", Ticks = 1_000_000, Random = 1_000_000, Pin = 0xD3C714D46555B7CEul },
+            new LegoShape { Name = "d", Ticks = 1_000_000, Timeline = 500_000, Random = 1_500_000, Pin = 0x7413F619472566C4ul },
+            new LegoShape { Name = "r", Random = 1_000_000, Pin = 0x9CFD52083A9DA3FBul },
             new LegoShape { Name = "c-rotate", Ticks = 1_000_000, Random = 1_000_000, Rotate = 2 },
         };
 
         static readonly string[] Phases = { "send", "seal", "log", "stats", "collect", "decide", "commit", "events", "digest", "end", "total" };
+
+        public const int PinnedFrames = 50;
 
         public static int Run(string scenario, int ms)
         {
@@ -346,6 +349,7 @@ namespace SvV3Bench
             var allocated = 0L;
             var allocatedAll = 0L;
             var scale = 1000.0 / Stopwatch.Frequency;
+            var pinned = 0ul;
             for (var f = 0; f < frames; f++)
             {
                 world.Load(sets[f % sets.Length].Lists, sets[f % sets.Length].Counts);
@@ -367,6 +371,10 @@ namespace SvV3Bench
                 samples[Phases.Length - 1][f] = (marks[FrameMarks.Ended] - start) * scale;
                 activeChunks[f] = host.Canonical.ActiveCount;
                 canonical[f] = host.Canonical.Count;
+                if (f == PinnedFrames - 1)
+                {
+                    pinned = host.LastDigest;
+                }
             }
 
             var line = new StringBuilder();
@@ -382,13 +390,36 @@ namespace SvV3Bench
                     Phases[p], Median(samples[p]), samples[p][frames / 10], samples[p][frames * 9 / 10], samples[p][frames - 1]));
             }
 
+            var pinFailed = false;
+            if (digestEvery != 0 && shape.Pin != 0ul)
+            {
+                if (frames < PinnedFrames)
+                {
+                    line.Append(string.Format(CultureInfo.InvariantCulture, "  pin      not checked: the pin is the digest after {0} frames, this run has {1} (use --ms {2} or more)\n", PinnedFrames, frames, PinnedFrames * 20));
+                }
+                else if (pinned == shape.Pin)
+                {
+                    line.Append(string.Format(CultureInfo.InvariantCulture, "  pin      digest after {0} frames {1:X16} equals the pin\n", PinnedFrames, pinned));
+                }
+                else
+                {
+                    pinFailed = true;
+                    line.Append(string.Format(CultureInfo.InvariantCulture, "  pin      FAILED: digest after {0} frames is {1:X16}, the pin is {2:X16}\n", PinnedFrames, pinned, shape.Pin));
+                }
+            }
+
+            if (allocated != 0L)
+            {
+                line.Append("  alloc    FAILED: the main thread allocated ").Append(allocated).Append(" B in warm frames\n");
+            }
+
             Console.Write(line.ToString());
             foreach (var set in sets)
             {
                 set.Dispose();
             }
 
-            return allocated == 0L ? 0 : 1;
+            return allocated == 0L && !pinFailed ? 0 : 1;
         }
 
         static double Median(double[] values)
