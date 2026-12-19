@@ -30,6 +30,7 @@ Proposed as v3.1.0: new Unity systems and tl glue are added and v3 pack writing 
 - v3 packs: the pack writer keeps unnamed channel numbers, refuses a template that sets one value twice and a card named like another card's value, and escapes tabs and line breaks in `Rules.map.txt`. Every pack in the repository reads with the same `PackHash` (#132, issues 0409 to 0412).
 - v4 `PackJson`: nesting past 64 is a `PackException` instead of a stack overflow, and the duplicate-key check is linear (200,000 keys took 2 m 27 s to reject) (#113, issues 0523 and 0524).
 - Tests: the v4 churn allocation test warms up as long as it measures and takes the least of three windows, so a runtime tier-up on Windows no longer fails it; a real allocation still does (issue 0527, IAFahim/sv#123).
+- The Arena sample now copies the Dead event into `ArenaHealth.Dead` as its package description says, with a test against the classic world; the README and docs name the newest Unity 7 editor, the adapter's real test count (141) and a commit pin instead of the untagged `v3.1.0` (studio audit 2026-12-18, gaps 36 and 39).
 
 ## v3.0.0 (2026-11-26)
 

@@ -91,5 +91,74 @@ namespace Sv.Columns.Entities.Samples.Arena.Tests
                 blob.Dispose();
             }
         }
+
+        [Test]
+        public void TheHealthReadCopiesTheDeadEventLikeTheClassicWorld()
+        {
+            var json = File.ReadAllText(Path.GetFullPath("Packages/com.sv.columns/Tests/Packs~/arena.json"));
+            var blob = ColumnsPacks.Create(json);
+            using var pack = PackJson.Read(json).Compile();
+            using var mirror = new ColumnWorld(pack, 256);
+            var world = new World("sv columns arena sample dead");
+            try
+            {
+                var manager = world.EntityManager;
+                var attack = world.CreateSystem<ArenaAttackSystem>();
+                var step = world.CreateSystem<ColumnsStepSystem>();
+                var read = world.CreateSystem<ArenaHealthSystem>();
+                var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 256, Writers = 1, ResolveParts = 2 });
+                var fire = pack.Channel("Fire");
+                var health = pack.Lane("Health");
+                var dead = pack.Event("Dead");
+                var victim = manager.CreateEntity(typeof(ColumnsTemplate), typeof(ArenaHealth));
+                manager.SetComponentData(victim, new ColumnsTemplate { Value = pack.Template("dummy") });
+                manager.SetComponentData(victim, new ArenaHealth { Lane = health, DeadEvent = dead });
+                var attacker = manager.CreateEntity(typeof(ColumnsTemplate), typeof(ArenaAttack));
+                manager.SetComponentData(attacker, new ColumnsTemplate { Value = pack.Template("dummy") });
+                manager.SetComponentData(attacker, new ArenaAttack { Target = victim, Channel = fire, Amount = 30 });
+                var spawnOrder = new List<Entity> { victim, attacker };
+                spawnOrder.Sort();
+                var victimSlot = -1;
+                var attackerSlot = -1;
+                foreach (var entity in spawnOrder)
+                {
+                    var slot = mirror.Spawn(pack.Template("dummy"));
+                    if (entity == victim)
+                    {
+                        victimSlot = slot;
+                    }
+                    else
+                    {
+                        attackerSlot = slot;
+                    }
+                }
+
+                for (var frame = 0; frame < 6; frame++)
+                {
+                    if (frame > 0)
+                    {
+                        mirror.Writer(0).SendFrom(attackerSlot, victimSlot, fire, 30);
+                    }
+
+                    attack.Update(world.Unmanaged);
+                    step.Update(world.Unmanaged);
+                    read.Update(world.Unmanaged);
+                    mirror.Step();
+                    manager.CompleteAllTrackedJobs();
+                    var shown = manager.GetComponentData<ArenaHealth>(victim);
+                    Assert.AreEqual(victimSlot, manager.GetComponentData<ColumnsSlot>(victim).Value);
+                    Assert.AreEqual(mirror.Get(victimSlot, health), shown.Value, "frame " + frame + " health");
+                    Assert.AreEqual(mirror.Event(victimSlot, dead), shown.Dead, "frame " + frame + " dead");
+                }
+
+                Assert.IsTrue(manager.GetComponentData<ArenaHealth>(victim).Dead, "four hits of 30 Fire leave the dummy dead");
+            }
+            finally
+            {
+                world.Dispose();
+                blob.Dispose();
+            }
+        }
     }
 }
