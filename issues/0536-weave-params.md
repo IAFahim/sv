@@ -69,6 +69,7 @@ Full detail: plan section 16.
 ## Still open
 - G3: not met as written; accepted as measured on the owner's delegation (2026-12-03). The gate counts changed entities. Kernel work stopped after #141.
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
+- v3 weave params in Unity: the v3 reader is .NET only and nothing in Unity resolves or chains v3 params, so studio's sv world (bond's v3 Lego session) cannot be woven. See `0540-v3-weave-params-in-unity.md`.
 - The optional 16-sample `curve`.
 - P7 (latch, pull mode): only on a designer request or a measurement.
 - G1b: on .NET met when no entity has params (+0.0 %), IAFahim/tl#695 stacked on tl#694 (per-word mask `ParamHeader.Words`, tl `src` budget 562,000 B). Entities without params in a mixed world: +2.3 % / +3.5 % (0.1 % bound), +5.8 % / +8.4 % (half), not met there. Unity port in progress. See the brief, section 3.
