@@ -5,6 +5,7 @@
         "Sv.Engine.Core",
         "Sv.Engine.Host",
         "Sv.Unity.V4",
+        "Unity.Entities",
         "Unity.Burst",
         "Unity.Collections"
     ],

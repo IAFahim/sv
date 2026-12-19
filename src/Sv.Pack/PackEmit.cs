@@ -69,8 +69,8 @@ namespace Sv.Pack
         public static void EmitPackData(PackPlan plan, string rootNamespace, List<EmittedFile> files) =>
             files.Add(new EmittedFile(Sv.Rules.Emit.HostEmitter.PackFile, Sv.Rules.Emit.HostEmitter.Pack(PackTables.Of(plan), rootNamespace)));
 
-        public static void EmitUnityJobs(string rootNamespace, List<EmittedFile> files) =>
-            files.Add(new EmittedFile(Sv.Rules.Emit.HostEmitter.JobsFile, Sv.Rules.Emit.HostEmitter.Jobs(rootNamespace)));
+        public static void EmitUnityJobs(PackPlan plan, string rootNamespace, List<EmittedFile> files) =>
+            files.Add(new EmittedFile(Sv.Rules.Emit.HostEmitter.JobsFile, Sv.Rules.Emit.HostEmitter.Jobs(plan, rootNamespace)));
     }
 
     public static class PackBinary

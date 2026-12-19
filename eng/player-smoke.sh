@@ -60,7 +60,7 @@ EOF
 asmdef() {
   printf '{\n  "name": "%s",\n  "references": [%s],\n  "includePlatforms": [%s],\n  "allowUnsafeCode": true,\n  "autoReferenced": %s\n}\n' "$2" "$3" "$4" "$5" > "$1"
 }
-engine='"Sv.Engine.Core", "Sv.Engine.Host", "Sv.Unity.V4", "Unity.Burst", "Unity.Collections"'
+engine='"Sv.Engine.Core", "Sv.Engine.Host", "Sv.Unity.V4", "Unity.Burst", "Unity.Collections", "Unity.Entities"'
 asmdef "$P/Assets/Smoke/Packs/SvSmoke.Packs.asmdef" SvSmoke.Packs "$engine" "" false
 asmdef "$P/Assets/Smoke/Runtime/SvSmoke.Runtime.asmdef" SvSmoke.Runtime "\"SvSmoke.Packs\", $engine" "" true
 asmdef "$P/Assets/Editor/SvSmoke.Editor.asmdef" SvSmoke.Editor "" '"Editor"' true

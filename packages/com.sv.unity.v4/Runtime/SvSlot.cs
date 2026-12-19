@@ -22,6 +22,7 @@ namespace Sv.Unity
 
     public struct SvWorldConfig : IComponentData
     {
+        public FixedString128Bytes Pack;
         public int Capacity;
         public int Workers;
         public int Parts;
@@ -33,6 +34,7 @@ namespace Sv.Unity
 
         public static Entity Publish(EntityManager manager, ISvWorld world, SvClock clock)
         {
+            RequireEmptyWorld(manager);
             var entity = manager.CreateEntity(typeof(SvWorldHandle), typeof(SvFrame));
             manager.SetComponentData(entity, new SvWorldHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(world)) });
             if (clock == SvClock.FixedStep)
@@ -45,6 +47,7 @@ namespace Sv.Unity
 
         public static Entity Publish(EntityManager manager, ISvWorld world, Entity config)
         {
+            RequireEmptyWorld(manager);
             manager.AddComponentData(config, new SvWorldHandle { Value = GCHandle.ToIntPtr(GCHandle.Alloc(world)) });
             manager.AddComponent<SvFrame>(config);
             return config;
@@ -55,7 +58,14 @@ namespace Sv.Unity
         public static void Unpublish(EntityManager manager, Entity handleEntity)
         {
             var handle = manager.GetComponentData<SvWorldHandle>(handleEntity);
-            if (handle.Value != IntPtr.Zero)
+            manager.CompleteDependencyBeforeRW<SvFrame>();
+            if (manager.HasComponent<SvWorldOwned>(handleEntity))
+            {
+                SvHandles.ClearBindings(manager);
+                SvPackWorlds.Release(manager.GetComponentData<SvWorldOwned>(handleEntity).Value);
+                manager.RemoveComponent<SvWorldOwned>(handleEntity);
+            }
+            else if (handle.Value != IntPtr.Zero)
             {
                 GCHandle.FromIntPtr(handle.Value).Free();
             }
@@ -68,17 +78,39 @@ namespace Sv.Unity
 
         public static int Attach(EntityManager manager, Entity entity, ISvWorld world, int template)
         {
+            manager.CompleteDependencyBeforeRW<SvFrame>();
+            return AttachAfterFrameDependency(manager, entity, world, template);
+        }
+
+        internal static int AttachAfterFrameDependency(EntityManager manager, Entity entity, ISvWorld world, int template)
+        {
             var slot = world.Spawn(template);
             manager.AddComponentData(entity, new SvSlot { Value = slot });
             manager.AddComponentData(entity, new SvSlotCleanup { Value = slot });
             return slot;
+        }
+
+        static void RequireEmptyWorld(EntityManager manager)
+        {
+            using var occupied = SvPackWorlds.OccupiedQuery().Build(manager);
+            if (!occupied.IsEmptyIgnoreFilter)
+            {
+                throw new InvalidOperationException("sv: this ECS world already has an sv world. Keep one sv world per ECS world.");
+            }
         }
     }
 
     public static class SvHandles
     {
         public static EntityQuery ReleasedQuery(ref SystemState state) =>
-            new EntityQueryBuilder(Allocator.Temp).WithAll<SvSlotCleanup>().WithAbsent<SvSlot>().Build(ref state);
+            new EntityQueryBuilder(Allocator.Temp).WithAll<SvSlotCleanup>().WithAbsent<SvSlot>().WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(ref state);
+
+        internal static void ClearBindings(EntityManager manager)
+        {
+            using var bindings = new EntityQueryBuilder(Allocator.Temp).WithAll<SvSlotCleanup>().WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(manager);
+            manager.RemoveComponent<SvSlot>(bindings);
+            manager.RemoveComponent<SvSlotCleanup>(bindings);
+        }
 
         public static void KillReleased(EntityManager manager, EntityQuery released, ISvWorld world)
         {
@@ -101,7 +133,7 @@ namespace Sv.Unity
             var entities = handles.ToEntityArray(Allocator.Temp);
             for (var at = 0; at < entities.Length; at++)
             {
-                if (!manager.Exists(entities[at]) || !manager.HasComponent<SvWorldHandle>(entities[at]))
+                if (!manager.Exists(entities[at]) || !manager.HasComponent<SvWorldHandle>(entities[at]) || manager.HasComponent<SvWorldOwned>(entities[at]))
                 {
                     continue;
                 }
@@ -133,14 +165,31 @@ namespace Sv.Unity
 
         public void OnUpdate(ref SystemState state)
         {
-            var world = SvEntities.WorldOf(handles.GetSingleton<SvWorldHandle>());
+            var manager = state.EntityManager;
+            var entity = handles.GetSingletonEntity();
+            var world = SvEntities.WorldOf(manager.GetComponentData<SvWorldHandle>(entity));
+            var publishes = manager.HasComponent<SvFrame>(entity);
+            if (publishes)
+            {
+                manager.CompleteDependencyBeforeRW<SvFrame>();
+            }
+
             if (world == null || world.IsDisposed)
             {
+                if (publishes)
+                {
+                    manager.SetComponentData(entity, default(SvFrame));
+                }
+
                 return;
             }
 
-            SvHandles.KillReleased(state.EntityManager, released, world);
+            SvHandles.KillReleased(manager, released, world);
             world.Step();
+            if (publishes)
+            {
+                manager.SetComponentData(entity, world.View());
+            }
         }
 
         public void OnDestroy(ref SystemState state) => SvHandles.FreeAll(state.EntityManager, all);
