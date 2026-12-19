@@ -12,6 +12,7 @@ namespace Sv.Rules.Emit
         public const string JobsFile = "PackJobs.g.cs";
         public const string JobsType = "PackJobs";
         public const string WorldType = "PackWorld";
+        public const string SourceType = "PackWorldSource";
 
         public static readonly string[] Phases =
         {
@@ -23,7 +24,7 @@ namespace Sv.Rules.Emit
             var files = PackEmitter.Emit(plan, rootNamespace);
             files.Add(new KeyValuePair<string, string>(KernelsFile, Kernels(rootNamespace)));
             files.Add(new KeyValuePair<string, string>(PackFile, Pack(PackTables.Of(plan), rootNamespace)));
-            files.Add(new KeyValuePair<string, string>(JobsFile, Jobs(rootNamespace)));
+            files.Add(new KeyValuePair<string, string>(JobsFile, Jobs(plan, rootNamespace)));
             return files;
         }
 
@@ -137,7 +138,7 @@ namespace Sv.Rules.Emit
             return text.Append(" }").ToString();
         }
 
-        public static string Jobs(string rootNamespace)
+        public static string Jobs(PackPlan plan, string rootNamespace)
         {
             var code = new CodeWriter();
             code.Line("using Sv.Host;");
@@ -145,6 +146,8 @@ namespace Sv.Rules.Emit
             code.Line("using Unity.Burst;");
             code.Line("using Unity.Collections.LowLevel.Unsafe;");
             code.Line("using Unity.Jobs;");
+            code.Blank();
+            code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Unity.SvPackWorldSystem<global::" + rootNamespace + "." + SourceType + ">))]");
             code.Blank();
             code.Open("namespace " + rootNamespace);
             for (var phase = 0; phase < Phases.Length; phase++)
@@ -179,8 +182,46 @@ namespace Sv.Rules.Emit
             code.Open("public static class " + WorldType);
             code.Line("public static SvWorld<" + KernelsType + "> Create(HostOptions options) => new SvWorld<" + KernelsType + ">(" + PackType + ".Create(), options, new " + JobsType + "());");
             code.Close();
+            code.Blank();
+            Source(code, plan.Pack.Schema.Templates, rootNamespace);
             code.Close();
             return code.ToString();
+        }
+
+        static void Source(CodeWriter code, TemplateDef[] templates, string rootNamespace)
+        {
+            var names = new List<string>();
+            foreach (var template in templates)
+            {
+                if (!names.Contains(template.Name))
+                {
+                    names.Add(template.Name);
+                }
+            }
+
+            code.Open("public struct " + SourceType + " : ISvPackSource");
+            code.Line("public string Pack => " + Names.Literal(rootNamespace) + ";");
+            code.Blank();
+            code.Line("public string Templates => " + Names.Literal(string.Join(", ", names)) + ";");
+            code.Blank();
+            code.Open("public int Template(string name)");
+            code.Open("switch (name)");
+            var cased = new List<string>();
+            for (var i = 0; i < templates.Length; i++)
+            {
+                if (!cased.Contains(templates[i].Name))
+                {
+                    cased.Add(templates[i].Name);
+                    code.Line("case " + Names.Literal(templates[i].Name) + ": return " + Names.Number(i) + ";");
+                }
+            }
+
+            code.Line("default: return -1;");
+            code.Close();
+            code.Close();
+            code.Blank();
+            code.Line("public ISvWorld Create(HostOptions options) => " + WorldType + ".Create(options);");
+            code.Close();
         }
     }
 }

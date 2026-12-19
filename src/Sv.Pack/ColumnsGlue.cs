@@ -245,6 +245,14 @@ namespace Sv.Pack
             var hud = HasHud(pack);
             if (hud)
             {
+                var schema = "[assembly: global::Sv.Columns.Entities.ColumnsHudSchemaAttribute(" + Literal(HudSpec.SchemaOf(pack)) +
+                    ", typeof(" + prefix + HudType + "), typeof(" + prefix + WeaveHudType + ")";
+                foreach (var rows in pack.Timelines.Hud.Rows)
+                {
+                    schema += ", typeof(" + prefix + RowType(rows) + ")";
+                }
+
+                code.Line(schema + ")]");
                 code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<" + prefix + HudType + ">))]");
                 code.Line("[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<" + prefix + WeaveHudType + ">))]");
                 foreach (var rows in pack.Timelines.Hud.Rows)
@@ -361,25 +369,11 @@ namespace Sv.Pack
             return lanes;
         }
 
-        static List<string> HudEvents(ColumnPack pack)
-        {
-            var events = new List<string>();
-            foreach (var rule in pack.Rules)
-            {
-                if (rule is EventRule named && !events.Contains(named.Name))
-                {
-                    events.Add(named.Name);
-                }
-            }
-
-            return events;
-        }
-
         static void Hud(CodeWriter code, ColumnPack pack)
         {
             var hud = pack.Timelines.Hud;
             var lanes = HudLanes(pack);
-            var events = HudEvents(pack);
+            var events = HudSpec.EventNames(pack);
             code.Line("[global::Unity.Properties.GeneratePropertyBag]");
             code.Open("public partial struct " + HudType + " : global::Unity.Entities.IComponentData, global::Sv.Columns.Entities.IColumnsHud");
             foreach (var lane in hud.Lanes)
@@ -467,23 +461,9 @@ namespace Sv.Pack
 
         const int MaxHudAnchors = 7;
 
-        static List<ParamAnchor> HudAnchors(ColumnPack pack)
-        {
-            var anchors = new List<ParamAnchor>();
-            foreach (var anchor in pack.Timelines.Anchors)
-            {
-                if (anchor != null && anchor.Pack == null && !string.IsNullOrEmpty(anchor.Name))
-                {
-                    anchors.Add(anchor);
-                }
-            }
-
-            return anchors;
-        }
-
         static void WeaveHud(CodeWriter code, ColumnPack pack)
         {
-            var anchors = HudAnchors(pack);
+            var anchors = HudSpec.LocalAnchors(pack);
             code.Line("[global::Unity.Properties.GeneratePropertyBag]");
             code.Open("public partial struct " + WeaveHudType + " : global::Unity.Entities.IComponentData, global::Sv.Columns.Entities.IColumnsHud");
             code.Line("public " + HudType + " Self;");
@@ -570,7 +550,7 @@ namespace Sv.Pack
             {
                 Claim(HudType, "the hud struct");
                 var lanes = HudLanes(pack);
-                var events = HudEvents(pack);
+                var events = HudSpec.EventNames(pack);
                 if (lanes.Count > MaxHudLanes)
                 {
                     problems.Add("timelines.hud: " + lanes.Count + " lanes are read, at most " + MaxHudLanes + " fit");
@@ -586,7 +566,7 @@ namespace Sv.Pack
                 {
                     Claim(RowType(rows), "hud rows '" + rows.Name + "'");
                 }
-                var anchors = HudAnchors(pack);
+                var anchors = HudSpec.LocalAnchors(pack);
                 if (anchors.Count > MaxHudAnchors)
                 {
                     problems.Add("timelines.hud: the pack has " + anchors.Count + " anchors, at most " + MaxHudAnchors + " fit in the weave hud");
@@ -650,7 +630,7 @@ namespace Sv.Pack
             text.Append("<ui:UXML xmlns:ui=\"UnityEngine.UIElements\">\n");
             text.Append("    <ui:VisualElement name=\"weave-hud\" data-source-type=\"").Append(rootNamespace).Append(".Glue.").Append(WeaveHudType).Append(", ").Append(assembly).Append("\">\n");
             text.Append("        <ui:VisualElement name=\"self\" data-source-path=\"Self\" />\n");
-            foreach (var anchor in HudAnchors(pack))
+            foreach (var anchor in HudSpec.LocalAnchors(pack))
             {
                 text.Append("        <ui:VisualElement name=\"").Append(anchor.Name).Append("\" data-source-path=\"").Append(Pascal(anchor.Name)).Append("\" />\n");
             }

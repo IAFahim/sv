@@ -319,6 +319,7 @@ namespace Sv.Columns
             }
 
             var one = Vector256<long>.One;
+            var spread = Spread(template, lanes);
             for (var g = 0; g < template->GroupCount; g++)
             {
                 var group = template->Groups + g;
@@ -330,6 +331,12 @@ namespace Sv.Columns
                 var gainTotals = area.Totals + (group->Channel * 2) * Rows;
                 var lossTotals = gainTotals + Rows;
                 var shift = group->AdmitShift;
+                if (group->CondBound + group->LaneAmount * spread <= int.MaxValue)
+                {
+                    AddGroupNarrow(group, terms, lanes, maskBase, gates, area, factors, scaled, shift, gainTotals, lossTotals, one);
+                    continue;
+                }
+
                 for (var row = 0; row < Rows; row += 16)
                 {
                     var g0 = Vector256.Create(group->ConstGain);
@@ -414,6 +421,140 @@ namespace Sv.Columns
                     Commit(gates, area, factors, scaled, shift, gainTotals, lossTotals, row + 12, g3, l3, one);
                 }
             }
+        }
+
+        static long Spread(TemplateTable* template, int* lanes)
+        {
+            if (template->TimesLaneCount == 0)
+            {
+                return 0L;
+            }
+
+            var high = Vector256.Create(int.MinValue);
+            var low = Vector256.Create(int.MaxValue);
+            for (var i = 0; i < template->TimesLaneCount; i++)
+            {
+                var lane = lanes + template->TimesLanes[i] * Rows;
+                for (var row = 0; row < Rows; row += 32)
+                {
+                    var v0 = Vector256.Load(lane + row);
+                    var v1 = Vector256.Load(lane + row + 8);
+                    var v2 = Vector256.Load(lane + row + 16);
+                    var v3 = Vector256.Load(lane + row + 24);
+                    high = Vector256.Max(Vector256.Max(high, v0), Vector256.Max(v1, Vector256.Max(v2, v3)));
+                    low = Vector256.Min(Vector256.Min(low, v0), Vector256.Min(v1, Vector256.Min(v2, v3)));
+                }
+            }
+
+            var high4 = Vector128.Max(high.GetLower(), high.GetUpper());
+            var low4 = Vector128.Min(low.GetLower(), low.GetUpper());
+            var high2 = Vector128.Max(high4, Vector128.Shuffle(high4, Vector128.Create(2, 3, 0, 1)));
+            var low2 = Vector128.Min(low4, Vector128.Shuffle(low4, Vector128.Create(2, 3, 0, 1)));
+            var max = System.Math.Max(high2.GetElement(0), high2.GetElement(1));
+            var min = System.Math.Min(low2.GetElement(0), low2.GetElement(1));
+            var up = (long)max;
+            var down = -(long)min;
+            var spread = up > down ? up : down;
+            return spread > 0 ? spread : 0L;
+        }
+
+        static void AddGroupNarrow(OpGroup* group, OpTerm* terms, int* lanes, int* maskBase, SlotGate* gates, Scratch area, long* factors, bool scaled, int shift, long* gainTotals, long* lossTotals, Vector256<long> one)
+        {
+            var condConstEnd = group->CondConstEnd;
+            var laneEnd = group->LaneEnd;
+            var termCount = group->TermCount;
+            var constGain = Vector256.Create(group->ConstGain);
+            var constLoss = Vector256.Create(group->ConstLoss);
+            for (var row = 0; row < Rows; row += 32)
+            {
+                var g0 = Vector256<int>.Zero;
+                var g1 = Vector256<int>.Zero;
+                var g2 = Vector256<int>.Zero;
+                var g3 = Vector256<int>.Zero;
+                var l0 = Vector256<int>.Zero;
+                var l1 = Vector256<int>.Zero;
+                var l2 = Vector256<int>.Zero;
+                var l3 = Vector256<int>.Zero;
+                var masks = maskBase + row;
+                for (var t = 0; t < condConstEnd; t++)
+                {
+                    var term = terms + t;
+                    var mask = masks + term->Pred * Rows;
+                    var gain = Vector256.Create((int)term->Gain);
+                    var loss = Vector256.Create((int)term->Loss);
+                    var m0 = Vector256.Load(mask);
+                    var m1 = Vector256.Load(mask + 8);
+                    var m2 = Vector256.Load(mask + 16);
+                    var m3 = Vector256.Load(mask + 24);
+                    g0 += gain & m0;
+                    g1 += gain & m1;
+                    g2 += gain & m2;
+                    g3 += gain & m3;
+                    l0 += loss & m0;
+                    l1 += loss & m1;
+                    l2 += loss & m2;
+                    l3 += loss & m3;
+                }
+
+                for (var t = condConstEnd; t < laneEnd; t++)
+                {
+                    var term = terms + t;
+                    var lane = lanes + term->Lane * Rows + row;
+                    var amount = Vector256.Create((int)term->Amount);
+                    var v0 = Vector256.Load(lane) * amount;
+                    var v1 = Vector256.Load(lane + 8) * amount;
+                    var v2 = Vector256.Load(lane + 16) * amount;
+                    var v3 = Vector256.Load(lane + 24) * amount;
+                    var n0 = v0 & Vector256.ShiftRightArithmetic(v0, 31);
+                    var n1 = v1 & Vector256.ShiftRightArithmetic(v1, 31);
+                    var n2 = v2 & Vector256.ShiftRightArithmetic(v2, 31);
+                    var n3 = v3 & Vector256.ShiftRightArithmetic(v3, 31);
+                    g0 += v0 - n0;
+                    g1 += v1 - n1;
+                    g2 += v2 - n2;
+                    g3 += v3 - n3;
+                    l0 += n0;
+                    l1 += n1;
+                    l2 += n2;
+                    l3 += n3;
+                }
+
+                for (var t = laneEnd; t < termCount; t++)
+                {
+                    var term = terms + t;
+                    var lane = lanes + term->Lane * Rows + row;
+                    var mask = masks + term->Pred * Rows;
+                    var amount = Vector256.Create((int)term->Amount);
+                    var v0 = (Vector256.Load(lane) * amount) & Vector256.Load(mask);
+                    var v1 = (Vector256.Load(lane + 8) * amount) & Vector256.Load(mask + 8);
+                    var v2 = (Vector256.Load(lane + 16) * amount) & Vector256.Load(mask + 16);
+                    var v3 = (Vector256.Load(lane + 24) * amount) & Vector256.Load(mask + 24);
+                    var n0 = v0 & Vector256.ShiftRightArithmetic(v0, 31);
+                    var n1 = v1 & Vector256.ShiftRightArithmetic(v1, 31);
+                    var n2 = v2 & Vector256.ShiftRightArithmetic(v2, 31);
+                    var n3 = v3 & Vector256.ShiftRightArithmetic(v3, 31);
+                    g0 += v0 - n0;
+                    g1 += v1 - n1;
+                    g2 += v2 - n2;
+                    g3 += v3 - n3;
+                    l0 += n0;
+                    l1 += n1;
+                    l2 += n2;
+                    l3 += n3;
+                }
+
+                CommitFrom32(gates, area, factors, scaled, shift, gainTotals, lossTotals, row, g0, l0, constGain, constLoss, one);
+                CommitFrom32(gates, area, factors, scaled, shift, gainTotals, lossTotals, row + 8, g1, l1, constGain, constLoss, one);
+                CommitFrom32(gates, area, factors, scaled, shift, gainTotals, lossTotals, row + 16, g2, l2, constGain, constLoss, one);
+                CommitFrom32(gates, area, factors, scaled, shift, gainTotals, lossTotals, row + 24, g3, l3, constGain, constLoss, one);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void CommitFrom32(SlotGate* gates, Scratch area, long* factors, bool scaled, int shift, long* gainTotals, long* lossTotals, int row, Vector256<int> gain, Vector256<int> loss, Vector256<long> constGain, Vector256<long> constLoss, Vector256<long> one)
+        {
+            Commit(gates, area, factors, scaled, shift, gainTotals, lossTotals, row, Avx2.ConvertToVector256Int64(gain.GetLower()) + constGain, Avx2.ConvertToVector256Int64(loss.GetLower()) + constLoss, one);
+            Commit(gates, area, factors, scaled, shift, gainTotals, lossTotals, row + 4, Avx2.ConvertToVector256Int64(gain.GetUpper()) + constGain, Avx2.ConvertToVector256Int64(loss.GetUpper()) + constLoss, one);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -129,7 +129,7 @@ namespace Sv.Columns.Entities.Timelines
 
             if (!any)
             {
-                EditorGUILayout.HelpBox("No ColumnsWorldAuthoring with a pack in the open scenes.", MessageType.Info);
+                EditorGUILayout.HelpBox("No ColumnsWorldAuthoring with a pack in the open scenes. Weave params run on sv v4 columns worlds only; an sv v3 world (SvWorldAuthoring, or one a script creates) has no weave params in Unity yet.", MessageType.Info);
             }
 
             EditorGUILayout.EndScrollView();

@@ -1,3 +1,4 @@
+[assembly: global::Sv.Columns.Entities.ColumnsHudSchemaAttribute("sv-columns-hud-1:3:6:Health9:MaxHealth6:Shield1:6:Health9:MaxHealth2:4:Dead9:LowHealth1:4:hand8:HandSlot1:8:backpack5:Owner", typeof(global::Sv.Columns.Entities.HudTests.Glue.Hud), typeof(global::Sv.Columns.Entities.HudTests.Glue.WeaveHud), typeof(global::Sv.Columns.Entities.HudTests.Glue.BackpackRow))]
 [assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.Hud>))]
 [assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.WeaveHud>))]
 [assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudRowsSystem<global::Sv.Columns.Entities.HudTests.Glue.BackpackRow>))]

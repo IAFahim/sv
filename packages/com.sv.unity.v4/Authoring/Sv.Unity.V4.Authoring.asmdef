@@ -6,7 +6,8 @@
         "Sv.Engine.Host",
         "Sv.Unity.V4",
         "Unity.Entities",
-        "Unity.Entities.Hybrid"
+        "Unity.Entities.Hybrid",
+        "Unity.Collections"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

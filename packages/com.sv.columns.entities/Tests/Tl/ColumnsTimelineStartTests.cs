@@ -8,6 +8,7 @@ using Sv.Columns.Entities.Timelines;
 using Sv.Columns.Entities.TlTests.Glue;
 using Tl.Generated;
 using Tl.Unity;
+using Unity.Collections;
 using Unity.Entities;
 using UnityEngine;
 using UnityEngine.Playables;
@@ -140,6 +141,117 @@ namespace Sv.Columns.Entities.TlTests
                 world.EntityManager.CompleteAllTrackedJobs();
                 world.Dispose();
             }
+        }
+
+        [Test]
+        public void ALateConfigWithManualRulesResolvesAgainstAnUnchangedTimelineSet()
+        {
+            using var world = new World("sv columns late starts");
+            using var poison = TimelineBlob("poison", 1);
+            var manager = world.EntityManager;
+            var system = world.GetOrCreateSystem<ColumnsTimelineStartSystem>();
+            TimelineHolder(manager, poison, 7);
+            var early = ConfigWithStart(manager, 1, "poison");
+            system.Update(world.Unmanaged);
+            Assert.AreEqual(7, manager.GetBuffer<ColumnsTimelineRule>(early)[0].Timeline);
+
+            var late = ConfigWithStart(manager, 2, "poison");
+            manager.AddBuffer<ColumnsTimelineRule>(late).Add(new ColumnsTimelineRule { Event = 3, Timeline = 20 });
+            system.Update(world.Unmanaged);
+            var rules = manager.GetBuffer<ColumnsTimelineRule>(late);
+            Assert.AreEqual(2, rules.Length);
+            Assert.AreEqual(20, rules[0].Timeline);
+            Assert.AreEqual(7, rules[1].Timeline);
+            Assert.AreEqual(2, rules[1].Event);
+        }
+
+        [Test]
+        public void SameNameAssetsInvalidateTheAuthoredRuleUntilOnlyOneIsLoaded()
+        {
+            using var world = new World("sv columns ambiguous timeline names");
+            using var first = TimelineBlob("poison", 1);
+            using var second = TimelineBlob("poison", 2);
+            var manager = world.EntityManager;
+            var system = world.GetOrCreateSystem<ColumnsTimelineStartSystem>();
+            var config = ConfigWithStart(manager, 1, "poison");
+            manager.AddBuffer<ColumnsTimelineRule>(config).Add(new ColumnsTimelineRule { Event = 2, Timeline = 20 });
+            var firstHolder = TimelineHolder(manager, first, 7);
+            TimelineHolder(manager, first, 7);
+            system.Update(world.Unmanaged);
+            Assert.AreEqual(7, manager.GetBuffer<ColumnsTimelineRule>(config)[1].Timeline);
+
+            var secondHolder = TimelineHolder(manager, second, 8);
+            LogAssert.Expect(LogType.Warning, new Regex("more than one registered timeline is named 'poison'"));
+            system.Update(world.Unmanaged);
+            system.Update(world.Unmanaged);
+            var manual = manager.GetBuffer<ColumnsTimelineRule>(config);
+            Assert.AreEqual(1, manual.Length);
+            Assert.AreEqual(20, manual[0].Timeline);
+
+            manager.DestroyEntity(secondHolder);
+            manager.DestroyEntity(firstHolder);
+            system.Update(world.Unmanaged);
+            Assert.AreEqual(7, manager.GetBuffer<ColumnsTimelineRule>(config)[1].Timeline);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void ChangingOrRemovingTheStartOrTimelineRemovesItsOldRule()
+        {
+            using var world = new World("sv columns stale starts");
+            using var poison = TimelineBlob("poison", 1);
+            using var antidote = TimelineBlob("antidote", 2);
+            var manager = world.EntityManager;
+            var system = world.GetOrCreateSystem<ColumnsTimelineStartSystem>();
+            var first = TimelineHolder(manager, poison, 7);
+            var second = TimelineHolder(manager, antidote, 8);
+            var config = ConfigWithStart(manager, 1, "poison");
+            system.Update(world.Unmanaged);
+            var rules = manager.GetBuffer<ColumnsTimelineRule>(config);
+            rules.Add(new ColumnsTimelineRule { Event = 1, Timeline = 7 });
+            var start = manager.GetBuffer<ColumnsTimelineStart>(config);
+            start[0] = new ColumnsTimelineStart { Event = 4, Timeline = new FixedString64Bytes("antidote") };
+
+            system.Update(world.Unmanaged);
+            rules = manager.GetBuffer<ColumnsTimelineRule>(config);
+            Assert.AreEqual(2, rules.Length);
+            Assert.AreEqual(7, rules[0].Timeline);
+            Assert.AreEqual(8, rules[1].Timeline);
+            Assert.AreEqual(4, rules[1].Event);
+
+            manager.DestroyEntity(second);
+            system.Update(world.Unmanaged);
+            rules = manager.GetBuffer<ColumnsTimelineRule>(config);
+            Assert.AreEqual(1, rules.Length);
+            Assert.AreEqual(7, rules[0].Timeline);
+
+            var set = manager.GetBuffer<TlTimelineSet>(first);
+            set[0] = new TlTimelineSet { Id = 9, Blob = antidote };
+            system.Update(world.Unmanaged);
+            Assert.AreEqual(9, manager.GetBuffer<ColumnsTimelineRule>(config)[1].Timeline);
+
+            manager.RemoveComponent<ColumnsTimelineStart>(config);
+            system.Update(world.Unmanaged);
+            rules = manager.GetBuffer<ColumnsTimelineRule>(config);
+            Assert.AreEqual(1, rules.Length);
+            Assert.AreEqual(7, rules[0].Timeline);
+        }
+
+        static BlobAssetReference<TlTimelineBlob> TimelineBlob(string name, uint asset) =>
+            TlTimelineBlobs.Create(new global::Unity.Entities.Hash128(asset, 0, 0, 0), 60, name, new byte[] { 1 }, null, null);
+
+        static Entity TimelineHolder(EntityManager manager, BlobAssetReference<TlTimelineBlob> blob, ushort id)
+        {
+            var holder = manager.CreateEntity();
+            manager.AddBuffer<TlTimelineSet>(holder).Add(new TlTimelineSet { Blob = blob, Id = id });
+            return holder;
+        }
+
+        static Entity ConfigWithStart(EntityManager manager, int raised, string timeline)
+        {
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.AddBuffer<ColumnsTimelineStart>(config).Add(new ColumnsTimelineStart { Event = raised, Timeline = new FixedString64Bytes(timeline) });
+            return config;
         }
 
         sealed class Baked : IDisposable

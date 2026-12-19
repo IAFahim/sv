@@ -4,6 +4,8 @@ using Unity.Burst;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
 
+[assembly: global::Unity.Entities.RegisterGenericSystemType(typeof(global::Sv.Unity.SvPackWorldSystem<global::Sv.Kernels.Lego.PackWorldSource>))]
+
 namespace Sv.Kernels.Lego
 {
     [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
@@ -187,5 +189,51 @@ namespace Sv.Kernels.Lego
     public static class PackWorld
     {
         public static SvWorld<HostKernels> Create(HostOptions options) => new SvWorld<HostKernels>(PackData.Create(), options, new PackJobs());
+    }
+
+    public struct PackWorldSource : ISvPackSource
+    {
+        public string Pack => "Sv.Kernels.Lego";
+
+        public string Templates => "dummy, sniper, rifleman, beast, regen_low, regen_full, shielded, vampire, thorny, ward_charges, masked, jumper, caster, crit_target, executioner, weakened, phoenix, converter, converter_fireproof, tank, alchemist, trained, player_half, hand, pet, bloodmage, worked_example_player, bloodmage_warded, lucky";
+
+        public int Template(string name)
+        {
+            switch (name)
+            {
+                case "dummy": return 0;
+                case "sniper": return 1;
+                case "rifleman": return 2;
+                case "beast": return 3;
+                case "regen_low": return 4;
+                case "regen_full": return 5;
+                case "shielded": return 6;
+                case "vampire": return 7;
+                case "thorny": return 8;
+                case "ward_charges": return 9;
+                case "masked": return 10;
+                case "jumper": return 11;
+                case "caster": return 12;
+                case "crit_target": return 13;
+                case "executioner": return 14;
+                case "weakened": return 15;
+                case "phoenix": return 16;
+                case "converter": return 17;
+                case "converter_fireproof": return 18;
+                case "tank": return 19;
+                case "alchemist": return 20;
+                case "trained": return 21;
+                case "player_half": return 22;
+                case "hand": return 23;
+                case "pet": return 24;
+                case "bloodmage": return 25;
+                case "worked_example_player": return 26;
+                case "bloodmage_warded": return 27;
+                case "lucky": return 28;
+                default: return -1;
+            }
+        }
+
+        public ISvWorld Create(HostOptions options) => PackWorld.Create(options);
     }
 }

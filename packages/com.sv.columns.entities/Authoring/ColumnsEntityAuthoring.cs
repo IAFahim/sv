@@ -47,27 +47,40 @@ namespace Sv.Columns.Entities
                 using var pack = source.Compile();
                 var entity = GetEntity(TransformUsageFlags.None);
                 var hud = source.Timelines.Hud;
-                if (authoring.Hud)
+                var wantsHud = authoring.Hud && (hud.Lanes.Count != 0 || hud.Percent.Count != 0);
+                var wantsRows = authoring.HudRows && hud.Rows.Count != 0;
+                if (authoring.Hud && !wantsHud)
                 {
-                    if (hud.Lanes.Count == 0 && hud.Percent.Count == 0)
-                    {
-                        Debug.LogError("ColumnsEntityAuthoring on " + authoring.name + " asks for the HUD, but the pack on " + world.name + " has no timelines.hud lanes or percent; add them to the pack or untick Hud.", authoring);
-                    }
-                    else
-                    {
-                        AddComponent<ColumnsHudShown>(entity);
-                    }
+                    Debug.LogError("ColumnsEntityAuthoring on " + authoring.name + " asks for the HUD, but the pack on " + world.name + " has no timelines.hud lanes or percent; add them to the pack or untick Hud.", authoring);
                 }
 
-                if (authoring.HudRows)
+                if (authoring.HudRows && !wantsRows)
                 {
-                    if (hud.Rows.Count == 0)
+                    Debug.LogError("ColumnsEntityAuthoring on " + authoring.name + " asks for HUD rows, but the pack on " + world.name + " has no timelines.hud.rows; add them to the pack or untick Hud Rows.", authoring);
+                }
+
+                if (wantsHud || wantsRows)
+                {
+                    var schema = ColumnsHudSchemaAttribute.Find(source, out var ambiguous);
+                    if (schema == null)
                     {
-                        Debug.LogError("ColumnsEntityAuthoring on " + authoring.name + " asks for HUD rows, but the pack on " + world.name + " has no timelines.hud.rows; add them to the pack or untick Hud Rows.", authoring);
+                        var reason = ambiguous
+                            ? "More than one generated HUD matches this pack. Keep one set of generated HUD types for the schema."
+                            : "No generated HUD matches this pack. Regenerate its GlueEntities.g.cs with sv pack --host unity.";
+                        Debug.LogError("ColumnsEntityAuthoring on " + authoring.name + " cannot bind its HUD. " + reason, authoring);
                     }
                     else
                     {
-                        AddComponent<ColumnsHudRowsShown>(entity);
+                        var family = schema.Family;
+                        if (wantsHud)
+                        {
+                            AddComponent(entity, new ColumnsHudShown { Family = family });
+                        }
+
+                        if (wantsRows)
+                        {
+                            AddComponent(entity, new ColumnsHudRowsShown { Family = family });
+                        }
                     }
                 }
 

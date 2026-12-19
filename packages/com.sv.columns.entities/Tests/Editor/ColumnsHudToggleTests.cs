@@ -6,14 +6,38 @@ using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Sv.Columns.Entities.HudTests.Glue;
 using Unity.Burst;
+using Unity.Collections;
 using Unity.Core;
 using Unity.Entities;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
+[assembly: RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.Tests.WrongSchemaHud>))]
+[assembly: RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudRowsSystem<global::Sv.Columns.Entities.Tests.WrongSchemaRow>))]
+
 namespace Sv.Columns.Entities.Tests
 {
+    public struct WrongSchemaHud : IComponentData, IColumnsHud
+    {
+        public string Lanes => "Health,MaxHealth,Shield";
+        public string Events => "Dead,LowHealth";
+        public string Anchors => "";
+        public void Read(in ColumnView view, int slot, in FixedList128Bytes<int> lanes, in FixedList64Bytes<int> events, in FixedList32Bytes<int> anchors)
+        {
+        }
+    }
+
+    public struct WrongSchemaRow : IBufferElementData, IColumnsHudRow
+    {
+        public string Lanes => "Health,MaxHealth,Shield";
+        public string Events => "Dead,LowHealth";
+        public string Owner => "Owner";
+        public void Read(in ColumnView view, int slot, in FixedList128Bytes<int> lanes, in FixedList64Bytes<int> events)
+        {
+        }
+    }
+
     public sealed class ColumnsHudToggleTests
     {
         bool synchronousBefore;
@@ -146,6 +170,93 @@ namespace Sv.Columns.Entities.Tests
             {
                 world.Dispose();
                 blob.Dispose();
+            }
+        }
+
+        [Test]
+        public void OnlyTheMatchingGeneratedTypesAttachAndOwnedTypesLeaveOnPackSwap()
+        {
+            var json = HudPack();
+            using var source = ColumnsPacks.Create(json);
+            using var replacement = ColumnsPacks.Create(PlainPack());
+            using var world = new World("sv HUD schema ownership");
+            DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type>
+            {
+                typeof(ColumnsStepSystem),
+                typeof(ColumnsHudSystem<WrongSchemaHud>),
+                typeof(ColumnsHudRowsSystem<WrongSchemaRow>),
+                typeof(ColumnsHudSystem<Hud>),
+                typeof(ColumnsHudSystem<WeaveHud>),
+                typeof(ColumnsHudRowsSystem<BackpackRow>),
+            });
+            var manager = world.EntityManager;
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = source, Capacity = 256, Writers = 1, ResolveParts = 1, Kernel = FrameKernel.Rows });
+            var pack = PackJson.Read(json);
+            var registration = ColumnsHudSchemaAttribute.Find(pack, out var ambiguous);
+            Assert.IsFalse(ambiguous);
+            Assert.IsNotNull(registration);
+            var family = registration!.Family;
+            var player = manager.CreateEntity(typeof(ColumnsHudShown), typeof(ColumnsHudRowsShown));
+            manager.SetComponentData(player, new ColumnsHudShown { Family = family });
+            manager.SetComponentData(player, new ColumnsHudRowsShown { Family = family });
+            var anotherFamily = manager.CreateEntity(typeof(ColumnsHudShown), typeof(ColumnsHudRowsShown));
+            var wrongFamily = TypeManager.GetTypeInfo(TypeManager.GetTypeIndex<WrongSchemaHud>()).StableTypeHash;
+            manager.SetComponentData(anotherFamily, new ColumnsHudShown { Family = wrongFamily });
+            manager.SetComponentData(anotherFamily, new ColumnsHudRowsShown { Family = wrongFamily });
+            var manual = manager.CreateEntity(typeof(Hud));
+            Frames(world, 2);
+
+            Assert.IsTrue(manager.HasComponent<Hud>(player));
+            Assert.IsTrue(manager.HasComponent<WeaveHud>(player));
+            Assert.IsTrue(manager.HasBuffer<BackpackRow>(player));
+            Assert.IsFalse(manager.HasComponent<WrongSchemaHud>(player));
+            Assert.IsFalse(manager.HasBuffer<WrongSchemaRow>(player));
+            Assert.IsFalse(manager.HasComponent<Hud>(anotherFamily));
+            Assert.IsFalse(manager.HasBuffer<BackpackRow>(anotherFamily));
+
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = replacement, Capacity = 256, Writers = 1, ResolveParts = 1, Kernel = FrameKernel.Rows });
+            Frames(world, 2);
+            Assert.IsFalse(manager.HasComponent<Hud>(player));
+            Assert.IsFalse(manager.HasComponent<WeaveHud>(player));
+            Assert.IsFalse(manager.HasBuffer<BackpackRow>(player));
+            Assert.IsTrue(manager.HasComponent<Hud>(manual));
+        }
+
+        [Test]
+        public void BakingRefusesAnOldGeneratedSchemaAfterTheOwnersLaneChanges()
+        {
+            using var store = new BlobAssetStore(128);
+            using var world = new World("sv HUD missing regenerated schema");
+            var root = new GameObject("columns");
+            var unit = new GameObject("unit");
+            var json = HudPack();
+            var changed = json.Replace("\"owner\": \"Owner\"", "\"owner\": \"HandSlot\"");
+            var pack = new TextAsset(changed);
+            try
+            {
+                Assert.AreNotEqual(json, changed, "test changes the owner lane in the source pack");
+                var authoring = root.AddComponent<ColumnsWorldAuthoring>();
+                authoring.Pack = pack;
+                var entity = unit.AddComponent<ColumnsEntityAuthoring>();
+                entity.World = authoring;
+                entity.Template = "dummy";
+                entity.Hud = true;
+                entity.HudRows = true;
+                LogAssert.Expect(LogType.Error, new Regex("cannot bind its HUD.*No generated HUD matches this pack"));
+
+                Bake(world, store, root, unit);
+                using var tags = world.EntityManager.CreateEntityQuery(new EntityQueryDesc
+                {
+                    Any = new[] { ComponentType.ReadOnly<ColumnsHudShown>(), ComponentType.ReadOnly<ColumnsHudRowsShown>() }
+                });
+                Assert.IsTrue(tags.IsEmptyIgnoreFilter);
+            }
+            finally
+            {
+                Object.DestroyImmediate(unit);
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(pack);
             }
         }
     }

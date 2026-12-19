@@ -158,7 +158,7 @@ namespace Sv.Pack
             HostGlue.EmitPackData(plan, rootNamespace, files);
             if (unity)
             {
-                HostGlue.EmitUnityJobs(rootNamespace, files);
+                HostGlue.EmitUnityJobs(plan, rootNamespace, files);
             }
 
             if (glue)

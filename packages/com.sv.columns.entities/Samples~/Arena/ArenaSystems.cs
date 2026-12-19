@@ -15,6 +15,8 @@ namespace Sv.Columns.Entities.Samples.Arena
     {
         public int Lane;
         public int Value;
+        public int DeadEvent;
+        public bool Dead;
     }
 
     [BurstCompile]
@@ -76,7 +78,11 @@ namespace Sv.Columns.Entities.Samples.Arena
         {
             public ColumnView View;
 
-            void Execute(ref ArenaHealth health, in ColumnsSlot slot) => health.Value = View.Get(slot.Value, health.Lane);
+            void Execute(ref ArenaHealth health, in ColumnsSlot slot)
+            {
+                health.Value = View.Get(slot.Value, health.Lane);
+                health.Dead = View.Event(slot.Value, health.DeadEvent);
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 
 namespace Sv.Columns
 {
@@ -331,6 +333,89 @@ namespace Sv.Columns
         public List<HudPercent> Percent { get; } = new List<HudPercent>();
 
         public List<HudRows> Rows { get; } = new List<HudRows>();
+
+        public static List<string> EventNames(ColumnPack pack)
+        {
+            var names = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var rule in pack.Rules)
+            {
+                if (rule is EventRule named && seen.Add(named.Name))
+                {
+                    names.Add(named.Name);
+                }
+            }
+
+            return names;
+        }
+
+        public static List<ParamAnchor> LocalAnchors(ColumnPack pack)
+        {
+            var anchors = new List<ParamAnchor>();
+            foreach (var anchor in pack.Timelines.Anchors)
+            {
+                if (anchor != null && anchor.Pack == null && !string.IsNullOrEmpty(anchor.Name))
+                {
+                    anchors.Add(anchor);
+                }
+            }
+
+            return anchors;
+        }
+
+        public static string SchemaOf(ColumnPack pack)
+        {
+            var hud = pack.Timelines.Hud;
+            if (hud.Lanes.Count == 0 && hud.Percent.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var schema = new StringBuilder("sv-columns-hud-1:");
+            void Count(int value) => schema.Append(value.ToString(CultureInfo.InvariantCulture)).Append(':');
+            void Name(string value)
+            {
+                Count(value.Length);
+                schema.Append(value);
+            }
+
+            Count(hud.Lanes.Count);
+            foreach (var lane in hud.Lanes)
+            {
+                Name(lane);
+            }
+
+            Count(hud.Percent.Count);
+            foreach (var percent in hud.Percent)
+            {
+                Name(percent.Lane);
+                Name(percent.Of);
+            }
+
+            var events = EventNames(pack);
+            Count(events.Count);
+            foreach (var raised in events)
+            {
+                Name(raised);
+            }
+
+            var anchors = LocalAnchors(pack);
+            Count(anchors.Count);
+            foreach (var anchor in anchors)
+            {
+                Name(anchor.Name);
+                Name(anchor.Lane);
+            }
+
+            Count(hud.Rows.Count);
+            foreach (var row in hud.Rows)
+            {
+                Name(row.Name);
+                Name(row.Owner);
+            }
+
+            return schema.ToString();
+        }
     }
 
     public sealed class HudRows

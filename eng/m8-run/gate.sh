@@ -1,7 +1,9 @@
-if [ -x "$HOME/Unity/Hub/Editor/7000.0.0a16/Editor/Unity" ]; then
-  U=${U:-$HOME/Unity/Hub/Editor/7000.0.0a16/Editor/Unity}; B=${B:-$HOME/sv-proto}
+linux=$(ls -d "$HOME"/Unity/Hub/Editor/7*/Editor/Unity 2>/dev/null | sort -V | tail -1)
+if [ -n "$linux" ]; then
+  U=${U:-$linux}; B=${B:-$HOME/sv-proto}
 else
-  U=${U:-C:/Program Files/Unity/Hub/Editor/7000.0.0a16/Editor/Unity.exe}; B=${B:-D:/GitHub/_work/sv-proto}
+  windows=$(ls -d "C:/Program Files/Unity/Hub/Editor/"7*/Editor/Unity.exe 2>/dev/null | sort -V | tail -1)
+  U=${U:-$windows}; B=${B:-D:/GitHub/_work/sv-proto}
 fi
 R=${R:-$B/m8-unity}
 P=${P:-$B/m8-harness}
