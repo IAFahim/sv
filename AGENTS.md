@@ -1,6 +1,6 @@
 # sv repository rules (AGENTS.md)
 
-Start here: read `unity-cli-field-notes` (`SKILL.md` and `references/layers-and-library-roles.md`) before touching code or managing agents. Preserve existing repo invariants strictly: never edit `contract/` files, existing test bodies, pinned digests, or `tests/Sv.Tests/StrictFloatOracle.cs`. Keep all C# code comment-free, zero-FMA (`grep`-enforced), deterministic in order, and 0 B allocated on warm runtime paths. Keep `Sv.Core`, `Sv.Rules`, and emitted kernels C# 9 compatible and warning-free on `netstandard2.1` and `net10.0` (`#if NET` for `Vector256` intrinsics only, always paired with a scalar law).
+Start here: read `unity-cli-field-notes` (`SKILL.md` and `references/layers-and-library-roles.md`) before touching code or managing agents. Preserve existing repo invariants strictly: never edit `contract/` files, existing test bodies or pinned digests (the old `tests/Sv.Tests/StrictFloatOracle.cs` went with sv 2.1 on 2026-11-14). Keep all C# code comment-free, zero-FMA (`grep`-enforced), deterministic in order, and 0 B allocated on warm runtime paths. Keep `Sv.Core`, `Sv.Rules`, and emitted kernels C# 9 compatible and warning-free on `netstandard2.1` and `net10.0` (`#if NET` for `Vector256` intrinsics only, always paired with a scalar law).
 
 ## What sv is
 
