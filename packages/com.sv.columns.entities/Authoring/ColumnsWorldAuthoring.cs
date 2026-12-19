@@ -25,7 +25,7 @@ namespace Sv.Columns.Entities
         [Range(0, ColumnWorld.HistoryLimit)]
         public int History;
 
-        [Tooltip("Step in FixedStepSimulationSystemGroup, once per fixed tick, after tl.unity's timelines. Off: once per rendered frame. The pack's timeline cards, outbox and starts run on the fixed step only, so with tl.unity in the project the world switches to it on its own when the timelines load before the world's first step.")]
+        [Tooltip("Step in FixedStepSimulationSystemGroup, once per fixed tick, after tl.unity's timelines. Off: once per rendered frame. The pack's timeline cards, outbox and starts run on the fixed step only; a render-frame world whose pack starts timelines logs one warning.")]
         public bool FixedStep;
 
         sealed class Baker : Baker<ColumnsWorldAuthoring>

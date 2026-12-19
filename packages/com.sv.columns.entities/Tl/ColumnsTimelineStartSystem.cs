@@ -91,31 +91,25 @@ namespace Sv.Columns.Entities.Timelines
     [UpdateAfter(typeof(global::Tl.Unity.TlTimelineRegisterSystem))]
     public partial struct ColumnsTimelineClockSystem : ISystem
     {
-        EntityQuery renderFrameWorlds;
-        EntityQuery running;
+        EntityQuery renderFrameWorldsWithStarts;
         bool warned;
 
         public void OnCreate(ref SystemState state)
         {
-            renderFrameWorlds = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsWorldConfig>().WithAbsent<ColumnsFixedStep>().Build(ref state);
-            running = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsState>().Build(ref state);
-            state.RequireForUpdate(renderFrameWorlds);
+            renderFrameWorldsWithStarts = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsWorldConfig, ColumnsTimelineStart>().WithAbsent<ColumnsFixedStep>().Build(ref state);
+            state.RequireForUpdate(renderFrameWorldsWithStarts);
             state.RequireForUpdate<global::Tl.Unity.TimelineLibrary>();
         }
 
         public void OnUpdate(ref SystemState state)
         {
-            if (running.IsEmptyIgnoreFilter)
+            if (warned)
             {
-                state.EntityManager.AddComponent<ColumnsFixedStep>(renderFrameWorlds);
                 return;
             }
 
-            if (!warned)
-            {
-                warned = true;
-                UnityEngine.Debug.LogWarning("sv columns: the world started stepping on the render frame before tl's timelines loaded, so the pack's timeline cards, outbox and starts are skipped. Tick Fixed Step on ColumnsWorldAuthoring.");
-            }
+            warned = true;
+            UnityEngine.Debug.LogWarning("sv columns: this pack starts tl timelines, but its world steps on the render frame, so the timeline cards, outbox and starts never run. Tick Fixed Step on ColumnsWorldAuthoring.");
         }
     }
 }

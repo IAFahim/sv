@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Sv.Columns.Entities.Timelines;
 using Sv.Columns.Entities.TlTests.Glue;
@@ -10,6 +11,7 @@ using Tl.Unity;
 using Unity.Entities;
 using UnityEngine;
 using UnityEngine.Playables;
+using UnityEngine.TestTools;
 using UnityEngine.Timeline;
 using Object = UnityEngine.Object;
 
@@ -101,7 +103,7 @@ namespace Sv.Columns.Entities.TlTests
         }
 
         [Test]
-        public void A_baked_world_starts_the_packs_timelines_by_name_and_switches_to_the_fixed_step_without_code()
+        public void A_baked_world_starts_the_packs_timelines_by_name_without_code_and_warns_once_on_the_render_frame()
         {
             var json = Pack();
             using var pack = PackJson.Read(json).Compile();
@@ -116,11 +118,12 @@ namespace Sv.Columns.Entities.TlTests
                 Assert.IsTrue(manager.HasBuffer<ColumnsTimelineStart>(config), "the world authoring did not bake the pack's starts");
                 Assert.IsFalse(manager.HasComponent<ColumnsFixedStep>(config), "the authoring asked for the render frame");
 
+                LogAssert.Expect(LogType.Warning, new Regex("steps on the render frame.*Tick Fixed Step"));
                 world.GetExistingSystemManaged<InitializationSystemGroup>().Update();
                 Assert.IsFalse(manager.IsComponentEnabled<TlUnregistered>(unit), "tl did not register the baked timeline");
                 var poison = Find(manager, unit, "poison");
                 Assert.AreNotEqual(0, poison, "the baked director has no poison timeline");
-                Assert.IsTrue(manager.HasComponent<ColumnsFixedStep>(config), "with tl's timelines loaded before the first step, the world did not switch to the fixed step");
+                Assert.IsFalse(manager.HasComponent<ColumnsFixedStep>(config), "the clock is the designer's choice; the glue only warns");
                 var rules = manager.GetBuffer<ColumnsTimelineRule>(config);
                 Assert.AreEqual(1, rules.Length, "one start in the pack, one rule");
                 Assert.AreEqual(pack.Event("LowHealth"), rules[0].Event);
@@ -130,6 +133,7 @@ namespace Sv.Columns.Entities.TlTests
                 Assert.AreEqual(1, manager.GetBuffer<ColumnsTimelineRule>(config).Length, "a second update added the rule again");
                 var starts = world.Unmanaged.GetUnsafeSystemRef<ColumnsTimelineStartSystem>(world.GetExistingSystem<ColumnsTimelineStartSystem>());
                 Assert.AreEqual(1, starts.Resolved);
+                LogAssert.NoUnexpectedReceived();
             }
             finally
             {
