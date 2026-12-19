@@ -154,6 +154,22 @@ namespace Sv.Columns.Entities
         public ushort Timeline;
     }
 
+    [InternalBufferCapacity(4)]
+    public struct ColumnsTimelineStart : IBufferElementData
+    {
+        public int Event;
+        public FixedString64Bytes Timeline;
+        public ushort Resolved;
+    }
+
+    public struct ColumnsHudShown : IComponentData
+    {
+    }
+
+    public struct ColumnsHudRowsShown : IComponentData
+    {
+    }
+
     public struct ColumnsTimelineHeld : IComponentData
     {
         public int Events;

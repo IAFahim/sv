@@ -75,7 +75,7 @@ namespace Sv.Columns.Entities.Timelines
                         now |= bit;
                     }
 
-                    if (rule.Timeline == 0)
+                    if (rule.Timeline == 0 || RepeatsEarlierRule(table, r))
                     {
                         continue;
                     }
@@ -96,6 +96,19 @@ namespace Sv.Columns.Entities.Timelines
             }
 
             players.CopyFromComponentDataArray(held);
+        }
+
+        static bool RepeatsEarlierRule(DynamicBuffer<ColumnsTimelineRule> table, int rule)
+        {
+            for (var earlier = 0; earlier < rule; earlier++)
+            {
+                if (table[earlier].Event == table[rule].Event && table[earlier].Timeline == table[rule].Timeline)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }
