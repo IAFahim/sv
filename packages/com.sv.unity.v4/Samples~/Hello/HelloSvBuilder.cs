@@ -26,19 +26,23 @@ namespace Hello
 
             var folder = Path.GetDirectoryName(builders[0])!.Replace('\\', '/');
             var path = folder + "/Hello sv.unity";
-            if (SceneManager.GetActiveScene().path == path)
+            var objectsPath = folder + "/Hello sv Objects.unity";
+            var active = SceneManager.GetActiveScene();
+            if (active.path == path)
+            {
+                UpgradeScene(active, objectsPath);
                 return;
+            }
             if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
                 return;
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(path) != null)
             {
-                EditorSceneManager.OpenScene(path);
+                UpgradeScene(EditorSceneManager.OpenScene(path), objectsPath);
                 return;
             }
             if (File.Exists(path))
                 throw new IOException("An unreadable Hello sv scene already exists at " + path);
 
-            var objectsPath = folder + "/Hello sv Objects.unity";
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(objectsPath) == null)
             {
                 if (File.Exists(objectsPath))
@@ -60,12 +64,36 @@ namespace Hello
             camera.tag = "MainCamera";
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color32(18, 23, 34, 255);
-            new GameObject("Hello sv").AddComponent<HelloSv>().UseBakedWorld = true;
+            var view = new GameObject("Hello sv").AddComponent<HelloSv>();
+            view.UseBakedWorld = true;
             var subScene = new GameObject("Hello sv Objects").AddComponent<SubScene>();
             subScene.SceneAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(objectsPath);
-            subScene.AutoLoadScene = true;
+            subScene.AutoLoadScene = false;
+            view.SceneObjects = subScene;
             if (!EditorSceneManager.SaveScene(scene, path))
                 throw new IOException("Could not save " + path);
+        }
+
+        static void UpgradeScene(Scene scene, string objectsPath)
+        {
+            var objects = AssetDatabase.LoadAssetAtPath<SceneAsset>(objectsPath);
+            if (objects == null)
+                return;
+            var roots = scene.GetRootGameObjects();
+            var view = roots.Select(root => root.GetComponent<HelloSv>())
+                .FirstOrDefault(candidate => candidate != null && candidate.UseBakedWorld);
+            if (view == null || view.SceneObjects != null)
+                return;
+            var subScene = roots.Select(root => root.GetComponent<SubScene>())
+                .FirstOrDefault(candidate => candidate != null && candidate.SceneAsset == objects);
+            if (subScene == null)
+                return;
+            var wasDirty = scene.isDirty;
+            subScene.AutoLoadScene = false;
+            view.SceneObjects = subScene;
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!wasDirty && !EditorSceneManager.SaveScene(scene))
+                throw new IOException("Could not save " + scene.path);
         }
 
         static void AddSlot(SvWorldAuthoring world, string name, string template)
