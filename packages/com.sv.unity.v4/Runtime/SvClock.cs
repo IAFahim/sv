@@ -15,6 +15,10 @@ namespace Sv.Unity
     {
     }
 
+    public struct SvRenderFrame : IComponentData
+    {
+    }
+
     public unsafe struct SvFrame : IComponentData
     {
         public WorldView World;
