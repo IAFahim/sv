@@ -1,0 +1,40 @@
+name: Upload reviewed preview assets
+on:
+  push:
+    branches: [codex/31-release-sva]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'IAFahim/sv' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: IAFahim/sv
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch and verify the reviewed media
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api /repos/IAFahim/studio/actions/artifacts/17364102209/zip > source.zip
+          echo "60ac34fdf8cda81b3c8326f7fbcf70b5da7736e1d9ff178596612ef02d11e3de  source.zip" | sha256sum -c -
+          unzip -p source.zip 'previews/sv - Hello sv.jpg' > hello-sv-v2.jpg
+          echo "cf5b86166bfc2def84b0b7206382a6784b9b0319b21e50c0ef0c12f64542d13b  hello-sv-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/sv - Hello sv.png' > hello-sv-v2.png
+          echo "2c03c5e1fdccfbeeda079bf2f33d6ae3f55e4c77886327b6f81b0c6ba46c1e4d  hello-sv-v2.png" | sha256sum -c -
+          unzip -p source.zip 'previews/sv - Arena.jpg' > arena-v2.jpg
+          echo "4d8e7e19c64ed96ad0d9681d86f16473f3caedba8d5b04b10939908466915699  arena-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/sv - Arena.png' > arena-v2.png
+          echo "bce9e1076993cbadaee028e7b28b4f9d655233e47e5feb3f8c9067fb237a3283  arena-v2.png" | sha256sum -c -
+      - name: Add only new release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view media --json isPrerelease >/dev/null 2>&1; then
+            gh release create media --target 852d1c7bf7084c75e2073d4a89aac53406090b91 --prerelease --latest=false --title "Studio demo media" --notes "Silent previews and stills for the Studio demo browser. This pre-release contains media only."
+          fi
+          test "$(gh release view media --json isPrerelease --jq .isPrerelease)" = true
+          gh release upload media hello-sv-v2.jpg hello-sv-v2.png arena-v2.jpg arena-v2.png
+          gh release view media --json assets --jq '.assets[] | [.name, .size, .digest] | @tsv'
