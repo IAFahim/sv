@@ -62,7 +62,7 @@ namespace Sv
         {
             var most = (items + MinimumRange - 1) / MinimumRange;
             var used = parts < most ? parts : most;
-            if (used < 1 || part >= used)
+            if (used < 1 || (uint)part >= (uint)used)
             {
                 from = items;
                 to = items;
