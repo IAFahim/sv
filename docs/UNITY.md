@@ -1,6 +1,6 @@
 # sv in Unity 7
 
-The newest Unity 7 editor (the `sv Unity` CI job ran 7000.0.0b1 on 2026-12-17), Entities 7.0.0, Collections 7.0.0, Burst 2.0.0. sv does not reference tl or Unity; the Unity adapter and the tl glue live in the host.
+The newest Unity 7 editor (the `sv Unity` CI job ran 7000.0.0b2 on 2026-12-20), Entities 7.0.0, Collections 7.0.0, Burst 2.0.0. sv does not reference tl or Unity; the Unity adapter and the tl glue live in the host.
 
 ## Packages
 

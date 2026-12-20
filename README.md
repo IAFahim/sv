@@ -304,7 +304,7 @@ var world = MyGame.Sv.PackWorld.Create(new HostOptions { Workers = 11, EntityCap
 
 The quickest start is the **Hello sv** sample (Package Manager > sv Unity Adapter v4 > Samples): chapter 1 in Unity, with the same numbers and digests, and a guide for designers. `SvWorld` has the same calls as chapter 5. For ECS, `SvEntities.Publish` and `SvEntities.Attach` give entities slots and `SvStepSystem` steps the world. Details and the tl setup: `docs/UNITY.md`.
 
-What is proven in Unity: every phase runs as Burst at 1 and 11 job workers with digests equal to .NET (141 EditMode tests with the tl leg, all green in the `sv Unity` job on 7000.0.0b1 at 0fa09a6; also from a fresh clone into a new project; one of them enters Play mode and proves the auto-created `SvStepSystem` in the default world steps sv and frees the slots of destroyed entities), and a built **Linux player** (CoreCLR, Burst compiled ahead of time) replays 37 recorded scenarios with every digest equal to .NET (`eng/player-smoke.sh`).
+What is proven in Unity: every phase runs as Burst at 1 and 11 job workers with digests equal to .NET (153 EditMode tests with the tl leg, all green in the `sv Unity` job on 7000.0.0b2 at 34c956e; also from a fresh clone into a new project; one of them enters Play mode and proves the auto-created `SvStepSystem` in the default world steps sv and frees the slots of destroyed entities), and a built **Linux player** (CoreCLR, Burst compiled ahead of time) replays 37 recorded scenarios with every digest equal to .NET (`eng/player-smoke.sh`).
 
 ---
 
