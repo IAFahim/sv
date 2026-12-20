@@ -6,6 +6,7 @@ using Sv.Host;
 using Sv.Unity;
 using Unity.Collections;
 using Unity.Entities;
+using Unity.Scenes;
 using UnityEngine;
 using EcsWorld = Unity.Entities.World;
 using Event = Hello.Sv.Event;
@@ -17,6 +18,7 @@ namespace Hello
         [Min(0.1f)] public float SecondsBeforeHits = 1.5f;
         [Min(0.1f)] public float SecondsBeforeHealing = 2.75f;
         public bool UseBakedWorld;
+        public SubScene? SceneObjects;
 
         const int PhysicalHit = 30;
         const int FireHit = 45;
@@ -35,6 +37,7 @@ namespace Hello
         static Color Recovery => new Color32(151, 227, 157, 255);
 
         Trial? trial;
+        bool requestedScene;
         long pendingFrame = -1;
         int frame;
         float next;
@@ -51,6 +54,7 @@ namespace Hello
 
         void OnEnable()
         {
+            requestedScene = false;
             if (!UseBakedWorld)
                 Restart();
         }
@@ -126,6 +130,16 @@ namespace Hello
             if (ecs == null || !ecs.IsCreated)
                 return false;
             var manager = ecs.EntityManager;
+            if (SceneObjects != null && !requestedScene)
+            {
+                var scene = SceneSystem.GetSceneEntity(ecs.Unmanaged, SceneObjects.SceneGUID);
+                if (scene == Entity.Null || !manager.HasBuffer<ResolvedSectionEntity>(scene)
+                    || manager.GetBuffer<ResolvedSectionEntity>(scene, true).Length == 0)
+                    return false;
+                if (!SceneSystem.IsSceneLoaded(ecs.Unmanaged, scene))
+                    SceneSystem.LoadSceneAsync(ecs.Unmanaged, sceneEntity: scene);
+                requestedScene = true;
+            }
             using var handles = manager.CreateEntityQuery(ComponentType.ReadOnly<SvWorldHandle>(), ComponentType.ReadOnly<SvWorldConfig>());
             if (handles.CalculateEntityCount() != 1 || handles.GetSingleton<SvWorldConfig>().Pack.ToString() != "Hello.Sv")
                 return false;

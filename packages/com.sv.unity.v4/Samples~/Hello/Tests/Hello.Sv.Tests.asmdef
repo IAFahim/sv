@@ -3,6 +3,7 @@
     "rootNamespace": "Hello",
     "references": [
         "Hello.Sv",
+        "Unity.Scenes",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],
