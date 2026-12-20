@@ -72,6 +72,13 @@ else
   echo "FAIL samples/Sv.Columns.Hello output differs from samples/Sv.Columns.Hello/expected.txt"
 fi
 
+if dotnet run --no-build -c Release --project samples/Sv.ApiTour | grep -v '^last frame, microseconds per phase' | diff -u --strip-trailing-cr samples/Sv.ApiTour/expected.txt - >/dev/null; then
+  echo "ok   samples/Sv.ApiTour prints samples/Sv.ApiTour/expected.txt (phase timings left out)"
+else
+  failed=1
+  echo "FAIL samples/Sv.ApiTour output differs from samples/Sv.ApiTour/expected.txt"
+fi
+
 note "v4 rollback sample"
 if dotnet run --no-build -c Release --project samples/Sv.Columns.Rollback | diff -u --strip-trailing-cr samples/Sv.Columns.Rollback/expected.txt - >/dev/null; then
   echo "ok   samples/Sv.Columns.Rollback prints samples/Sv.Columns.Rollback/expected.txt"

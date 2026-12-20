@@ -1,0 +1,61 @@
+
+=== 1 create, spawn, send, step, read
+slots: hero 0 knight 64 goblin 128   (a template fills its own 64-entity chunk, so slots start at 0, 64, 128)
+before: hero health 100  knight shield 15  MaxHealth(stat, raw) 100
+frame before Step: 0
+frame after Step: 1  hero health 70  knight health 55 shield 0
+LastDigest 01D5EE875E9A6337  Digest() 01D5EE875E9A6337
+
+=== 2 events: edges this frame, level now
+event LowHealth slot 0 entered  Level now: True
+event LowHealth slot 0 left  Level now: False
+
+=== 3 stat ops: a modifier with a source, removed by source
+MaxHealth raw: 100
+after Added +5000 (source 7): 5100
+after Multi +5000 (source 8): 7650
+after RemoveSource 7:         150
+
+=== 3b stat shapes and layers
+Added        20: MaxHealth 100 -> 120
+Additive   5000: MaxHealth 100 -> 150
+Multi      5000: MaxHealth 100 -> 150
+Cap         120: MaxHealth 100 -> 100
+Core Added 50 then External Multi 10000: MaxHealth 100 -> 300
+
+=== 4 rewind and replay
+Epoch 5, oldest in ring 1, rewinding to epoch 3 (state at the start of frame 4)
+Rewind returned True, Frame is now 4
+straight digest 561E56E6B82FB175   rewound and replayed 561E56E6B82FB175   equal: True
+ring holds epochs 1..5; Rewind(oldest - 1) False, Rewind(current + 1) False, Rewind(oldest) True
+
+=== 5 late input: a record that arrives after its frame
+Late(2, ...) placed it at frame 2; Resolve True; ReplayFaults 0
+digest after Resolve E0C1850B296ACE47   a straight run that had it at frame 2 E0C1850B296ACE47   equal: True
+
+=== 6 the digest does not depend on workers, parts, storage
+workers  1 parts 64 Shared digest EA2F6A6F8F610424
+workers  4 parts 64 Shared digest EA2F6A6F8F610424
+workers 11 parts 16 Shared digest EA2F6A6F8F610424
+workers  4 parts 64 Dense  digest EA2F6A6F8F610424
+
+=== 7 sending from several threads
+4 threads x 10 sends of 1 Physical: hero health 60 (100 - 40)
+FrameLoop.Send from a second thread in one frame: InvalidOperationException: sv: FrameLoop.Send was called from two threads in one frame; give each game thread its own writer (HostOptions.ExternalWriters and Sender(i))
+
+=== 8 what a frame costs: phase marks
+raw arena grows 0, external drops 0, input log dropped 0
+
+=== 9 a pack is data: compile, hash, diagnostics
+Compile ok True, PackHash 0EB68FE438A2EF3D, generated Layout.PackHash 0EB68FE438A2EF3D
+negative rule id: ok False; rules.sv.json(253): error SV0009: rule id -3 is negative; ids are 0 or more
+
+=== 10 the oracle: the slow reference interpreter against the compiled kernels
+reference: hero health 70, knight health 85 shield 0
+compiled:  hero health 70, knight health 85 shield 0
+
+=== 11 misuse fails loudly
+ArgumentOutOfRangeException: sv: kind and channel are 0 to 255 (Parameter 'kind')
+ObjectDisposedException: sv: this FrameLoop was disposed
+Object name: 'FrameLoop'.
+InvalidOperationException: sv: the world is full

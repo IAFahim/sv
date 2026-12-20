@@ -6,7 +6,7 @@ Release `v3.0.0`. This document is meant to be read once, top to bottom, by some
 dotnet run -c Release --project samples/Sv.ApiTour
 ```
 
-Its output sections 1 to 11 are the `text` blocks below (only the microsecond timings in section 8 differ per run). The `sv` command-line output in section 6 was produced by the built tool on the same pack. Blocks quoted from source say so. Everything was run on 2026-11-16 (Linux, .NET 10; the Unity facts on Unity 7000.0.0a16). Companion docs: `README.md` (the course), `docs/PRODUCTION-CHECKLIST.md` (what to configure), `contract/` (the normative law), `docs/DEMO.md` (a 10-minute demo).
+Its output sections 1 to 11 are the `text` blocks below (only the microsecond timings in section 8 differ per run). The whole output without those timings is `samples/Sv.ApiTour/expected.txt`, which `eng/v3-verify.sh` and every CI leg compare. The `sv` command-line output in section 6 was produced by the built tool on the same pack. Blocks quoted from source say so. Everything was run on 2026-11-16 (Linux, .NET 10; the Unity facts on Unity 7000.0.0a16). Companion docs: `README.md` (the course), `docs/PRODUCTION-CHECKLIST.md` (what to configure), `contract/` (the normative law), `docs/DEMO.md` (a 10-minute demo).
 
 ## 1. What sv is, in one paragraph
 
