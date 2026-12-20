@@ -9,6 +9,10 @@ namespace Sv.Columns.Entities.Samples.Arena
         public Entity Target;
         public int Channel;
         public int Amount;
+        public float HitInterval;
+        public float FirstHitDelay;
+        internal double NextHit;
+        internal bool Started;
     }
 
     public struct ArenaHealth : IComponentData
@@ -25,10 +29,12 @@ namespace Sv.Columns.Entities.Samples.Arena
     public partial struct ArenaAttackSystem : ISystem
     {
         ComponentLookup<ColumnsSlot> slots;
+        ComponentLookup<ArenaHealth> health;
 
         public void OnCreate(ref SystemState state)
         {
             slots = state.GetComponentLookup<ColumnsSlot>(true);
+            health = state.GetComponentLookup<ArenaHealth>(true);
             state.RequireForUpdate<ColumnsState>();
         }
 
@@ -36,10 +42,13 @@ namespace Sv.Columns.Entities.Samples.Arena
         public void OnUpdate(ref SystemState state)
         {
             slots.Update(ref state);
+            health.Update(ref state);
             state.Dependency = new AttackJob
             {
                 Sender = SystemAPI.GetSingleton<ColumnsState>().Sender,
                 Slots = slots,
+                Health = health,
+                Time = SystemAPI.Time.ElapsedTime,
             }.ScheduleParallel(state.Dependency);
         }
 
@@ -51,12 +60,28 @@ namespace Sv.Columns.Entities.Samples.Arena
             [ReadOnly]
             public ComponentLookup<ColumnsSlot> Slots;
 
-            void Execute(in ArenaAttack attack, in ColumnsSlot slot)
+            [ReadOnly]
+            public ComponentLookup<ArenaHealth> Health;
+
+            public double Time;
+
+            void Execute(ref ArenaAttack attack, in ColumnsSlot slot)
             {
-                if (Slots.TryGetComponent(attack.Target, out var target))
+                if (!Slots.TryGetComponent(attack.Target, out var target)) return;
+                if (attack.HitInterval > 0f)
                 {
-                    Sender.SendFrom(slot.Value, target.Value, attack.Channel, attack.Amount);
+                    if (Health.TryGetComponent(attack.Target, out var targetHealth) && targetHealth.Dead) return;
+                    if (!attack.Started)
+                    {
+                        attack.Started = true;
+                        attack.NextHit = Time + attack.FirstHitDelay;
+                    }
+
+                    if (Time < attack.NextHit) return;
+                    attack.NextHit = Time + attack.HitInterval;
                 }
+
+                Sender.SendFrom(slot.Value, target.Value, attack.Channel, attack.Amount);
             }
         }
     }

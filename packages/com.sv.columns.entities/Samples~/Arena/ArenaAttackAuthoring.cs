@@ -13,6 +13,14 @@ namespace Sv.Columns.Entities.Samples.Arena
 
         public int Amount = 5;
 
+        [Tooltip("Seconds between hits. Zero sends once per simulation update.")]
+        [Min(0f)]
+        public float HitInterval;
+
+        [Tooltip("Seconds before the first paced hit, after the attacker and target have slots.")]
+        [Min(0f)]
+        public float FirstHitDelay;
+
         sealed class Baker : Baker<ArenaAttackAuthoring>
         {
             public override void Bake(ArenaAttackAuthoring authoring)
@@ -30,32 +38,9 @@ namespace Sv.Columns.Entities.Samples.Arena
                     Target = GetEntity(authoring.Target, TransformUsageFlags.None),
                     Channel = pack.Channel(authoring.Channel),
                     Amount = authoring.Amount,
+                    HitInterval = authoring.HitInterval,
+                    FirstHitDelay = authoring.FirstHitDelay,
                 });
-            }
-        }
-    }
-
-    public sealed class ArenaHealthAuthoring : MonoBehaviour
-    {
-        public ColumnsWorldAuthoring? World;
-
-        public string Lane = "Health";
-
-        public string DeadEvent = "Dead";
-
-        sealed class Baker : Baker<ArenaHealthAuthoring>
-        {
-            public override void Bake(ArenaHealthAuthoring authoring)
-            {
-                DependsOn(authoring.World);
-                if (authoring.World == null || authoring.World.Pack == null)
-                {
-                    throw new MissingReferenceException("ArenaHealthAuthoring on " + authoring.name + " needs its World (with a pack) wired in the Inspector");
-                }
-
-                DependsOn(authoring.World.Pack);
-                using var pack = PackJson.Read(authoring.World.Pack.text).Compile();
-                AddComponent(GetEntity(TransformUsageFlags.None), new ArenaHealth { Lane = pack.Lane(authoring.Lane), DeadEvent = pack.Event(authoring.DeadEvent) });
             }
         }
     }

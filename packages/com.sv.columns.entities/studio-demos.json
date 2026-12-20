@@ -1,0 +1,42 @@
+{
+  "demos": [
+    {
+      "sample": "Arena",
+      "scene": "Arena",
+      "shows": "A fire caster attacks a training dummy until it falls.",
+      "changes": "Each hit removes five health and the final hit ends the round.",
+      "tryIt": "Press Replay for another round. Double Hit Interval on Fire Caster to slow the attacks.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/sv/releases/download/media/arena-v2.jpg",
+          "title": "Watch",
+          "seconds": 4.75,
+          "captions": [
+            {
+              "start": 0,
+              "end": 0.6,
+              "text": "The dummy starts at 100 health."
+            },
+            {
+              "start": 0.6,
+              "end": 3.95,
+              "text": "Each fire bolt removes 5 health."
+            },
+            {
+              "start": 3.95,
+              "end": 4.75,
+              "text": "At zero the dummy falls and the attacks stop."
+            }
+          ],
+          "captionAtTop": true
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/sv/releases/download/media/arena-v2.png",
+          "title": "Still"
+        }
+      ]
+    }
+  ]
+}

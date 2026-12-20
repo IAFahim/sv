@@ -13,5 +13,14 @@ namespace Hello
         [Test]
         public void The_sample_prints_the_same_numbers_and_digests_as_the_dotnet_host() =>
             Assert.That(HelloSv.Run(), Is.EqualTo(Expected));
+
+        [Test]
+        public void Running_twice_restarts_health_shield_and_the_digest()
+        {
+            var first = HelloSv.Run();
+            var replay = HelloSv.Run();
+
+            Assert.That(replay, Is.EqualTo(first));
+        }
     }
 }
