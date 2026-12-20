@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
+using Unity.Core;
 using Unity.Entities;
+using UnityEditor.PackageManager;
 
 namespace Sv.Columns.Entities.Samples.Arena.Tests
 {
@@ -153,6 +155,62 @@ namespace Sv.Columns.Entities.Samples.Arena.Tests
                 }
 
                 Assert.IsTrue(manager.GetComponentData<ArenaHealth>(victim).Dead, "four hits of 30 Fire leave the dummy dead");
+            }
+            finally
+            {
+                world.Dispose();
+                blob.Dispose();
+            }
+        }
+        [Test]
+        public void PacedArenaSendsTwentyHitsAndStopsWhenDead()
+        {
+            var package = PackageInfo.FindForAssembly(typeof(ColumnsStepSystem).Assembly);
+            var json = File.ReadAllText(Path.Combine(package.resolvedPath, "Samples~", "Arena", "arena.json"));
+            var blob = ColumnsPacks.Create(json);
+            using var pack = PackJson.Read(json).Compile();
+            var world = new World("sv columns paced arena");
+            try
+            {
+                var manager = world.EntityManager;
+                var attack = world.CreateSystem<ArenaAttackSystem>();
+                var step = world.CreateSystem<ColumnsStepSystem>();
+                var read = world.CreateSystem<ArenaHealthSystem>();
+                var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+                manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64, Writers = 1 });
+                var dummy = new ColumnsTemplate { Value = pack.Template("dummy") };
+                var target = manager.CreateEntity(typeof(ColumnsTemplate), typeof(ArenaHealth));
+                manager.SetComponentData(target, dummy);
+                manager.SetComponentData(target, new ArenaHealth { Lane = pack.Lane("Health"), DeadEvent = pack.Event("Dead") });
+                var caster = manager.CreateEntity(typeof(ColumnsTemplate), typeof(ArenaAttack));
+                manager.SetComponentData(caster, dummy);
+                manager.SetComponentData(caster, new ArenaAttack
+                {
+                    Target = target,
+                    Channel = pack.Channel("Fire"),
+                    Amount = 5,
+                    HitInterval = 0.25f,
+                    FirstHitDelay = 0.25f,
+                });
+                using var state = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsState>());
+                var fireTaken = pack.Lane("FireTaken");
+
+                for (var frame = 0; frame < 50; frame++)
+                {
+                    world.SetTime(new TimeData(frame * 0.125, 0.125f));
+                    attack.Update(world.Unmanaged);
+                    step.Update(world.Unmanaged);
+                    read.Update(world.Unmanaged);
+                    manager.CompleteAllTrackedJobs();
+
+                    var hits = frame < 3 ? 0 : Math.Min(20, 1 + (frame - 3) / 2);
+                    var shown = manager.GetComponentData<ArenaHealth>(target);
+                    Assert.That(shown.Value, Is.EqualTo(100 - 5 * hits), "health at frame " + frame);
+                    Assert.That(shown.Dead, Is.EqualTo(hits == 20), "dead event at frame " + frame);
+                    var slot = manager.GetComponentData<ColumnsSlot>(target).Value;
+                    Assert.That(state.GetSingleton<ColumnsState>().View.Get(slot, fireTaken),
+                        Is.EqualTo(5 * hits), "fire taken at frame " + frame);
+                }
             }
             finally
             {

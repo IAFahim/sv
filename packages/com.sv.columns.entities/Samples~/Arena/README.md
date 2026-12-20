@@ -1,10 +1,11 @@
-# Arena sample
+# Arena
 
-Units hit each other with Fire through a Burst `IJobEntity` and read their Health and the Dead event back through another.
+The fire caster sends one hit at a time through sv. The training dummy starts with 100 Health and loses 5 per hit. Watch its health bar and the Dead event, then select **Replay** to reload the fighters and start a fresh round.
 
-1. Make a SubScene. Add a GameObject with `ColumnsWorldAuthoring` and wire `arena.json` from this folder.
-2. Add two unit GameObjects with `ColumnsEntityAuthoring` (World: the first object; Template: `dummy`).
-3. On the attacker add `ArenaAttackAuthoring` (World, Target: the other unit, Channel `Fire`, Amount 5). On the target add `ArenaHealthAuthoring` (World, Lane `Health`, Dead Event `Dead`).
-4. Enter Play mode. `ArenaAttackSystem` sends before `ColumnsStepSystem` steps; `ArenaHealthSystem` copies Health and whether the Dead event is raised into `ArenaHealth` in the presentation group, which the Entities Hierarchy shows. After 20 hits of 5 Fire the target is at 0 Health and `Dead` turns on, and it stays on.
+1. Import **Arena** from the **sv columns for Entities** package's Samples tab.
+2. Choose **sv > Samples > Build Arena**. In Studio, **Studio > Set Up All Demos** builds it automatically.
+3. Open **Arena.unity** in the imported sample folder and press Play. The round starts as soon as the fighters are ready.
 
-`Tests/ArenaSampleTests.cs` runs the same systems in a hand-made world and checks Health and Dead every frame against a plain `ColumnWorld`.
+To tune the round, open **Arena Fighters** in the Hierarchy. On **Fire Caster**, edit **Amount**, **First Hit Delay**, or **Hit Interval** in the Inspector. An interval of zero sends one hit per simulation update. **Training Dummy** reads Health and the Dead event from the rules in **arena.json**, wired through **Arena Rules**. The builder keeps existing scenes when run again.
+
+The attacker sends records with a Burst job before the columns step. A second Burst job reads the resolved Health and Dead event for the display. The Edit Mode tests check those results against the standalone world and verify that the paced demo sends exactly twenty hits and stops sending after death.
