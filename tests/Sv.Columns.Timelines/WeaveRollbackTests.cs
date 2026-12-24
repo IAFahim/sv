@@ -117,7 +117,7 @@ namespace Sv.Columns.Timelines
 
             Resolver.Resolve(World.View, default);
             timelines.Tick(players, true);
-            new Tl.Generated.TlAuto_Sv_Columns_Timelines { C0_PoisonCard = cards, C1_FireOut = fire, C2_HealingOut = healing }.Run(timelines, players, true);
+            new Tl.Generated.TlAuto_Sv_Columns_Timelines { PoisonCard = cards, FireOut = fire, HealingOut = healing }.Run(timelines, players, true);
             Drain(MemoryMarshal.Cast<PoisonCard, int>(cards.AsSpan()), Rig.Card);
             Drain(MemoryMarshal.Cast<FireOut, int>(fire.AsSpan()), Rig.Fire);
             Drain(MemoryMarshal.Cast<HealingOut, int>(healing.AsSpan()), Rig.Healing);

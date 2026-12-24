@@ -115,7 +115,7 @@ namespace Sv.NorthStar3
         {
             Record("frame " + Host.Frame);
             world.Tick(players, true);
-            var system = new Tl.Generated.TlAuto_Sv_NorthStar3 { C0_PoisonOut = poison.AsSpan(0, Capacity), C1_BleedingOut = bleeding.AsSpan(0, Capacity) };
+            var system = new Tl.Generated.TlAuto_Sv_NorthStar3 { PoisonOut = poison.AsSpan(0, Capacity), BleedingOut = bleeding.AsSpan(0, Capacity) };
             if (tlWorkers != null)
             {
                 system.Run(world, players, true, tlWorkers);
