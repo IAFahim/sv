@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: IAFahim/tl
-          ref: 2c2c468ed4bb9b9e1b869308ff6eab4b32dd4b33
+          ref: 34d462dd18e4946aa2af2b676ef7a91738e3c1c9
           path: tl
 
       - uses: actions/setup-dotnet@v5
