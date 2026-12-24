@@ -135,7 +135,7 @@ namespace Sv.Columns.Timelines
             for (var entity = 0; entity < Capacity; entity++)
             {
                 var run = view.RunOf(entity);
-                for (var slot = 0; slot < view.CountOf(entity); slot++)
+                for (var slot = 0; slot < view.SlotCountOf(entity); slot++)
                 {
                     if (run[slot].Timeline != 0 && (run[slot].Flags & PlaybackFlags.Stopping) == 0)
                     {

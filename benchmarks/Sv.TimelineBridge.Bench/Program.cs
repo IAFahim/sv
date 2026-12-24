@@ -110,6 +110,6 @@ static unsafe ulong Digest(ColumnWorld world, PlaybackTable players)
     var hash = TlStateHash.Begin();
     hash.Lane(world.Digest());
     var view = players.View;
-    for (var s = 0; s < players.EntityCapacity; s++) hash.Slots(view.RunOf(s), view.CountOf(s));
+    for (var s = 0; s < players.EntityCapacity; s++) hash.Slots(view.RunOf(s), view.SlotCountOf(s));
     return hash.Value;
 }
