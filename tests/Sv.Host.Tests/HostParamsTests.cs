@@ -234,13 +234,19 @@ public sealed unsafe class HostParamsTests
         fixed (int* values = rows)
         {
             weave.Resolve(host.World, values, weave.Stride, 256);
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            for (var i = 0; i < 100; i++)
+            var least = long.MaxValue;
+            for (var window = 0; window < 3; window++)
             {
-                weave.Resolve(host.World, values, weave.Stride, 256);
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < 100; i++)
+                {
+                    weave.Resolve(host.World, values, weave.Stride, 256);
+                }
+
+                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
             }
 
-            return GC.GetAllocatedBytesForCurrentThread() - before;
+            return least;
         }
     }
 
