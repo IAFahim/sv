@@ -144,7 +144,7 @@ namespace Sv.Columns.Timelines
         public void Write(int frame, ColumnWorld world, List<Cell> cells)
         {
             timelines.Tick(players, true);
-            var system = new Tl.Generated.TlAuto_Sv_Columns_Timelines { C0_PoisonCard = cards, C1_FireOut = fire, C2_HealingOut = healing };
+            var system = new Tl.Generated.TlAuto_Sv_Columns_Timelines { PoisonCard = cards, FireOut = fire, HealingOut = healing };
             if (workers != null)
             {
                 system.Run(timelines, players, true, workers);

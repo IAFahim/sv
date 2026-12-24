@@ -33,7 +33,7 @@ namespace Sv.Kernels.NorthStar3.Glue
         public void TickAndFillOutboxes()
         {
             timelines.Tick(players, true);
-            var outboxColumns = new Tl.Generated.TlAuto_Sv_NorthStar3 { C0_PoisonOut = poisonOutbox, C1_BleedingOut = bleedingOutbox };
+            var outboxColumns = new Tl.Generated.TlAuto_Sv_NorthStar3 { PoisonOut = poisonOutbox, BleedingOut = bleedingOutbox };
             if (tlWorkers != null)
             {
                 outboxColumns.Run(timelines, players, true, tlWorkers);
