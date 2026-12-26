@@ -62,6 +62,18 @@ case "${1:-check}" in
       { echo "invalid tl pin in $stamp" >&2; exit 1; }
     if [ -n "${TL_UNITY_ROOT:-${TL_ROOT:-}}" ] || [ -d "$checkout" ]; then
       package=$(tl_package_path "$checkout")
+      pin=$(sed -n -e 's/^tl=//p' -e 's/^tl\.unity=//p' "$stamp")
+      revision=unknown
+      if [ -e "$checkout/.git" ]; then
+        revision=$(git -C "$checkout" rev-parse HEAD)
+        changes=$(git --no-optional-locks -C "$checkout" status --porcelain -- "${package#"$checkout/"}" src/Tl.Gen.CSharp)
+        if [ -n "$changes" ]; then
+          revision="$revision with package or generator edits"
+        fi
+      fi
+      if [ "$revision" != "$pin" ]; then
+        echo "warning: local tl at $checkout is $revision, CI pins $pin in eng/tl-plain.stamp" >&2
+      fi
       manifest="$package/Tools~/generators.stamp"
       validate "$manifest" "$package/$relative"
       cmp -s "$package/$relative" "$dll" ||

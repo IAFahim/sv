@@ -11,7 +11,7 @@ The newest Unity 7 editor (the `sv Unity` CI job ran 7000.0.0b2 on 2026-12-20), 
 | `com.sv.columns` | sv v4: `Sv.Columns` copied verbatim by `tools/sync-unity.sh`, plus `ColumnHost` (MonoBehaviour) and `ColumnStepper` (managed jobs) |
 | `com.sv.columns.entities` | sv v4 in Entities and Burst: the frame as two Burst jobs, an `ISystem`, components, bakers and an Arena sample (below) |
 
-Edit shared C# in `src`. Run `bash tools/sync-unity.sh` to refresh both packages and `bash tools/sync-unity.sh --check` to compare the sources, assembly definitions, compiler settings, checksums and columns fixtures. The same command refreshes the Hello and Arena sample packs. Sync preserves existing GUIDs and generates metadata for new mirror paths from the package name and relative path. Commit the new metadata with the source. Restore missing tracked GUIDs from git. Keep the Unity jobs and authoring in the adapter folders. `HostPack.Plan.cs`, `ColumnRunner.cs` and `HostParams.cs` belong to the .NET host. The mirror excludes them.
+Edit shared C# in `src`. Run `bash tools/sync-unity.sh` to refresh both packages and `bash tools/sync-unity.sh --check` to compare the sources, assembly definitions, compiler settings, checksums and columns fixtures. The same command refreshes the Hello and Arena sample packs. Restore missing tracked metadata from git to preserve GUIDs. For new paths, sync copies the files and reports missing metadata. Import once in Unity, commit the generated metadata and rerun the check. Keep the Unity jobs and authoring in the adapter folders. `HostPack.Plan.cs`, `ColumnRunner.cs` and `HostParams.cs` belong to the .NET host. The mirror excludes them.
 
 ## Use
 

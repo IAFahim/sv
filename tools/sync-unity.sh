@@ -89,34 +89,15 @@ columns_settings() {
   printf '%s\n' '-nullable:enable' '-nowarn:UAL0010,UAL0013' > "$expected/Runtime/Columns/csc.rsp"
 }
 
-asset_metadata() {
-  local dest=$1 expected=$2 package=$3 file relative guid tracked
+check_metadata() {
+  local dest=$1 expected=$2 file
   find "$expected" -mindepth 1 -name '*~' -prune -o ! -name '*.meta' -print > "$stage/assets"
   while IFS= read -r file; do
     file="$dest/${file#"$expected/"}"
-    [ -s "$file.meta" ] && continue
-    relative="com.sv.$package/${file#"$dest/"}"
-    tracked="$root/packages/$relative.meta"
-    if [ "$mode" = check ] || { [ "$file.meta" = "$tracked" ] && git -C "$root" ls-files --error-unmatch "$tracked" >/dev/null 2>&1; }; then
-      echo "missing metadata: $file.meta (restore existing GUIDs from git)" >&2
+    if [ ! -s "$file.meta" ]; then
+      echo "missing $file.meta: restore tracked GUIDs from git or import new assets once in Unity and commit their metadata" >&2
       failed=1
-      continue
     fi
-    guid=$(printf '%s' "$relative" | md5sum | cut -c1-32)
-    {
-      printf 'fileFormatVersion: 2\nguid: %s\n' "$guid"
-      if [ -d "$file" ]; then
-        printf 'folderAsset: yes\nDefaultImporter:\n  externalObjects: {}\n'
-      else
-        case "$file" in
-          *.cs) printf 'MonoImporter:\n  externalObjects: {}\n  serializedVersion: 2\n  defaultReferences: []\n  executionOrder: 0\n  icon: {instanceID: 0}\n' ;;
-          *.asmdef) printf 'AssemblyDefinitionImporter:\n  externalObjects: {}\n' ;;
-          */package.json) printf 'PackageManifestImporter:\n  externalObjects: {}\n' ;;
-          *) printf 'DefaultImporter:\n  externalObjects: {}\n' ;;
-        esac
-      fi
-      printf '  userData:\n  assetBundleName:\n  assetBundleVariant:\n'
-    } > "$file.meta"
   done < "$stage/assets"
 }
 
@@ -170,7 +151,7 @@ mirror() {
     done < "$stage/present"
   done
   if [ -d "$dest" ]; then
-    asset_metadata "$dest" "$expected" "$package"
+    check_metadata "$dest" "$expected"
   fi
   echo "com.sv.$package: $mode ($(wc -l < "$expected/SHA256SUMS") source and fixture files)"
 }

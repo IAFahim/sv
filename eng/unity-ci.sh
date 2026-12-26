@@ -27,6 +27,8 @@ version="$(basename "$(dirname "$(dirname "$unity")")")"
 probe="${SV_UNITY_PROBE:-${XDG_CACHE_HOME:-$HOME/.cache}/sv-unity-probe-$version}"
 out="${SV_UNITY_OUT:-$root/artifacts/sv-unity}"
 steps="${SV_UNITY_STEPS:-compile EditMode bench}"
+source "$root/eng/tl-package.sh"
+configure_tl_probe engine || exit 1
 echo "unity $unity ($version), probe $probe, steps: $steps"
 bash "$root/tools/sync-unity.sh" --check || exit 1
 if pgrep -af 'Unity' | grep -F -- "-projectPath $probe" >/dev/null; then echo "an Editor already has $probe open" >&2; exit 1; fi
@@ -35,18 +37,12 @@ if [ ! -f "$probe/ProjectSettings/ProjectVersion.txt" ]; then
   rm -rf "$probe"
   "$unity" -batchmode -nographics -quit -createProject "$probe" -logFile "$out/create.log" || { echo "project creation failed: $out/create.log" >&2; exit 1; }
 fi
-source "$root/eng/tl-package.sh"
-set -e
-tl_path=$(tl_probe)
-set +e
-tl_commit=$(git -C "$tl_path" rev-parse HEAD 2>/dev/null || echo "$tl_path")
-echo "tl leg on: $tl_path ($tl_commit)"
 cat > "$probe/Packages/manifest.json" <<JSON
 {
   "dependencies": {
     "com.sv.engine": "file:$root/packages/com.sv.engine",
     "com.sv.unity.v4": "file:$root/packages/com.sv.unity.v4",
-    "com.tl.unity": "file:$tl_path",
+${tl_dependency}
     "com.unity.entities": "7.0.0",
     "com.unity.burst": "2.0.0",
     "com.unity.collections": "7.0.0",
@@ -75,11 +71,11 @@ cat > "$probe/Assets/SvBench/Editor/SvBench.Editor.asmdef" <<'JSON'
 JSON
 cp "$root/packages/com.sv.unity.v4/Runtime/csc.rsp" "$probe/Assets/SvBench/Editor/csc.rsp"
 state="$probe/sv-ci.state"
-if [ "$(cat "$state" 2>/dev/null)" != "${tl_commit:-none} done" ]; then
-  echo "probe Library reset: the last run was '$(cat "$state" 2>/dev/null || echo unknown)', this one is '${tl_commit:-none}'"
+if [ "$(cat "$state" 2>/dev/null)" != "$tl_commit done" ]; then
+  echo "probe Library reset: the last run was '$(cat "$state" 2>/dev/null || echo unknown)', this one is '$tl_commit'"
   rm -rf "$probe/Library"
 fi
-echo "${tl_commit:-none} running" > "$state"
+echo "$tl_commit running" > "$state"
 status=0
 counts() { echo "errorCS=$(grep -c 'error CS' "$1" 2>/dev/null) warningCS=$(grep -c 'warning CS' "$1" 2>/dev/null) errorBC=$(grep -c 'error BC' "$1" 2>/dev/null)"; }
 for step in $steps; do
@@ -118,7 +114,7 @@ for step in $steps; do
     *) echo "unknown step $step" >&2; status=1 ;;
   esac
 done
-echo "${tl_commit:-none} done" > "$state"
+echo "$tl_commit done" > "$state"
 metas=$(cd "$root" && git ls-files --others --exclude-standard -- 'packages/*.meta')
 if [ -n "$metas" ]; then
   mkdir -p "$out/metas"
