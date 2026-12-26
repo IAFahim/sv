@@ -137,7 +137,7 @@ namespace Sv.Columns.Entities
                 rows.Add(new JsonObject { ["name"] = entity.name, ["template"] = entity.Template, ["lanes"] = lanes });
             }
 
-            if (entities.Count > world.Capacity || chunks > (world.Capacity + ColumnWorld.Rows - 1) / ColumnWorld.Rows)
+            if (chunks > (world.Capacity + ColumnWorld.Rows - 1) / ColumnWorld.Rows)
             {
                 throw new InvalidOperationException("Increase Columns Capacity. Each template occupies separate 64-slot chunks.");
             }

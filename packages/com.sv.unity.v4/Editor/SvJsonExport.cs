@@ -123,8 +123,6 @@ namespace Sv.Unity.Editor
             }
 
             var entities = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            var chunks = 0;
             foreach (var root in scene.GetRootGameObjects())
             {
                 foreach (var slot in root.GetComponentsInChildren<SvSlotAuthoring>(true))
@@ -148,18 +146,26 @@ namespace Sv.Unity.Editor
                     {
                         throw new InvalidOperationException("Give each sv slot a unique nonempty name. Check '" + slot.name + "'.");
                     }
-
-                    counts.TryGetValue(slot.Template, out var count);
-                    if (count % Slot.Rows == 0)
-                    {
-                        chunks++;
-                    }
-
-                    counts[slot.Template] = count + 1;
                 }
             }
 
-            if (entities.Count > world.Capacity || chunks > (world.Capacity + Slot.Rows - 1) / Slot.Rows)
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var chunks = 0;
+            var lastChunkTemplate = string.Empty;
+            foreach (var template in entities.Values)
+            {
+                counts.TryGetValue(template, out var count);
+                if (count % Slot.Rows == 0)
+                {
+                    chunks++;
+                    lastChunkTemplate = template;
+                }
+
+                counts[template] = count + 1;
+            }
+
+            if (chunks > (world.Capacity + Slot.Rows - 1) / Slot.Rows ||
+                (chunks == Slot.MaxChunks && counts[lastChunkTemplate] % Slot.Rows == 0))
             {
                 throw new InvalidOperationException("Increase world capacity. Each template uses its own chunks of 64 slots.");
             }
