@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "name": "Hello.Sv",
+  "frames": 1,
+  "capacity": 128,
+  "entities": [
+    {
+      "name": "Ally",
+      "template": "hero"
+    },
+    {
+      "name": "Player",
+      "template": "hero"
+    }
+  ]
+}

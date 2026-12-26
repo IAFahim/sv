@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "capacity": 64,
+  "entities": [
+    {
+      "name": "Ally",
+      "template": "Hero",
+      "lanes": []
+    },
+    {
+      "name": "Player",
+      "template": "Hero",
+      "lanes": [
+        {
+          "lane": "Health",
+          "value": 80
+        }
+      ]
+    }
+  ]
+}

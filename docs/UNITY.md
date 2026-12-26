@@ -2,6 +2,30 @@
 
 The newest Unity 7 editor (the `sv Unity` CI job ran 7000.0.0b2 on 2026-12-20), Entities 7.0.0, Collections 7.0.0, Burst 2.0.0. sv does not reference tl or Unity; the Unity adapter and the tl glue live in the host.
 
+## Export starting state for a .NET host
+
+Use Edit Mode and choose an **existing empty folder** for each export. Cancellation leaves the folder alone.
+
+- **sv pack** (`com.sv.unity.v4`): open **Window > sv > Pack Authoring**, load the pack and choose
+  **Export pack JSON**. This validates the four current editor buffers, including unsaved changes.
+  To include the initial scene, set the namespace beside Regenerate to the world's Pack, select the
+  GameObject with Sv World Authoring and choose **Export pack + selected world JSON**.
+  Keep the pack window open for Studio. Clear selection there for pack only.
+- **Columns** (`com.sv.columns.entities`): assign the pack JSON TextAsset and choose **Export Columns JSON**
+  from the Columns World Authoring component menu. Select that world for Studio.
+
+The optional Studio actions write the same files. A scene export reads the selected world's scene
+and uses each bound GameObject's unique name as its key. Renaming an object changes its key.
+Use active objects with assigned worlds, known templates and enough capacity for separate
+64-slot chunks per template. Entities are sorted by ordinal name, so use names instead of
+assuming Unity slot numbers. This is authored initial state. Scheduling, job settings, live values
+and future input belong to the host. Fixed slot bindings need application code. Packs with tl
+bindings and Columns HUD or timelines need the corresponding separate integration.
+
+The [portable sample](../samples/Sv.Export) shows both directory layouts. Run
+`dotnet run --project samples/Sv.Export -c Release` from the checkout. To test exports with the same
+game rules and names, append `-- <HelloFolder> <ArenaFolder>`.
+
 ## Packages
 
 | Package | What it is |

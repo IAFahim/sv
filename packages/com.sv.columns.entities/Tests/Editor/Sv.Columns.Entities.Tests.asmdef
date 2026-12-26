@@ -4,6 +4,7 @@
     "references": [
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
+        "Sv.Columns.Entities.Editor",
         "Sv.Columns",
         "Sv.Columns.Unity.Tests",
         "Sv.Columns.Entities",
