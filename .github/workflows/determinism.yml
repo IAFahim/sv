@@ -34,10 +34,17 @@ jobs:
         with:
           path: sv
 
+      - name: Read the shared tl revision
+        id: timeline
+        shell: bash
+        run: |
+          pin=$(sed -n 's/^tl=//p' sv/eng/tl-plain.stamp)
+          echo "commit=${pin:-34d462dd18e4946aa2af2b676ef7a91738e3c1c9}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v5
         with:
           repository: IAFahim/tl
-          ref: 34d462dd18e4946aa2af2b676ef7a91738e3c1c9
+          ref: ${{ steps.timeline.outputs.commit }}
           path: tl
 
       - uses: actions/setup-dotnet@v5

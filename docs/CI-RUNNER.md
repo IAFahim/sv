@@ -24,7 +24,7 @@ printf 'DOTNET_ROOT=%s/.dotnet\nUNITY_NO_AUTH_BROKER=1\n' "$HOME" >> .env
 sudo ./svc.sh install "$USER" && sudo ./svc.sh start
 ```
 
-Put `$HOME/.dotnet` at the front of the line in `.path` before starting the service. If the editor is not under `~/Unity/Hub/Editor/7*` or on the `unity` CLI's list, add `UNITY=/path/to/Unity` to `.env`. The probe gets com.tl.unity at the commit in `eng/tl-plain.stamp` (`tl.unity=`), fetched into `~/.cache/sv-tl-unity`; leave `TL_UNITY_ROOT` unset unless you want another checkout, and then keep it at the stamp's generator or `eng/tl-plain-sync.sh check` fails the run.
+Put `$HOME/.dotnet` at the front of the line in `.path` before starting the service. If the editor is not under `~/Unity/Hub/Editor/7*` or on the `unity` CLI's list, add `UNITY=/path/to/Unity` to `.env`. Both Unity probes fetch the `tl=` revision from `eng/tl-plain.stamp` into `~/.cache/sv-tl-<commit>` and load `unity/com.tl.unity`. A legacy `tl.unity=` stamp selects the earlier package layout and repository until the first unified pin. Set `TL_ROOT` for a local tl checkout shared with .NET. `TL_UNITY_ROOT` takes precedence for Unity. Both probes check the analyzer against that package before compiling.
 
 Then start the job once: re-run the queued `sv Unity` run from the Actions tab, or `gh workflow run unity.yml --ref <branch> -R IAFahim/sv`.
 

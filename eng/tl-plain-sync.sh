@@ -1,39 +1,76 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
 root="$(cd "$(dirname "$0")/.." && pwd)"
-source_root="${TL_UNITY_ROOT:-$root/../tl.unity}"
-source_dll="$source_root/com.tl.unity/Tests/Plain/Generator/Tl.Gen.Plain.dll"
-source_stamp="$source_root/com.tl.unity/Tools~/generators.stamp"
+source "$root/eng/tl-package.sh"
+checkout="${TL_UNITY_ROOT:-${TL_ROOT:-$root/../tl}}"
+relative=Tests/Plain/Generator/Tl.Gen.Plain.dll
 dll="$root/packages/com.sv.unity.v4/Tests/Tl/Generator/Tl.Gen.Plain.dll"
 stamp="$root/eng/tl-plain.stamp"
 
-stamp_of() {
-  printf 'from=com.tl.unity/Tests/Plain/Generator/Tl.Gen.Plain.dll\n'
-  grep '^tl-kinds=' "$1"
-  grep '^Tl.Gen.Plain.dll=' "$1"
-  printf 'sha256=%s\n' "$(sha256sum "$2" | cut -d' ' -f1)"
-  printf 'tl.unity=%s\n' "$3"
+validate() {
+  local manifest=$1 binary=$2
+  [ -s "$binary" ] && [ -s "$manifest" ] || { echo "missing $binary or $manifest" >&2; exit 1; }
+  [ "$(grep -Ec '^(sources|tl-kinds)=[a-f0-9]{40}$' "$manifest")" = 1 ] &&
+    [ "$(sed -n 's/^Tl\.Gen\.Plain\.dll=//p' "$manifest")" = "$(git hash-object --no-filters "$binary")" ] ||
+    { echo "invalid generator stamp $manifest for $binary" >&2; exit 1; }
 }
 
 case "${1:-check}" in
   sync)
-    [ -f "$source_dll" ] || { echo "no $source_dll: set TL_UNITY_ROOT to a tl.unity checkout" >&2; exit 1; }
-    commit="$(git -C "$source_root" rev-parse HEAD 2>/dev/null)" || { echo "$source_root is not a git checkout of tl.unity" >&2; exit 1; }
-    [ -z "$(git -C "$source_root" status --porcelain -- com.tl.unity)" ] || { echo "$source_root has uncommitted changes under com.tl.unity: commit them so the pin can be fetched" >&2; exit 1; }
+    checkout=$(cd "$checkout" && pwd)
+    package=$(tl_package_path "$checkout")
+    manifest="$package/Tools~/generators.stamp"
+    binary="$package/$relative"
+    validate "$manifest" "$binary"
+    prefix=$(git -C "$checkout" rev-parse --show-prefix)
+    [ -z "$prefix" ] || { echo "expected tl repository root at $checkout" >&2; exit 1; }
+    commit=$(git -C "$checkout" rev-parse HEAD)
+    if [ -d "$checkout/unity/com.tl.unity" ]; then
+      bash "$checkout/tools/sync-unity.sh" --check
+    fi
+    changes=$(git -C "$checkout" status --porcelain -- "${package#"$checkout/"}" src/Tl.Gen.CSharp)
+    [ -z "$changes" ] ||
+      { echo "commit tl package and generator changes before pinning" >&2; exit 1; }
+    git -C "$checkout" ls-files --error-unmatch -- "${binary#"$checkout/"}" "${manifest#"$checkout/"}" >/dev/null
+    temp=$(mktemp)
+    trap 'rm -f "$temp"' EXIT
+    printf 'from=%s/%s\n' "${package#"$checkout/"}" "$relative" > "$temp"
+    grep -E '^(sources|tl-kinds|Tl\.Gen\.Plain\.dll)=' "$manifest" >> "$temp"
+    printf 'sha256=%s\n' "$(sha256sum "$binary" | cut -d' ' -f1)" >> "$temp"
+    if [ -d "$checkout/unity/com.tl.unity" ]; then
+      echo "tl=$commit" >> "$temp"
+    else
+      echo "tl.unity=$commit" >> "$temp"
+    fi
     mkdir -p "$(dirname "$dll")"
-    cp "$source_dll" "$dll"
-    stamp_of "$source_stamp" "$dll" "$commit" >"$stamp"
-    echo "Tl.Gen.Plain.dll synced: $(grep '^tl-kinds=' "$stamp"), tl.unity $commit"
+    cmp -s "$binary" "$dll" || cp "$binary" "$dll"
+    cmp -s "$temp" "$stamp" || cp "$temp" "$stamp"
+    echo "Tl.Gen.Plain.dll synced from $checkout at $commit"
     ;;
   check)
-    [ -f "$stamp" ] && [ -f "$dll" ] || { echo "Tl.Gen.Plain.dll or eng/tl-plain.stamp missing: run eng/tl-plain-sync.sh sync" >&2; exit 1; }
-    [ "$(grep '^sha256=' "$stamp" | cut -d= -f2)" = "$(sha256sum "$dll" | cut -d' ' -f1)" ] || { echo "Tl.Gen.Plain.dll differs from eng/tl-plain.stamp" >&2; exit 1; }
-    if [ -f "$source_dll" ] && ! cmp -s "$source_dll" "$dll"; then
-      echo "Tl.Gen.Plain.dll differs from $source_dll: run eng/tl-plain-sync.sh sync" >&2
-      exit 1
+    validate "$stamp" "$dll"
+    [ "$(sed -n 's/^sha256=//p' "$stamp")" = "$(sha256sum "$dll" | cut -d' ' -f1)" ] ||
+      { echo "Tl.Gen.Plain.dll differs from eng/tl-plain.stamp" >&2; exit 1; }
+    if grep -Eq '^tl=[a-f0-9]{40}$' "$stamp"; then
+      prefix=unity/
+    else
+      prefix=
     fi
-    echo "Tl.Gen.Plain.dll matches $(grep '^tl-kinds=' "$stamp")"
+    [ "$(grep -Ec '^(tl|tl\.unity)=' "$stamp")" = 1 ] &&
+      grep -Eq '^(tl|tl\.unity)=[a-f0-9]{40}$' "$stamp" &&
+      grep -Fxq "from=${prefix}com.tl.unity/$relative" "$stamp" ||
+      { echo "invalid tl pin in $stamp" >&2; exit 1; }
+    if [ -n "${TL_UNITY_ROOT:-${TL_ROOT:-}}" ] || [ -d "$checkout" ]; then
+      package=$(tl_package_path "$checkout")
+      manifest="$package/Tools~/generators.stamp"
+      validate "$manifest" "$package/$relative"
+      cmp -s "$package/$relative" "$dll" ||
+        { echo "Tl.Gen.Plain.dll differs from $package/$relative" >&2; exit 1; }
+      if grep -q '^sources=' "$stamp" || grep -q '^tl-kinds=' "$manifest"; then
+        diff -u <(grep -E '^(sources|tl-kinds)=' "$stamp") <(grep -E '^(sources|tl-kinds)=' "$manifest")
+      fi
+    fi
+    echo "Tl.Gen.Plain.dll matches $(grep -E '^(sources|tl-kinds)=' "$stamp")"
     ;;
   *)
     echo "usage: eng/tl-plain-sync.sh sync|check" >&2

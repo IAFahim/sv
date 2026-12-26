@@ -10,7 +10,7 @@ For a first real-project test of sv v3 on .NET 10 or Unity 7. The previous engin
 | Unity adapter (Burst jobs, `SvWorld`, ECS systems, authoring window) | 4.1.0 | `packages/com.sv.unity.v4` |
 | Contract | v3.0.0 + v3.0.1 (integer stats) + v3.1.0 (rule bricks) + v3.2.0 (stat layers, derived stats) | `contract/` |
 | Editors and runtimes | .NET 10; the newest Unity 7 editor (CI: 7000.0.0b1), Entities 7.0.0, Collections 7.0.0, Burst 2.0.0 | |
-| tl | tl main, tl.unity `com.tl.unity` (plain host) | `tests/Sv.NorthStar3`, `packages/com.sv.unity.v4/Tests/Tl` |
+| tl | tl checkout, `unity/com.tl.unity` (plain host) | `tests/Sv.NorthStar3`, `packages/com.sv.unity.v4/Tests/Tl` |
 
 
 ## Before the first frame

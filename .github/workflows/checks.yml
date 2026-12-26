@@ -23,8 +23,7 @@ jobs:
       - name: Unity package mirrors match their sources
         shell: bash
         run: |
-          bash eng/engine-sync.sh check
-          bash eng/columns-sync.sh check
+          bash tools/sync-unity.sh --check
           bash eng/tl-plain-sync.sh check
 
       - uses: actions/setup-dotnet@v5
