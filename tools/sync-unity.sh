@@ -112,7 +112,7 @@ mirror() {
     mkdir -p "$expected/$(dirname "$file")"
     tr -d '\r' < "$source" > "$expected/$file"
   done < "$expected/SHA256SUMS.paths"
-  (cd "$expected" && tr '\n' '\0' < SHA256SUMS.paths | xargs -0 sha256sum > SHA256SUMS)
+  (cd "$expected" && tr '\n' '\0' < SHA256SUMS.paths | xargs -0 sha256sum | sed -E 's/^([0-9a-f]{64}) \*/\1  /' > SHA256SUMS)
   rm "$expected/SHA256SUMS.paths"
   "${package}_settings"
   if [ "$package" = engine ]; then
