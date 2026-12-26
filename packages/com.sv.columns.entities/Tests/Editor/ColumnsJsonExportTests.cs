@@ -14,8 +14,8 @@ namespace Sv.Columns.Entities.Tests
 {
     public sealed class ColumnsJsonExportTests
     {
-        static string Arena => Path.GetFullPath(Path.Combine(PackageInfo.FindForAssembly(typeof(ColumnsJsonExportTests).Assembly)!.resolvedPath,
-            "..", "..", "samples", "Sv.Export", "Arena"));
+        static string Arena => Path.Combine(PackageInfo.FindForAssembly(typeof(ColumnsJsonExportTests).Assembly)!.resolvedPath,
+            "Tests", "Editor", "Arena");
 
         string directory = null!;
         Scene scene;

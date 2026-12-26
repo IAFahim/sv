@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Sv.Pack/Sv.Pack.csproj" />
-    <None Update="Hello/*.json;Arena/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../packages/com.sv.unity.v4/Tests/Editor/Hello/*.json" Link="Hello/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../packages/com.sv.columns.entities/Tests/Editor/Arena/*.json" Link="Arena/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

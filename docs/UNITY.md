@@ -25,6 +25,9 @@ bindings and Columns HUD or timelines need the corresponding separate integratio
 The [portable sample](../samples/Sv.Export) shows both directory layouts. Run
 `dotnet run --project samples/Sv.Export -c Release` from the checkout. To test exports with the same
 game rules and names, append `-- <HelloFolder> <ArenaFolder>`.
+The build copies [Hello](../packages/com.sv.unity.v4/Tests/Editor/Hello) and
+[Arena](../packages/com.sv.columns.entities/Tests/Editor/Arena) from the packages into the sample output.
+Each Editor test reads its fixture from the installed package.
 
 ## Packages
 

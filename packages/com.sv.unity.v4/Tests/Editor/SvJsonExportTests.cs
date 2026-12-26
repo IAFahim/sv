@@ -14,8 +14,8 @@ namespace Sv.Unity.Tests
 {
     public sealed class SvJsonExportTests
     {
-        static string Hello => Path.GetFullPath(Path.Combine(PackageInfo.FindForAssembly(typeof(SvJsonExportTests).Assembly)!.resolvedPath,
-            "..", "..", "samples", "Sv.Export", "Hello"));
+        static string Hello => Path.Combine(PackageInfo.FindForAssembly(typeof(SvJsonExportTests).Assembly)!.resolvedPath,
+            "Tests", "Editor", "Hello");
 
         Scene scene;
         string directory = null!;
