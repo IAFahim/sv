@@ -25,6 +25,7 @@ jobs:
         run: |
           bash tools/sync-unity.sh --check
           bash eng/sync-unity-test.sh
+          bash eng/tl-plain-sync-test.sh
           bash eng/tl-plain-sync.sh check
 
       - uses: actions/setup-dotnet@v5

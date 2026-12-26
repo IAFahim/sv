@@ -7,6 +7,10 @@ relative=Tests/Plain/Generator/Tl.Gen.Plain.dll
 dll="$root/packages/com.sv.unity.v4/Tests/Tl/Generator/Tl.Gen.Plain.dll"
 stamp="$root/eng/tl-plain.stamp"
 
+binary_sha256() {
+  sha256sum --binary < "$1" | cut -d' ' -f1
+}
+
 validate() {
   local manifest=$1 binary=$2
   [ -s "$binary" ] && [ -s "$manifest" ] || { echo "missing $binary or $manifest" >&2; exit 1; }
@@ -36,7 +40,7 @@ case "${1:-check}" in
     trap 'rm -f "$temp"' EXIT
     printf 'from=%s/%s\n' "${package#"$checkout/"}" "$relative" > "$temp"
     grep -E '^(sources|tl-kinds|Tl\.Gen\.Plain\.dll)=' "$manifest" >> "$temp"
-    printf 'sha256=%s\n' "$(sha256sum "$binary" | cut -d' ' -f1)" >> "$temp"
+    printf 'sha256=%s\n' "$(binary_sha256 "$binary")" >> "$temp"
     if [ -d "$checkout/unity/com.tl.unity" ]; then
       echo "tl=$commit" >> "$temp"
     else
@@ -49,7 +53,7 @@ case "${1:-check}" in
     ;;
   check)
     validate "$stamp" "$dll"
-    [ "$(sed -n 's/^sha256=//p' "$stamp")" = "$(sha256sum "$dll" | cut -d' ' -f1)" ] ||
+    [ "$(sed -n 's/^sha256=//p' "$stamp")" = "$(binary_sha256 "$dll")" ] ||
       { echo "Tl.Gen.Plain.dll differs from eng/tl-plain.stamp" >&2; exit 1; }
     if grep -Eq '^tl=[a-f0-9]{40}$' "$stamp"; then
       prefix=unity/
