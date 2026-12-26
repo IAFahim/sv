@@ -122,6 +122,15 @@ namespace Sv.Unity.Editor
                 throw new InvalidOperationException("Set world capacity between 1 and " + (Slot.Capacity - 1) + ".");
             }
 
+            foreach (var binding in UnityEngine.Resources.FindObjectsOfTypeAll<SvSlotAuthoring>())
+            {
+                var bindingScene = binding.gameObject.scene;
+                if (bindingScene.isLoaded && bindingScene != scene && binding.World == world)
+                {
+                    throw new InvalidOperationException(binding.name + " references " + world.name + " from another scene. Move it into the world's scene before exporting.");
+                }
+            }
+
             var entities = new SortedDictionary<string, string>(StringComparer.Ordinal);
             foreach (var root in scene.GetRootGameObjects())
             {
