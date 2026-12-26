@@ -48,8 +48,8 @@ Instructions per entity per resolve (`perf stat -e instructions:u`, load-proof):
 ## P3 to P6 (2026-12-02)
 Full detail: plan section 16.
 - P3:
-  - `ColumnsWeaveSystem` is in draft PR #138, green in Unity: G6, Dexterity drives a burn clip.
-  - It pins tl.unity to the IAFahim/tl.unity#71 head. Re-pin to tl.unity main after #71 merges.
+  - `ColumnsWeaveSystem` was in draft PR #138, green in Unity: G6, Dexterity drives a burn clip.
+  - The original draft targeted tl.unity#71. The current package compiles its weave assembly conditionally when com.tl.unity is present.
 - P4: tl.unity#71 and #138 add chain export and import, the params guide, Play-mode live values, the Weave Overview window and the section 8 item 6 checks.
 - P5: `Hud` and `WeaveHud` (`Self` plus one `Hud` per same-pack anchor) are on main (#137), green in Unity.
 - P6:
@@ -66,11 +66,19 @@ Full detail: plan section 16.
 - G1 in Unity with Burst (Unity a22, quiet PC, 1,000,000 entities, 11 workers), for tl.unity 91b78f1: time met at 11 workers (all playing 13.3 and 13.2 ns/entity). Instructions met (one thread, `perf stat` around the measured steps, 2 rounds): -0.034 % to +0.050 % against main in all four rows; the gate is +2 %. One-thread time for a tenth playing is +7.6 % with equal instructions: still open until the Unity G1b port, then measured again.
 - UI Builder picker on screen: `docs/consult/weave-params-ui-builder-picker.png` (tl.unity.ui Hud sample, Unity a22).
 
-## Still open
-- G3: not met as written; accepted as measured on the owner's delegation (2026-12-03). The gate counts changed entities. Kernel work stopped after #141.
+## Managed verification at 268e69f
+
+P2 complete. SDK 10.0.404, Release, single MSBuild node. Run `dotnet test tests/Sv.Columns.Tests -c Release -m:1 --filter FullyQualifiedName~ParamTests` and `dotnet test tests/Sv.Columns.Timelines -c Release -m:1 -p:TlRoot=<absolute-path-to-tl> -v:normal` with TlRoot pointing at a checkout containing src/Tl.Core/Params.cs (03a796ef). Confirm that the output names WeaveRollbackTests. The project excludes the file if Tl.Core/Params.cs is absent.
+
+- 41 ParamTests passed including exact reference comparisons, invalidation and partition invariance.
+- 15 timeline cases passed twice, 0 skipped. Eight were WeaveRollbackTests. The coupled correction matched fresh cells, digests, bindings and layouts. The sv-only control replayed stale records. All three oldest-frame seeds passed after ring wrap.
+- Run `sv params dump packages/com.sv.columns.entities/Tests/Tl/Pack~/arena-weave.json --set Dexterity=7 --int burn`, then set Dexterity to 3. All nine templates returned burn 7 then 3.
+
+## Remaining work and decisions
+- G3 counts changed entities under the decision in `docs/consult/BRIEF-weave-params-open.md`, section 0. Full churn exceeded the original budget.
 - Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
 - v3 weave params in Unity: the v3 reader is .NET only and nothing in Unity resolves or chains v3 params, so studio's sv world (bond's v3 Lego session) cannot be woven. See `0540-v3-weave-params-in-unity.md`.
 - The optional 16-sample `curve`.
 - P7 (latch, pull mode): only on a designer request or a measurement.
-- G1b: on .NET met when no entity has params (+0.0 %), IAFahim/tl#695 stacked on tl#694 (per-word mask `ParamHeader.Words`, tl `src` budget 562,000 B). Entities without params in a mixed world: +2.3 % / +3.5 % (0.1 % bound), +5.8 % / +8.4 % (half), not met there. Unity port in progress. See the brief, section 3.
-- Decisions taken 2026-12-03: `docs/consult/BRIEF-weave-params-open.md`, section 0. tl#694 still needs one reviewer.
+- Unity G1 one-thread row B still needs a post-port comparison. The Unity G1b result alone does not identify the five-round G1 run. Mixed-world .NET G1b and G3 were accepted as measured in the brief, section 0.
+- The brief records tl#694 reviewed and merged, tl.unity#72 row B at -1.5%. The runtime and chain editor are in this checkout. The managed integration used the local tl sources. The optional Unity package and editor remain a separate check.
