@@ -9,7 +9,9 @@ on:
       - 'packs/columns/**'
       - 'tests/Sv.Columns.Tests/Canon/**'
       - 'benchmarks/Sv.Columns.Bench/BenchPack.cs'
-      - 'eng/columns-sync.sh'
+      - 'tools/sync-unity.sh'
+      - 'eng/tl-package.sh'
+      - 'eng/tl-plain-sync.sh'
       - 'eng/unity-columns-ci.sh'
       - 'eng/tl-plain.stamp'
       - 'eng/unity-columns/**'
@@ -22,7 +24,9 @@ on:
       - 'packs/columns/**'
       - 'tests/Sv.Columns.Tests/Canon/**'
       - 'benchmarks/Sv.Columns.Bench/BenchPack.cs'
-      - 'eng/columns-sync.sh'
+      - 'tools/sync-unity.sh'
+      - 'eng/tl-package.sh'
+      - 'eng/tl-plain-sync.sh'
       - 'eng/unity-columns-ci.sh'
       - 'eng/tl-plain.stamp'
       - 'eng/unity-columns/**'
@@ -39,8 +43,15 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Compile without com.tl.unity
+        env:
+          SV_WITH_TL: "0"
+          SV_UNITY_STEPS: compile
+          SV_UNITY_OUT: ${{ github.workspace }}/artifacts/sv-columns-unity
+        run: bash eng/unity-columns-ci.sh
       - name: Unity steps (newest installed Unity 7 editor, own probe project)
         env:
+          SV_WITH_TL: "1"
           SV_UNITY_OUT: ${{ github.workspace }}/artifacts/sv-columns-unity
         run: bash eng/unity-columns-ci.sh
       - uses: actions/upload-artifact@v4

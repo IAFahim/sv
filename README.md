@@ -356,7 +356,7 @@ tl's own work is not included (chapter 12). The full report: `docs/BENCH-REPORT.
 bash eng/v3-verify.sh
 ```
 
-Runs every suite under three CPU modes (default, no AVX2, scalar), the integration suites, the checked build and this README's chapter 1 sample, and the mirror checks. It ends with `v3-verify: all green`. Set `TL_ROOT` if tl is not next to sv. Unity: `eng/m8-run/gate.sh` (set-up in `docs/M8-HANDOFF.md`) and `bash eng/player-smoke.sh`.
+Runs every suite under three CPU modes (default, no AVX2, scalar), the integration suites, the checked build and this README's chapter 1 sample, and the mirror checks. It ends with `v3-verify: all green`. Run `bash tools/sync-unity.sh` after editing shared sources and `bash tools/sync-unity.sh --check` to verify both packages. Set `TL_ROOT` to one tl checkout for .NET and Unity (`unity/com.tl.unity`), or set `TL_UNITY_ROOT` to override the Unity checkout. Unity: `eng/m8-run/gate.sh` (set-up in `docs/M8-HANDOFF.md`) and `bash eng/player-smoke.sh`.
 
 ---
 

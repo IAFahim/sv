@@ -4,6 +4,7 @@
     "references": [
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
+        "Sv.Unity.V4.Authoring",
         "Sv.Engine.Core",
         "Sv.Engine.Host",
         "Sv.Engine.Rules",

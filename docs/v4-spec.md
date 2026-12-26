@@ -172,7 +172,7 @@ Unknown keys, fractions, duplicate keys, nesting deeper than 64 and broken JSON 
 
 ## 8. Unity
 
-`packages/com.sv.columns` (Unity 7, no package dependencies) holds `Sv.Columns` copied verbatim by `eng/columns-sync.sh sync`; `eng/columns-sync.sh check` (part of `eng/v3-verify.sh`) fails when the copy and `src/Sv.Columns` differ. Beside it:
+`packages/com.sv.columns` (Unity 7, no package dependencies) holds `Sv.Columns` copied verbatim by `tools/sync-unity.sh`; `tools/sync-unity.sh --check` (part of `eng/v3-verify.sh`) fails when the copy and `src/Sv.Columns` differ. Beside it:
 
 | Type | Does |
 |---|---|

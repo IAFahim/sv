@@ -2,7 +2,9 @@
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-export TL_ROOT=${TL_ROOT:-$root/../tl}
+if [ -d "$root/../tl" ]; then
+  export TL_ROOT=${TL_ROOT:-$root/../tl}
+fi
 failed=0
 note() { echo "== $*"; }
 run() {
@@ -26,8 +28,7 @@ note "hygiene"
 bash eng/hygiene.sh || failed=1
 
 note "mirrors"
-bash eng/engine-sync.sh check || failed=1
-bash eng/columns-sync.sh check || failed=1
+bash tools/sync-unity.sh --check || failed=1
 bash eng/tl-plain-sync.sh check || failed=1
 
 note "build"
@@ -47,7 +48,7 @@ for leg in default noavx2 scalar; do
   done
 done
 
-note "default leg, integration suites (TL_ROOT=$TL_ROOT)"
+note "default leg, integration suites (TL_ROOT=${TL_ROOT:-absent})"
 for project in $extra; do
   run "default $project" dotnet test "tests/$project" -c Release -p:NuGetAudit=false
 done

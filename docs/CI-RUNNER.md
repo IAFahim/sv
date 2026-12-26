@@ -24,7 +24,7 @@ printf 'DOTNET_ROOT=%s/.dotnet\nUNITY_NO_AUTH_BROKER=1\n' "$HOME" >> .env
 sudo ./svc.sh install "$USER" && sudo ./svc.sh start
 ```
 
-Put `$HOME/.dotnet` at the front of the line in `.path` before starting the service. If the editor is not under `~/Unity/Hub/Editor/7*` or on the `unity` CLI's list, add `UNITY=/path/to/Unity` to `.env`. The probe gets com.tl.unity at the commit in `eng/tl-plain.stamp` (`tl.unity=`), fetched into `~/.cache/sv-tl-unity`; leave `TL_UNITY_ROOT` unset unless you want another checkout, and then keep it at the stamp's generator or `eng/tl-plain-sync.sh check` fails the run.
+Put `$HOME/.dotnet` at the front of the line in `.path` before starting the service. If the editor is not under `~/Unity/Hub/Editor/7*` or on the `unity` CLI's list, add `UNITY=/path/to/Unity` to `.env`. CI compiles each package pair in an isolated `-no-tl` probe first (`SV_WITH_TL=0 SV_UNITY_STEPS=compile`, logs in `no-tl/`). The next step runs the full probe with `com.tl.unity`. The two gates cache the stamped tl checkout separately under `~/.cache/sv-tl-engine-<commit>` and `~/.cache/sv-tl-columns-<commit>`. A dirty or mismatched cache stops that gate with a diagnostic. Select a fresh prefix with `SV_TL_UNITY_CACHE` or `SV_TL_UNITY_COLUMNS_CACHE`. Set `TL_ROOT` for a local checkout shared with .NET. `TL_UNITY_ROOT` takes precedence for Unity. Local checks warn if HEAD differs from the stamped revision and still validate the analyzer.
 
 Then start the job once: re-run the queued `sv Unity` run from the Actions tab, or `gh workflow run unity.yml --ref <branch> -R IAFahim/sv`.
 

@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "rows": [
+    {
+      "id": 1,
+      "name": "fire_ward",
+      "value": "FireWard"
+    }
+  ]
+}

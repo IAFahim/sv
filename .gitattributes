@@ -1,4 +1,9 @@
 eng/*.sh text eol=lf
+tools/*.sh text eol=lf
+eng/tl-plain.stamp text eol=lf
+packages/com.sv.columns/** text=auto eol=lf
+packages/com.sv.columns.entities/Samples~/Arena/arena.json text eol=lf
+packs/columns/arena.json text eol=lf
 packages/com.sv.engine/** text eol=lf
 packages/com.sv.unity.v4/** text eol=lf
 packages/com.sv.unity.v4/**/*.dll binary

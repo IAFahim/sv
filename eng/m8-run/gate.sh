@@ -11,7 +11,7 @@ O=${O:-$B/m8-out}
 T=${T:-gate}
 MODES=${MODES:-EditMode}
 mkdir -p "$O"
-bash "$R/eng/engine-sync.sh" check || exit 1
+bash "$R/tools/sync-unity.sh" --check || exit 1
 "$U" -batchmode -nographics -quit -projectPath "$P" -logFile "$O/$T-compile.log"
 echo "compile exit=$? errorCS=$(grep -c 'error CS' $O/$T-compile.log) warningCS=$(grep -c 'warning CS' $O/$T-compile.log) errorBC=$(grep -c 'error BC' $O/$T-compile.log)"
 [ -n "$COMPILE_ONLY" ] && exit 0
