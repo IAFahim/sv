@@ -11,7 +11,7 @@ tl_package_path() {
 }
 
 tl_cache() (
-  local dest=$1 url=$2 commit=$3 stage head changes
+  local dest=$1 url=$2 commit=$3 variable=${4:-SV_TL_UNITY_CACHE} stage head changes
   if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
     mkdir -p "$(dirname "$dest")" || exit 1
     stage=$(mktemp -d "$dest.tmp.XXXXXXXX") || exit 1
@@ -30,11 +30,11 @@ except OSError:
         raise
 PYTHON
   fi
-  [ -d "$dest/.git" ] || { echo "unexpected tl cache at $dest; select another cache prefix" >&2; exit 1; }
+  [ -d "$dest/.git" ] || { echo "unexpected tl cache at $dest; set $variable to a fresh prefix" >&2; exit 1; }
   head=$(git -C "$dest" rev-parse HEAD) || exit 1
   changes=$(git --no-optional-locks -C "$dest" status --porcelain) || exit 1
   if [ "$head" != "$commit" ] || [ -n "$changes" ]; then
-    echo "tl cache $dest has local changes or differs from $commit; set SV_TL_UNITY_CACHE to a fresh prefix" >&2
+    echo "tl cache $dest has local changes or differs from $commit; set $variable to a fresh prefix" >&2
     exit 1
   fi
 )
@@ -60,12 +60,14 @@ tl_probe() (
   fi
   if [ -z "$checkout" ]; then
     [[ $commit =~ ^[a-f0-9]{40}$ ]] || { echo "invalid tl pin in $stamp" >&2; exit 1; }
+    local variable=SV_TL_UNITY_CACHE
     cache="${SV_TL_UNITY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/$cache}"
     if [ "$gate" = columns ]; then
+      variable=SV_TL_UNITY_COLUMNS_CACHE
       cache="${SV_TL_UNITY_COLUMNS_CACHE:-$cache}"
     fi
     checkout="$cache-$gate-$commit"
-    tl_cache "$checkout" "${SV_TL_UNITY_URL:-$url}" "$commit" || exit 1
+    tl_cache "$checkout" "${SV_TL_UNITY_URL:-$url}" "$commit" "$variable" || exit 1
   fi
   checkout=$(cd "$checkout" && pwd) || exit 1
   package=$(tl_package_path "$checkout") || exit 1
