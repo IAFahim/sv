@@ -76,6 +76,7 @@ namespace Sv.Columns
                 throw new ObjectDisposedException(nameof(RecordWriter));
             }
 
+            RequirePack();
             Unlocked();
             refusedAtSend++;
         }
@@ -90,12 +91,22 @@ namespace Sv.Columns
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void Append(ulong record)
         {
+            RequirePack();
             if (Count == limit)
             {
                 Grow();
             }
 
             records[Count++] = record;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void RequirePack()
+        {
+            if (world.Pack.IsDisposed)
+            {
+                throw new ObjectDisposedException(nameof(CompiledPack));
+            }
         }
 
         void Unlocked()
