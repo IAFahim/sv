@@ -50,6 +50,54 @@ namespace Sv.Columns.Entities.Tests
             return gameObject.AddComponent<T>();
         }
 
+        [Test]
+        public void CapacityRoundsUpToWholeChunksPerTemplate()
+        {
+            world.Capacity = 65;
+            player.Template = "poisoned";
+            var extra = Add<ColumnsEntityAuthoring>("Extra");
+            extra.World = world;
+            extra.Template = "regen";
+            var error = Assert.Throws<InvalidOperationException>(() => ColumnsJsonExport.Write(directory, world));
+            StringAssert.Contains("capacity", error!.Message.ToLowerInvariant());
+            Assert.That(Directory.GetFileSystemEntries(directory), Is.Empty);
+
+            player.Template = extra.Template = "Hero";
+            for (var i = 3; i < 66; i++)
+            {
+                var unit = Add<ColumnsEntityAuthoring>("Unit" + i);
+                unit.World = world;
+                unit.Template = "Hero";
+            }
+
+            ColumnsJsonExport.Write(directory, world);
+            using var initial = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "initial.json")));
+            Assert.AreEqual(65, initial.RootElement.GetProperty("capacity").GetInt32());
+            Assert.AreEqual(66, initial.RootElement.GetProperty("entities").GetArrayLength());
+        }
+
+        [Test]
+        public void ABindingInAnotherSceneCannotSilentlyDisappear()
+        {
+            var other = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                SceneManager.MoveGameObjectToScene(player.gameObject, other);
+                var error = Assert.Throws<InvalidOperationException>(() => ColumnsJsonExport.Write(directory, world));
+                StringAssert.Contains(player.name, error!.Message);
+                Assert.That(Directory.GetFileSystemEntries(directory), Is.Empty);
+
+                player.World = Add<ColumnsWorldAuthoring>("Other");
+                ColumnsJsonExport.Write(directory, world);
+                using var initial = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "initial.json")));
+                Assert.AreEqual(1, initial.RootElement.GetProperty("entities").GetArrayLength());
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(other);
+            }
+        }
+
         [TearDown]
         public void TearDown()
         {
