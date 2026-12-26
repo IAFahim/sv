@@ -17,7 +17,10 @@ Use Edit Mode and choose an **existing empty folder** for each export. Cancellat
 The optional Studio actions write the same files. A scene export reads the selected world's scene
 and uses each bound GameObject's unique name as its key. Renaming an object changes its key.
 Use active objects with assigned worlds, known templates and enough capacity for separate
-64-slot chunks per template. Entities are sorted by ordinal name, so use names instead of
+64-slot chunks per template. A capacity of 65 gives two chunks, so 66 entities of one template
+fit. Three templates need three chunks. Keep every object assigned to a world in that world's
+scene. The exporter names any binding to it in another loaded scene and stops before writing.
+Entities are sorted by ordinal name, so use names instead of
 assuming Unity slot numbers. This is authored initial state. Scheduling, job settings, live values
 and future input belong to the host. Fixed slot bindings need application code. Packs with tl
 bindings and Columns HUD or timelines need the corresponding separate integration.
