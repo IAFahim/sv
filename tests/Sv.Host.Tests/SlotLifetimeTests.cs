@@ -30,6 +30,9 @@ public sealed unsafe class SlotLifetimeTests
         var epoch = a.Epoch;
         a.Write(id, lane, 13);
         b.Write(id, lane, 13);
+        Assert.True(a.Release(id));
+        Assert.True(b.Release(id));
+        Assert.Equal(0UL, watch.LifetimeOf(id));
         a.EndFrame();
         b.EndFrame();
         Assert.True(a.Rewind(epoch));
@@ -73,6 +76,11 @@ public sealed unsafe class SlotLifetimeTests
         Assert.NotEqual(before, watch.LifetimeOf(slot));
         Assert.Equal(watch.LifetimeOf(slot), peer.LifetimeOf(slot));
         Assert.Equal(outside, peer.LifetimeOf(other));
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        ulong sum = 0;
+        for (int i = 0; i < 1000; i++) sum += peer.LifetimeOf(other);
+        Assert.Equal(0L, GC.GetAllocatedBytesForCurrentThread() - allocated);
+        Assert.Equal(1000UL * outside, sum);
         state.Dispose();
         Assert.Equal(0UL, watch.LifetimeOf(slot));
         peer.Dispose();
