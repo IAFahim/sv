@@ -10,7 +10,7 @@ namespace Sv.Pack
 {
     public static class HostParamsDump
     {
-        public static string Dump(PackPlan plan, string json, string? set, string? ints)
+        public static HostParams Compile(PackPlan plan, string json, string? ints)
         {
             var glue = PackJson.ReadTimelines(json);
             var asInt = new HashSet<string>((ints ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
@@ -21,7 +21,12 @@ namespace Sv.Pack
                 kinds[source.Param] = flag ? ParamKind.Bool : asInt.Contains(source.Param) ? ParamKind.Int : ParamKind.Float;
             }
 
-            var weave = HostParams.Compile(plan.Schema, json, kinds);
+            return HostParams.Compile(plan.Schema, json, kinds);
+        }
+
+        public static string Dump(PackPlan plan, string json, string? set, string? ints)
+        {
+            var weave = Compile(plan, json, ints);
             var pack = HostPack.From(plan);
             var templates = pack.Templates;
             using var world = World.Create(pack.Classes, pack.Channels, Math.Max(1, templates) * Slot.Rows);

@@ -459,4 +459,206 @@ namespace Sv.Unity.TlEntitiesTests
             Assert.That(sv.Frame, Is.EqualTo(1));
         }
     }
+
+    public sealed unsafe class TimelineWeaveTests
+    {
+        static global::Sv.Rules.PackPlan Hello()
+        {
+            var path = Path.Combine(PackageInfo.FindForAssembly(typeof(TimelineWeaveTests).Assembly)!.resolvedPath, "Samples~", "Hello", "Pack");
+            string Read(string name) => File.ReadAllText(Path.Combine(path, name));
+            var files = new global::Sv.Rules.PackSource(Read("values.sv.json"), Read("rules.sv.json"), Read("cards.sv.json"), Read("templates.sv.json"));
+            return global::Sv.Rules.PackCompiler.Compile(files).Value!;
+        }
+
+        [Test]
+        public void Chain_compiles_a_separate_json_file_for_a_v3_template_only()
+        {
+            var plan = Hello();
+            var kinds = new Dictionary<string, global::Tl.ParamType> { ["hp"] = global::Tl.ParamType.Int };
+            string source = @"{""terms"":[[""self.Health"",""1""]]}";
+            string json = SvWeaveChain.WithSource("{}", "hp", "hero", source);
+            Assert.That(json, Does.Contain("self.Health"));
+            var bytes = SvWeaveChain.Bake(plan, json, kinds);
+            Assert.AreEqual(bytes, SvWeaveChain.Bake(plan, SvWeaveChain.WithSource(json, "hp", "hero", source), kinds));
+            Assert.Catch<Exception>(() => SvWeaveChain.Bake(plan, json.Replace("self.Health", "self.NotInThisPack"), kinds));
+            Assert.Catch<Exception>(() => SvWeaveChain.Bake(plan, json, new Dictionary<string, global::Tl.ParamType>()));
+            Assert.NotNull(global::Tl.Unity.Editor.TlClipEditor.ChainToHost);
+        }
+
+        static SvTimelineRows Open(EcsWorld ecs, global::Sv.World state, HostPack pack)
+        {
+            ulong key = global::Tl.TlText.Of("health").Value;
+            byte type = (byte)global::Tl.ParamType.Int;
+            var library = new KindIndex { ParamCount = 1, ParamKeys = &key, ParamTypes = &type, Stamp = 17 };
+            const string source = @"{""params"":{""health"":{""*"":{""terms"":[[""self.Health"",""1""]]}}}}";
+            var data = SvWeaveChain.Bake(Hello(), source, new Dictionary<string, global::Tl.ParamType> { ["health"] = global::Tl.ParamType.Int });
+            return new SvTimelineRows(ecs.EntityManager, state, library, HostParamRows.Load(data, pack));
+        }
+
+        static HostPack Pack()
+        {
+            var t = global::Sv.Rules.PackTables.Of(Hello());
+            return new HostPack(t.Classes, t.Channels, t.Stats, t.TemplateValues, t.Cards, t.Sources, t.CurveValues, t.PackHash, t.ChannelIds);
+        }
+
+        static global::Sv.World Sim(HostPack pack)
+        {
+            var state = global::Sv.World.Create(pack.Classes, pack.Channels, 256, ringEpochs: 4, framesPerEpoch: 1);
+            foreach (var template in pack.TemplateValues) state.AddTemplate(Array.ConvertAll(template, x => unchecked((uint)x)));
+            return state;
+        }
+
+        [Test]
+        public void A_recycled_actor_cannot_control_a_player_bound_before_the_quarantine()
+        {
+            var pack = Pack();
+            using var state = Sim(pack);
+            using var ecs = new EcsWorld("sv lifetime");
+            using var binding = Open(ecs, state, pack);
+            var manager = ecs.EntityManager;
+            int slot = state.Acquire(0);
+            var old = manager.CreateEntity();
+            binding.Bind(old, slot);
+            binding.Sample();
+            Assert.IsTrue(state.Release(slot));
+            for (int i = 0; i < state.RingEpochs; i++) state.EndFrame();
+            Assert.AreEqual(slot, state.Acquire(0));
+            var fresh = manager.CreateEntity();
+            binding.Bind(fresh, slot);
+            binding.Sample();
+            Assert.AreEqual(1, binding.Count);
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(old));
+            Assert.AreEqual(slot, manager.GetComponentData<TimelineParamRow>(fresh).Value);
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+            Assert.AreNotEqual(0, query.GetSingleton<TimelineParams>().Rows.Header->Layouts[slot]);
+            manager.AddComponent<Disabled>(fresh);
+            binding.Sample();
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(fresh));
+            Assert.AreEqual(0, binding.Count);
+            manager.RemoveComponent<Disabled>(fresh);
+            binding.Bind(fresh, slot);
+            manager.DestroyEntity(fresh);
+            binding.Sample();
+            Assert.AreEqual(0, binding.Count);
+            binding.Sample();
+        }
+
+        [Test]
+        public void Row_reassignment_and_publisher_replacement_leave_foreign_rows_alone()
+        {
+            var pack = Pack();
+            using var state = Sim(pack);
+            using var ecs = new EcsWorld("sv ownership");
+            var manager = ecs.EntityManager;
+            int a = state.Acquire(0);
+            int b = state.Acquire(0);
+            var actor = manager.CreateEntity();
+            manager.AddComponentData(actor, new SvSlot { Value = a });
+            using var binding = Open(ecs, state, pack);
+            binding.Bind(actor, a);
+            manager.SetComponentData(actor, new SvSlot { Value = b });
+            binding.Sample();
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(actor));
+            Assert.Throws<ArgumentException>(() => binding.Bind(actor, a));
+            binding.Bind(actor, b);
+            manager.SetComponentData(actor, new TimelineParamRow { Value = 19 });
+            binding.Sample();
+            Assert.AreEqual(0, binding.Count);
+            Assert.AreEqual(19, manager.GetComponentData<TimelineParamRow>(actor).Value);
+            manager.RemoveComponent<TimelineParamRow>(actor);
+            binding.Bind(actor, b);
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+            manager.DestroyEntity(query.GetSingletonEntity());
+            binding.Sample();
+            Assert.AreEqual(0, binding.Count);
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(actor));
+            using var next = Open(ecs, state, pack);
+            next.Bind(actor, b);
+            next.Sample();
+            binding.Dispose();
+            Assert.IsTrue(manager.HasComponent<TimelineParamRow>(actor));
+            var publication = query.GetSingletonEntity();
+            manager.SetComponentData(publication, default(TimelineParams));
+            next.Sample();
+            Assert.IsTrue(manager.Exists(publication));
+            Assert.AreEqual(0, next.Count);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Disposing_either_world_before_the_reader_is_safe(bool ecsFirst)
+        {
+            var pack = Pack();
+            using var state = Sim(pack);
+            var ecs = new EcsWorld("sv teardown");
+            try
+            {
+                using var binding = Open(ecs, state, pack);
+                var player = ecs.EntityManager.CreateEntity();
+                binding.Bind(player, state.Acquire(0));
+                binding.Sample();
+                if (ecsFirst) ecs.Dispose();
+                else state.Dispose();
+                binding.Sample();
+                binding.Unbind(player);
+                binding.Dispose();
+                binding.Dispose();
+                Assert.AreEqual(0, binding.Count);
+                if (ecs.IsCreated) Assert.IsFalse(ecs.EntityManager.HasComponent<TimelineParamRow>(player));
+            }
+            finally
+            {
+                if (ecs.IsCreated) ecs.Dispose();
+            }
+        }
+
+        [Test]
+        public void Health_hits_the_bound_tl_field_and_dispose_unpublishes_the_rows()
+        {
+            var plan = Hello();
+            const string data = @"{""params"":{""health"":{""*"":{""terms"":[[""self.Health"",""1""]]}}}}";
+            var types = new Dictionary<string, global::Tl.ParamType> { ["health"] = global::Tl.ParamType.Int };
+            byte[] payload = SvWeaveChain.Bake(plan, data, types);
+            var t = global::Sv.Rules.PackTables.Of(plan);
+            var pack = new HostPack(t.Classes, t.Channels, t.Stats, t.TemplateValues, t.Cards, t.Sources, t.CurveValues, t.PackHash, t.ChannelIds);
+            using var state = global::Sv.World.Create(t.Classes, t.Channels, 256);
+            foreach (var values in t.TemplateValues) state.AddTemplate(Array.ConvertAll(values, x => unchecked((uint)x)));
+            int slot = state.Acquire(0);
+            int lane = plan.Schema.FindByName(global::Sv.Rules.ValueClass.Intrinsic, "Health")!.Lane;
+            using var ecs = new EcsWorld("v3 health to TL");
+            var manager = ecs.EntityManager;
+            var player = manager.CreateEntity();
+            ulong key = global::Tl.TlText.Of("health").Value;
+            byte type = (byte)global::Tl.ParamType.Int;
+            var library = new KindIndex { ParamCount = 1, ParamKeys = &key, ParamTypes = &type, Stamp = 17 };
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+            Assert.IsTrue(query.IsEmptyIgnoreFilter);
+            ushort* binds = stackalloc ushort[5] { 0, 1, 0, 0, 4 };
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                using (var binding = new SvTimelineRows(manager, state, library, HostParamRows.Load(payload, pack)))
+                {
+                    binding.Bind(player, slot);
+                    Assert.AreEqual(slot, manager.GetComponentData<TimelineParamRow>(player).Value);
+                    foreach (var health in new[] { 100, 17, 0, 100 })
+                    {
+                        Assert.IsTrue(state.Write(slot, lane, health));
+                        var frame = state.Frame;
+                        var digest = state.Digest();
+                        binding.Sample();
+                        Assert.AreEqual(frame, state.Frame);
+                        Assert.AreEqual(digest, state.Digest());
+                        var rows = TimelineParams.Of(query, library);
+                        int fallback = 9;
+                        int copy = 0;
+                        byte* clip = rows.Copy((byte*)&fallback, (byte*)&copy, 4, binds, 1, slot);
+                        Assert.AreEqual(health, *(int*)clip);
+                        Assert.AreEqual(9, fallback);
+                    }
+                }
+                Assert.IsTrue(query.IsEmptyIgnoreFilter);
+                Assert.IsFalse(manager.HasComponent<TimelineParamRow>(player));
+            }
+        }
+    }
 }

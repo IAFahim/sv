@@ -97,6 +97,50 @@ Proof: `Sv.Unity.V4.TlEntitiesTests` builds a World in code (`TimelineKindTickSy
 
 tl glue: `sv pack <folder> --glue tl` and `docs/V3-HANDOFF.md` (M9). The old adapter v3 (`com.sv.unity`: `SvHost`, `SvLinkRegistry`, `SvJobs`) was deleted in M11; its history is in git and its issues are `issues/0127`, `0140`, `0142`.
 
+## Chain a Timeline field to v3 Health
+
+The optional `Sv.Unity.V4.Tl` adapter reads an existing v3 slot. Its editor compiler runs when you author a source. The SV pack, TL declaration, clip and source map are separately editable. A project without the TL package pays no registration, row storage or sampling cost.
+
+1. Install `com.sv.engine`, `com.sv.unity.v4` and `com.tl.unity`. Put the four files of the v3 pack under Assets. The **Hello** sample has a hero with the integer intrinsic `Health`. Put an independent file named `hero.timelines.json` containing `{}` outside that pack folder, also under Assets.
+2. Create **sv > Timeline sources** in the Project window. Select its `values.sv.json` asset and the separate timelines file. On a TL clip integer field click **Chain…**, choose that source asset, name the TL parameter `health`, choose the hero and `Health`, then **Chain**. A bool field also asks for a threshold. Choose **Other Timeline source** for the previously registered provider, including the v4 columns UI. In a project with no v3 source assets the previous handler receives the click directly.
+3. Chain checks the source against the selected pack and declared type before writing it and binding the clip. You can also edit the separate JSON directly. Declare the TL parameter and its type in Project Settings > Tl > Params, choose the source asset and click **Compile Timeline sources** after editing JSON, pack or declarations. Rebuild the TL library after adding/changing a declaration. Commit the source JSON with the rebuilt binding. A different SV hash or missing or mistyped TL parameter stops binding at load.
+4. In your host, open once after loading the generated `HostPack`, its simulation and the TL library. `manager` belongs to the player's ECS world. `state` is your v3 `FrameLoop.World` (for `SvWorld<TKernels>`, use `world.Loop.World`). Bind the player's existing sv slot. After sv finishes writing and before the next TL step, sample once. Resample after every rewind or replay before TL consumes it again.
+
+```csharp
+var bridge = binding.Open(manager, pack, state, library);
+bridge.Bind(player, slot);
+bridge.Sample();
+```
+
+### Owner, clock and teardown
+
+The host chooses the clock. On the main thread, finish SV's frame writer, then call `Sample()` before TL schedules that frame's reads. After a rewind or replay, sample again before playback. The binding never steps, creates or rewinds the player. A missing source for the template selects the clip's authored default. TL playback history belongs to the host.
+
+TL's tick and generated kind/feed jobs pass a read-only `TimelineParamRow` component handle through their system dependency. The publisher waits for readers and writers of that component before writing native memory. If a custom job borrows a TL parameter pointer directly, include the same read-only component handle and register its dependency, or explicitly finish the job before mutating or disposing the bridge. The sample loop skips the fence when it has no players. Adding or removing row components is a structural ECS change on attach and detach. Normal sampling leaves the archetype alone.
+
+Keep the returned bridge with the actor owner. `Bind(player, slot)` requires a live slot and an enabled entity. If the player carries `SvSlot`, its value must match. Explicitly `Unbind(player)` when disabling, then `Bind` after reactivation. Sampling also retires disabled or destroyed players, lost ownership, mismatched `SvSlot`, deaths and slot reuse. Once detached, a different occupant needs a fresh bind. A successful chunk import starts fresh identities for that chunk. Rewind keeps a surviving occupant's identity. Reacquisition at the same numeric slot creates a new lifetime even when sampling skipped the whole death quarantine. `World.TrackSlots()` provides this host-only observation. The first observer shares a directory with other observers, with counters allocated by watched chunk. The last observer frees that tracking state. No extra snapshot bytes, digest lanes or stepping phases.
+
+Use one publisher per ECS world. Call `Dispose()` on disable or shutdown, including when the ECS or SV owner has already been disposed. Repeated disposal is safe. If the publication disappears or changes owners, the next active sample retires this bridge and respects the replacement. Open again and bind players when the new SV world and TL library are available. Dispose before rebuilding the TL library. The bridge owns the row table and its binding components, the host owns the players, worlds and library.
+
+### Editable files outside Unity
+
+The separate source file with the hero-only mapping is:
+
+```json
+{"params":{"health":{"hero":{"terms":[["self.Health","1"]]}}}}
+```
+
+Preview and bake the same data with the CLI from the repository root. `--int health` declares an integer field. Numeric sources otherwise produce single-precision bits, and conditions are bool. In Unity, the TL declaration supplies this type.
+
+```sh
+sv params dump packages/com.sv.unity.v4/Samples~/Hello/Pack --params hero.timelines.json --int health --set Health=17
+sv params bake packages/com.sv.unity.v4/Samples~/Hello/Pack --params hero.timelines.json --int health --out hero.bytes
+```
+
+A code-created host can load `Sv.Host.HostParamRows.Load(bytes, pack)` once. `rows.Sample(state, slot, buffer)` returns the template index or -1. Read entries in `rows.LayoutOf(template)` order. A row has `rows.Stride` integers. Use `new SvTimelineRows(manager, state, library, rows)` to publish an externally baked program directly. Keep these files separate from the generated kernels. The same timeline sources can be edited and recompiled without regenerating the pack.
+
+For maintainers, `python3 tools/sync-weave.py --check` verifies the optional runtime reader and editor compiler. Run without `--check` after changing the canonical v3 reader, JSON parser or rounding law. Both mirrors use the existing checked schema rules and exact integer rounding. Only the optional Editor assembly includes the JSON compiler. The runtime has no v4 columns assembly dependency.
+
 ## sv v4 columns in Entities and Burst (`com.sv.columns.entities`)
 
 Add `com.sv.columns` and `com.sv.columns.entities` as `file:` packages; the second pulls Entities 7.0.0, Burst 2.0.0 and Collections 7.0.0.
