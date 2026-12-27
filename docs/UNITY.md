@@ -112,7 +112,15 @@ bridge.Bind(player, slot);
 bridge.Sample();
 ```
 
-The host schedules all three calls. It chooses the clock and the simulation order. Call `Unbind(player)` before retiring or reusing a slot. Call `Dispose()` on the bridge before releasing the ECS world, KindIndex or v3 world. One publisher owns the parameter table in a given ECS world. A missing source on a template or a dead slot selects the clip's authored fallback. The binding samples current SV data each time. It never steps a world, rewinds a player or creates a player. Use the project's existing rollback procedure for TL playback.
+### Owner, clock and teardown
+
+The host chooses the clock. On the main thread, finish SV's frame writer, then call `Sample()` before TL schedules that frame's reads. After a rewind or replay, sample again before playback. The binding never steps, creates or rewinds the player. A missing source for the template selects the clip's authored default. TL playback history belongs to the host.
+
+TL's tick and generated kind/feed jobs pass a read-only `TimelineParamRow` component handle through their system dependency. The publisher waits for readers and writers of that component before writing native memory. If a custom job borrows a TL parameter pointer directly, include the same read-only component handle and register its dependency, or explicitly finish the job before mutating or disposing the bridge. The sample loop skips the fence when it has no players. Adding or removing row components is a structural ECS change on attach and detach. Normal sampling leaves the archetype alone.
+
+Keep the returned bridge with the actor owner. `Bind(player, slot)` requires a live slot and an enabled entity. If the player carries `SvSlot`, its value must match. Explicitly `Unbind(player)` when disabling, then `Bind` after reactivation. Sampling also retires disabled or destroyed players, lost ownership, mismatched `SvSlot`, deaths and slot reuse. Once detached, a different occupant needs a fresh bind. A successful chunk import starts fresh identities for that chunk. Rewind keeps a surviving occupant's identity. Reacquisition at the same numeric slot creates a new lifetime even when sampling skipped the whole death quarantine. `World.TrackSlots()` provides this host-only observation. The first observer shares a directory with other observers, with counters allocated by watched chunk. The last observer frees that tracking state. No extra snapshot bytes, digest lanes or stepping phases.
+
+Use one publisher per ECS world. Call `Dispose()` on disable or shutdown, including when the ECS or SV owner has already been disposed. Repeated disposal is safe. If the publication disappears or changes owners, the next active sample retires this bridge and respects the replacement. Open again and bind players when the new SV world and TL library are available. Dispose before rebuilding the TL library. The bridge owns the row table and its binding components, the host owns the players, worlds and library.
 
 ### Editable files outside Unity
 
