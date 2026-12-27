@@ -47,6 +47,41 @@ namespace Sv.Columns.Entities.Tests
 
         [TestCase(FrameKernel.Rows)]
         [TestCase(FrameKernel.Scalar)]
+        public void ComplementMasksSelectExactlyTheExpectedRows(FrameKernel kernel)
+        {
+            var source = new ColumnPack();
+            source.Lanes.Add(new LaneSpec("Input"));
+            source.Lanes.Add(new LaneSpec("Output"));
+            source.Channels.Add("Score");
+            var unit = new TemplateSpec("unit");
+            unit.Ops.Add(new OpSpec("Score", 1, when: Cond.Ge("Input", 0)));
+            unit.Ops.Add(new OpSpec("Score", 2, when: Cond.Le("Input", 0)));
+            unit.Ops.Add(new OpSpec("Score", 4, when: Cond.Ne("Input", 0)));
+            unit.Ops.Add(new OpSpec("Score", 8, when: Cond.Not(Cond.Ge("Input", 0))));
+            source.Templates.Add(unit);
+            source.Rules.Add(new FlowRule("Output", new[] { "Score" }, Array.Empty<string>()));
+            using var pack = source.Compile();
+            using var host = new ColumnsBurstHost(pack, 128, 1, 1, kernel);
+            var world = host.World;
+            var values = new[] { int.MinValue, -1, 0, 1, int.MaxValue };
+            var input = pack.Lane("Input");
+            var output = pack.Lane("Output");
+            for (var i = 0; i < 67; i++)
+            {
+                world.Set(world.Spawn(0), input, values[i % values.Length]);
+            }
+
+            host.Step();
+            AssertBurst(host);
+            for (var i = 0; i < 67; i++)
+            {
+                var value = values[i % values.Length];
+                Assert.AreEqual(value < 0 ? 14 : value == 0 ? 3 : 5, world.Get(i, output), $"row {i}, input {value}");
+            }
+        }
+
+        [TestCase(FrameKernel.Rows)]
+        [TestCase(FrameKernel.Scalar)]
         public void TheBurstHostKeepsAnOverflowingFlowUntilBoundsAndStore(FrameKernel kernel)
         {
             var source = new ColumnPack();
