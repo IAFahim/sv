@@ -71,9 +71,10 @@ namespace Sv.Unity.Timelines
         static void ResetSession()
         {
             ClearTarget();
+            foreach (var entry in sessions)
+                if (entry.Rows.TryGetTarget(out var rows)) rows.Retired -= Retire;
             sessions.Clear();
-            if (TlClipEditor.LiveValue == Live) TlClipEditor.LiveValue = live;
-            live = null;
+            ReleaseLive();
         }
 
         public static void Unregister()
@@ -136,9 +137,23 @@ namespace Sv.Unity.Timelines
         {
             sessions.RemoveAll(entry => !entry.Rows.TryGetTarget(out _));
             sessions.Add(new Session(source, rows));
+            rows.Retired += Retire;
             if (TlClipEditor.LiveValue == Live) return;
             live = TlClipEditor.LiveValue;
             TlClipEditor.LiveValue = Live;
+        }
+
+        static void Retire(SvTimelineRows retired)
+        {
+            sessions.RemoveAll(entry => !entry.Rows.TryGetTarget(out var rows) || rows == retired);
+            ReleaseLive();
+        }
+
+        static void ReleaseLive()
+        {
+            if (sessions.Count != 0) return;
+            if (TlClipEditor.LiveValue == Live) TlClipEditor.LiveValue = live;
+            live = null;
         }
 
         static string Value(global::Tl.ParamType type, int value) => type switch
@@ -161,11 +176,7 @@ namespace Sv.Unity.Timelines
             }
             var other = live?.Invoke(name);
             if (!string.IsNullOrEmpty(other)) parts.Add(other);
-            if (sessions.Count == 0 && TlClipEditor.LiveValue == Live)
-            {
-                TlClipEditor.LiveValue = live;
-                live = null;
-            }
+            ReleaseLive();
             return parts.Count == 0 ? null : string.Join("\n", parts);
         }
 

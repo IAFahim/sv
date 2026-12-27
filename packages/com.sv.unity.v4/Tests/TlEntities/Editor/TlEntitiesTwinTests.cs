@@ -536,10 +536,13 @@ namespace Sv.Unity.TlEntitiesTests
             var source = SvWeaveChain.WithSource("{}", "hp", "*", @"{""terms"":[[""self.Health"",""1""]]}");
             source = SvWeaveChain.WithSource(source, "hp", "knight", @"{""terms"":[[""self.Shield"",""2""]]}");
             var result = SvWeaveChain.Overview(Hello(), source, settings, errors);
-            CollectionAssert.IsEmpty(errors);
+            Assert.AreEqual(1, errors.Count);
+            StringAssert.Contains("can saturate", errors[0]);
+            errors.Clear();
             CollectionAssert.AreEqual(new[] { "Parameter", "TL type", "hero", "knight", "goblin", "dragon" }, result[0]);
             StringAssert.Contains("self.Health", result[1][2]);
             StringAssert.Contains("self.Shield", result[1][3]);
+            StringAssert.Contains("2", result[1][3]);
             Assert.AreEqual("clip default", result[2][2]);
             SvWeaveChain.Overview(Hello(), source, Array.Empty<global::Tl.Unity.Editor.TlParamSetting>(), errors);
             StringAssert.Contains("hp", string.Join(" ", errors));
@@ -648,6 +651,26 @@ namespace Sv.Unity.TlEntitiesTests
                 }
 
                 Assert.AreEqual(oldLive, global::Tl.Unity.Editor.TlClipEditor.LiveValue);
+                Func<string, string> prior = name => "v4: " + name;
+                Func<string, string> replacement = name => "new host: " + name;
+                try
+                {
+                    global::Tl.Unity.Editor.TlClipEditor.LiveValue = prior;
+                    using (var owner = binding.Open(manager, pack, state, library))
+                    {
+                        owner.Bind(player, slot);
+                        owner.Sample();
+                        string both = global::Tl.Unity.Editor.TlClipEditor.LiveValue("hp");
+                        StringAssert.Contains("v4: hp", both);
+                        StringAssert.Contains("hp = 32", both);
+                    }
+                    Assert.AreSame(prior, global::Tl.Unity.Editor.TlClipEditor.LiveValue);
+                    using (binding.Open(manager, pack, state, library))
+                        global::Tl.Unity.Editor.TlClipEditor.LiveValue = replacement;
+                    Assert.AreSame(replacement, global::Tl.Unity.Editor.TlClipEditor.LiveValue);
+                }
+                finally { global::Tl.Unity.Editor.TlClipEditor.LiveValue = oldLive; }
+
                 var hook = global::Tl.Unity.Editor.TlPreview.PreviewParams;
                 Assert.IsNotNull(hook);
                 SvWeaveChain.SelectTarget(binding, director, "hero");

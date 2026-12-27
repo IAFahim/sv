@@ -126,6 +126,8 @@ namespace Sv.Unity.Timelines
         }
 
 #if UNITY_EDITOR
+        internal event Action<SvTimelineRows>? Retired;
+
         internal bool Inspect(string name, Action<int, int, global::Tl.ParamType, int> show)
         {
             if (closed || !ecs.IsCreated || !occupants.IsCreated || !OwnsTable() ||
@@ -246,6 +248,10 @@ namespace Sv.Unity.Timelines
             occupants.Dispose();
             table.Dispose();
             closed = true;
+#if UNITY_EDITOR
+            Retired?.Invoke(this);
+            Retired = null;
+#endif
         }
     }
 }
