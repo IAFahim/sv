@@ -7,6 +7,7 @@
         "Tl.Core",
         "Tl.Unity",
         "Tl.Unity.Tracks",
+        "Tl.Unity.Tracks.Editor",
         "Unity.Timeline",
         "Unity.Scenes",
         "Unity.Entities",
