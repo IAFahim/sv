@@ -485,6 +485,133 @@ namespace Sv.Unity.TlEntitiesTests
             Assert.NotNull(global::Tl.Unity.Editor.TlClipEditor.ChainToHost);
         }
 
+        static SvTimelineRows Open(EcsWorld ecs, global::Sv.World state, HostPack pack)
+        {
+            ulong key = global::Tl.TlText.Of("health").Value;
+            byte type = (byte)global::Tl.ParamType.Int;
+            var library = new KindIndex { ParamCount = 1, ParamKeys = &key, ParamTypes = &type, Stamp = 17 };
+            const string source = @"{""params"":{""health"":{""*"":{""terms"":[[""self.Health"",""1""]]}}}}";
+            var data = SvWeaveChain.Bake(Hello(), source, new Dictionary<string, global::Tl.ParamType> { ["health"] = global::Tl.ParamType.Int });
+            return new SvTimelineRows(ecs.EntityManager, state, library, HostParamRows.Load(data, pack));
+        }
+
+        static HostPack Pack()
+        {
+            var t = global::Sv.Rules.PackTables.Of(Hello());
+            return new HostPack(t.Classes, t.Channels, t.Stats, t.TemplateValues, t.Cards, t.Sources, t.CurveValues, t.PackHash, t.ChannelIds);
+        }
+
+        static global::Sv.World Sim(HostPack pack)
+        {
+            var state = global::Sv.World.Create(pack.Classes, pack.Channels, 256, ringEpochs: 4, framesPerEpoch: 1);
+            foreach (var template in pack.TemplateValues) state.AddTemplate(Array.ConvertAll(template, x => unchecked((uint)x)));
+            return state;
+        }
+
+        [Test]
+        public void A_recycled_actor_cannot_control_a_player_bound_before_the_quarantine()
+        {
+            var pack = Pack();
+            using var state = Sim(pack);
+            using var ecs = new EcsWorld("sv lifetime");
+            using var binding = Open(ecs, state, pack);
+            var manager = ecs.EntityManager;
+            int slot = state.Acquire(0);
+            var old = manager.CreateEntity();
+            binding.Bind(old, slot);
+            binding.Sample();
+            Assert.IsTrue(state.Release(slot));
+            for (int i = 0; i < state.RingEpochs; i++) state.EndFrame();
+            Assert.AreEqual(slot, state.Acquire(0));
+            var fresh = manager.CreateEntity();
+            binding.Bind(fresh, slot);
+            binding.Sample();
+            Assert.AreEqual(1, binding.Count);
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(old));
+            Assert.AreEqual(slot, manager.GetComponentData<TimelineParamRow>(fresh).Value);
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+            Assert.AreNotEqual(0, query.GetSingleton<TimelineParams>().Rows.Header->Layouts[slot]);
+            manager.AddComponent<Disabled>(fresh);
+            binding.Sample();
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(fresh));
+            Assert.AreEqual(0, binding.Count);
+            manager.RemoveComponent<Disabled>(fresh);
+            binding.Bind(fresh, slot);
+            manager.DestroyEntity(fresh);
+            binding.Sample();
+            Assert.AreEqual(0, binding.Count);
+            binding.Sample();
+        }
+
+        [Test]
+        public void Row_reassignment_and_publisher_replacement_leave_foreign_rows_alone()
+        {
+            var pack = Pack();
+            using var state = Sim(pack);
+            using var ecs = new EcsWorld("sv ownership");
+            var manager = ecs.EntityManager;
+            int a = state.Acquire(0);
+            int b = state.Acquire(0);
+            var actor = manager.CreateEntity();
+            manager.AddComponentData(actor, new SvSlot { Value = a });
+            using var binding = Open(ecs, state, pack);
+            binding.Bind(actor, a);
+            manager.SetComponentData(actor, new SvSlot { Value = b });
+            binding.Sample();
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(actor));
+            Assert.Throws<ArgumentException>(() => binding.Bind(actor, a));
+            binding.Bind(actor, b);
+            manager.SetComponentData(actor, new TimelineParamRow { Value = 19 });
+            binding.Sample();
+            Assert.AreEqual(0, binding.Count);
+            Assert.AreEqual(19, manager.GetComponentData<TimelineParamRow>(actor).Value);
+            manager.RemoveComponent<TimelineParamRow>(actor);
+            binding.Bind(actor, b);
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+            manager.DestroyEntity(query.GetSingletonEntity());
+            binding.Sample();
+            Assert.AreEqual(0, binding.Count);
+            Assert.IsFalse(manager.HasComponent<TimelineParamRow>(actor));
+            using var next = Open(ecs, state, pack);
+            next.Bind(actor, b);
+            next.Sample();
+            binding.Dispose();
+            Assert.IsTrue(manager.HasComponent<TimelineParamRow>(actor));
+            var publication = query.GetSingletonEntity();
+            manager.SetComponentData(publication, default(TimelineParams));
+            next.Sample();
+            Assert.IsTrue(manager.Exists(publication));
+            Assert.AreEqual(0, next.Count);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Disposing_either_world_before_the_reader_is_safe(bool ecsFirst)
+        {
+            var pack = Pack();
+            using var state = Sim(pack);
+            var ecs = new EcsWorld("sv teardown");
+            try
+            {
+                using var binding = Open(ecs, state, pack);
+                var player = ecs.EntityManager.CreateEntity();
+                binding.Bind(player, state.Acquire(0));
+                binding.Sample();
+                if (ecsFirst) ecs.Dispose();
+                else state.Dispose();
+                binding.Sample();
+                binding.Unbind(player);
+                binding.Dispose();
+                binding.Dispose();
+                Assert.AreEqual(0, binding.Count);
+                if (ecs.IsCreated) Assert.IsFalse(ecs.EntityManager.HasComponent<TimelineParamRow>(player));
+            }
+            finally
+            {
+                if (ecs.IsCreated) ecs.Dispose();
+            }
+        }
+
         [Test]
         public void Health_hits_the_bound_tl_field_and_dispose_unpublishes_the_rows()
         {

@@ -20,6 +20,11 @@ namespace Sv.Unity.Timelines
             new SvTimelineRows(manager, state, library, HostParamRows.Load(program, pack));
     }
 
+    internal struct SvTimelineOwner : IComponentData
+    {
+        public Entity Publisher;
+    }
+
     public sealed unsafe class SvTimelineRows : IDisposable
     {
         readonly EntityManager manager;
@@ -27,13 +32,28 @@ namespace Sv.Unity.Timelines
         readonly HostParamRows program;
         readonly global::Tl.ParamTable table;
         readonly int[] layouts;
-        readonly Dictionary<Entity, int> slots = new Dictionary<Entity, int>();
+        readonly global::Unity.Entities.World ecs;
+        readonly global::Sv.World.SlotTracker occupants;
+        readonly List<Binding> players = new List<Binding>();
+        readonly Dictionary<Entity, int> indices = new Dictionary<Entity, int>();
+        readonly uint stamp;
+
+        struct Binding
+        {
+            public Entity Player;
+            public int Slot;
+            public ulong Lifetime;
+            public bool Attached;
+        }
+
         readonly Entity publication;
         bool closed;
 
         public SvTimelineRows(EntityManager manager, global::Sv.World state, global::Tl.Unity.KindIndex library, HostParamRows program)
         {
             this.manager = manager;
+            ecs = manager.World;
+            stamp = library.Stamp;
             this.state = state;
             this.program = program;
             using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
@@ -60,59 +80,133 @@ namespace Sv.Unity.Timelines
                     for (int i = 0; i < layout.Length; i++) layout[i] = ids[source[i]];
                     layouts[t] = table.AddLayout(layout);
                 }
+                occupants = state.TrackSlots();
                 publication = manager.CreateEntity(typeof(TimelineParams));
                 manager.SetComponentData(publication, TimelineParams.For(library, table.Rows));
             }
             catch
             {
                 if (manager.Exists(publication)) manager.DestroyEntity(publication);
+                occupants?.Dispose();
                 table.Dispose();
                 throw;
             }
         }
 
+        public int Count => players.Count;
+
+        bool OwnsTable()
+        {
+            return manager.Exists(publication) && manager.HasComponent<TimelineParams>(publication) &&
+                manager.GetComponentData<TimelineParams>(publication).Rows.Header == table.Rows.Header;
+        }
+
+        bool Attached(Entity player) => manager.HasComponent<SvTimelineOwner>(player) &&
+            manager.GetComponentData<SvTimelineOwner>(player).Publisher == publication;
+
+        bool Current(in Binding binding)
+        {
+            var player = binding.Player;
+            if (!manager.Exists(player) || manager.HasComponent<Disabled>(player) || !Attached(player) ||
+                !manager.HasComponent<TimelineParamRow>(player) ||
+                manager.GetComponentData<TimelineParamRow>(player).Value != binding.Slot ||
+                occupants.LifetimeOf(binding.Slot) != binding.Lifetime) return false;
+            if (manager.HasComponent<SvSlot>(player)) return manager.GetComponentData<SvSlot>(player).Value == binding.Slot;
+            return !binding.Attached;
+        }
+
+        bool Open()
+        {
+            if (closed) return false;
+            if (ecs.IsCreated && occupants.IsCreated && OwnsTable() && !manager.HasComponent<Disabled>(publication) && manager.GetComponentData<TimelineParams>(publication).Stamp == stamp)
+                return true;
+            Dispose();
+            return false;
+        }
+
         public void Bind(Entity player, int slot)
         {
-            if (closed) throw new ObjectDisposedException(nameof(SvTimelineRows));
-            if ((uint)slot >= (uint)table.Rows.Header->Count) throw new ArgumentOutOfRangeException(nameof(slot));
-            if (manager.HasComponent<TimelineParamRow>(player) && !slots.ContainsKey(player))
+            if (!Open()) throw new ObjectDisposedException(nameof(SvTimelineRows));
+            if (!manager.Exists(player) || manager.HasComponent<Disabled>(player))
+                throw new ArgumentException("sv: bind an active Timeline player", nameof(player));
+            ulong lifetime = occupants.LifetimeOf(slot);
+            if (lifetime == 0) throw new ArgumentOutOfRangeException(nameof(slot), "sv: bind a live actor");
+            bool attached = manager.HasComponent<SvSlot>(player);
+            if (attached && manager.GetComponentData<SvSlot>(player).Value != slot)
+                throw new ArgumentException("sv: the slot differs from the player's SvSlot", nameof(slot));
+            bool rebind = indices.TryGetValue(player, out int index);
+            if (manager.HasComponent<TimelineParamRow>(player) && (!rebind || !Attached(player) ||
+                manager.GetComponentData<TimelineParamRow>(player).Value != players[index].Slot))
                 throw new InvalidOperationException("sv: the player already has a Timeline parameter row");
-            manager.CompleteAllTrackedJobs();
+            manager.CompleteDependencyBeforeRW<TimelineParamRow>();
             table.SetLayout(slot, 0);
             var row = new TimelineParamRow { Value = slot };
             if (manager.HasComponent<TimelineParamRow>(player)) manager.SetComponentData(player, row);
             else manager.AddComponentData(player, row);
-            slots[player] = slot;
+            if (!Attached(player)) manager.AddComponentData(player, new SvTimelineOwner { Publisher = publication });
+            var binding = new Binding { Player = player, Slot = slot, Lifetime = lifetime, Attached = attached };
+            if (rebind) players[index] = binding;
+            else
+            {
+                indices.Add(player, players.Count);
+                players.Add(binding);
+            }
         }
 
         public void Sample()
         {
-            if (closed) throw new ObjectDisposedException(nameof(SvTimelineRows));
-            if (slots.Count == 0) return;
-            manager.CompleteAllTrackedJobs();
-            foreach (var pair in slots)
+            if (closed || players.Count == 0 || !Open()) return;
+            manager.CompleteDependencyBeforeRW<TimelineParamRow>();
+            for (int i = players.Count - 1; i >= 0; i--)
+                if (!Current(players[i])) Remove(i);
+            for (int i = 0; i < players.Count; i++)
             {
-                int slot = pair.Value;
+                int slot = players[i].Slot;
                 int template = program.Sample(state, slot, new Span<int>(table.ValuesOf(slot), program.Stride));
                 table.SetLayout(slot, template < 0 ? 0 : layouts[template]);
             }
         }
 
+        void Remove(int index)
+        {
+            var binding = players[index];
+            var player = binding.Player;
+            table.SetLayout(binding.Slot, 0);
+            if (manager.Exists(player) && Attached(player))
+            {
+                if (manager.HasComponent<TimelineParamRow>(player) && manager.GetComponentData<TimelineParamRow>(player).Value == binding.Slot)
+                    manager.RemoveComponent(player, new ComponentTypeSet(typeof(TimelineParamRow), typeof(SvTimelineOwner)));
+                else manager.RemoveComponent<SvTimelineOwner>(player);
+            }
+            int last = players.Count - 1;
+            indices.Remove(player);
+            if (index != last)
+            {
+                players[index] = players[last];
+                indices[players[index].Player] = index;
+            }
+            players.RemoveAt(last);
+        }
+
         public void Unbind(Entity player)
         {
-            if (!slots.TryGetValue(player, out int slot)) return;
-            manager.CompleteAllTrackedJobs();
-            if (manager.Exists(player) && manager.HasComponent<TimelineParamRow>(player) && manager.GetComponentData<TimelineParamRow>(player).Value == slot)
-                manager.RemoveComponent<TimelineParamRow>(player);
-            slots.Remove(player);
+            if (!indices.TryGetValue(player, out int index) || !Open()) return;
+            manager.CompleteDependencyBeforeRW<TimelineParamRow>();
+            Remove(index);
         }
 
         public void Dispose()
         {
             if (closed) return;
-            manager.CompleteAllTrackedJobs();
-            foreach (var player in new List<Entity>(slots.Keys)) Unbind(player);
-            if (manager.Exists(publication)) manager.DestroyEntity(publication);
+            if (ecs.IsCreated)
+            {
+                manager.CompleteDependencyBeforeRW<TimelineParamRow>();
+                while (players.Count != 0) Remove(players.Count - 1);
+                if (OwnsTable()) manager.DestroyEntity(publication);
+            }
+            players.Clear();
+            indices.Clear();
+            occupants.Dispose();
             table.Dispose();
             closed = true;
         }
