@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Sv.Host;
@@ -33,17 +34,21 @@ namespace Sv.Unity.Timelines
             };
         }
 
-        static PackPlan Read(SvWeave asset)
+        static string Folder(SvWeave asset)
         {
             string file = AssetDatabase.GetAssetPath(asset.Values);
             if (Path.GetFileName(file) != PackSource.ValuesFile)
                 throw new ArgumentException("Assign " + PackSource.ValuesFile + " from the v3 pack folder.");
-            var pack = new SvPackAuthoring(Path.GetDirectoryName(file)!);
+            return Path.GetDirectoryName(file)!;
+        }
+
+        static PackPlan Read(SvPackAuthoring pack)
+        {
             var plan = pack.Validate();
             return plan.Value ?? throw new ArgumentException(string.Join("\n", SvPackAuthoring.Lines(plan)));
         }
 
-        static byte[] Compile(PackPlan plan, string text, string? proposed = null, global::Tl.ParamType kind = default)
+        static Dictionary<string, global::Tl.ParamType> Types(string text, string? proposed = null, global::Tl.ParamType kind = default)
         {
             var kinds = new Dictionary<string, global::Tl.ParamType>(StringComparer.Ordinal);
             foreach (var item in PackJson.ReadTimelines(text).Params)
@@ -53,8 +58,11 @@ namespace Sv.Unity.Timelines
                     throw new ArgumentException("Declare '" + item.Param + "' in Project Settings > Tl > Params.");
                 kinds[item.Param] = declared;
             }
-            return Bake(plan, text, kinds);
+            return kinds;
         }
+
+        static byte[] Compile(PackPlan plan, string text, string? proposed = null, global::Tl.ParamType kind = default) =>
+            Bake(plan, text, Types(text, proposed, kind));
 
         public static byte[] Bake(PackPlan plan, string text, IReadOnlyDictionary<string, global::Tl.ParamType> parameters)
         {
@@ -76,7 +84,104 @@ namespace Sv.Unity.Timelines
         public static void Rebuild(SvWeave asset)
         {
             if (asset.Timelines == null) throw new ArgumentException("Assign a separate timelines JSON file.");
-            Store(asset, Compile(Read(asset), asset.Timelines.text));
+            Store(asset, Compile(Read(new SvPackAuthoring(Folder(asset))), asset.Timelines.text));
+        }
+
+        public static void Export(SvWeave asset, string directory)
+        {
+            if (asset.Timelines == null) throw new ArgumentException("Assign a separate timelines JSON file.");
+            string path = AssetDatabase.GetAssetPath(asset.Timelines);
+            if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || Array.IndexOf(SvPackAuthoring.FileNames, Path.GetFileName(path)) >= 0)
+                throw new ArgumentException("Assign a separate timelines JSON file.");
+            string text = File.ReadAllText(path);
+            if (Path.GetFullPath(path) == Path.GetFullPath(Path.Combine(directory, "timelines.sv.json")))
+                throw new IOException("Choose a different export folder from the authoring sources.");
+            Export(Folder(asset), text, Types(text), directory);
+        }
+
+        public static void Export(string folder, string text, IReadOnlyDictionary<string, global::Tl.ParamType> parameters, string directory)
+        {
+            if (Path.GetFullPath(Path.Combine(folder, PackSource.ValuesFile)) == Path.GetFullPath(Path.Combine(directory, PackSource.ValuesFile)))
+                throw new IOException("Choose a different export folder from the authoring pack.");
+            var pack = new SvPackAuthoring(folder);
+            Bake(Read(pack), text, parameters);
+            var kinds = new JsonObject();
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var item in PackJson.ReadTimelines(text).Params) names.Add(item.Param);
+            foreach (string name in names) kinds[name] = parameters[name].ToString();
+            var files = new SortedDictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["timelines.sv.json"] = text,
+                ["timelines.types.json"] = kinds.ToJsonString() + "\n"
+            };
+            for (int i = 0; i < SvPackAuthoring.FileNames.Length; i++) files.Add(SvPackAuthoring.FileNames[i], pack.Text(i));
+            Write(files, directory);
+        }
+
+        static void Write(SortedDictionary<string, string> files, string directory)
+        {
+            if (!Path.IsPathFullyQualified(directory) || !Directory.Exists(directory))
+                throw new IOException("Choose an existing export folder by absolute path.");
+            const string receipt = ".sv-timelines";
+            string manifest = Path.Combine(directory, receipt);
+            using var hash = SHA256.Create();
+            string Digest(string text) => Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(text)));
+            var next = new StringBuilder();
+            var prior = new StringBuilder();
+            foreach (var pair in files)
+            {
+                next.Append(pair.Key).Append(' ').Append(Digest(pair.Value)).Append('\n');
+                string path = Path.Combine(directory, pair.Key);
+                if (Directory.Exists(path)) throw new IOException("A folder occupies " + path);
+                if (File.Exists(path))
+                {
+                    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked file at " + path);
+                    prior.Append(pair.Key).Append(' ').Append(Digest(File.ReadAllText(path))).Append('\n');
+                }
+            }
+
+            if (File.Exists(manifest))
+            {
+                if ((File.GetAttributes(manifest) & FileAttributes.ReparsePoint) != 0 || File.ReadAllText(manifest) != prior.ToString())
+                    throw new IOException("The previous export has changed. Choose another folder to preserve your edits.");
+            }
+            else if (prior.Length > 0 || Directory.Exists(manifest))
+                throw new IOException("The destination already contains SV source files. Choose another folder.");
+
+            files.Add(receipt, next.ToString());
+            string staging = Path.Combine(directory, "." + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(staging);
+            var moved = new List<string>();
+            bool restoring = false;
+            try
+            {
+                foreach (var pair in files) File.WriteAllText(Path.Combine(staging, pair.Key), pair.Value, new UTF8Encoding(false));
+                foreach (var name in files.Keys)
+                {
+                    string path = Path.Combine(directory, name);
+                    string staged = Path.Combine(staging, name);
+                    if (File.Exists(path)) File.Replace(staged, path, staged + ".old");
+                    else File.Move(staged, path);
+                    moved.Add(name);
+                }
+            }
+            catch
+            {
+                restoring = true;
+                foreach (string name in moved)
+                {
+                    string backup = Path.Combine(staging, name + ".old");
+                    string path = Path.Combine(directory, name);
+                    if (File.Exists(backup)) File.Replace(backup, path, null);
+                    else File.Delete(path);
+                }
+                restoring = false;
+                throw;
+            }
+            finally
+            {
+                if (!restoring) Directory.Delete(staging, true);
+            }
         }
 
         public static string WithSource(string text, string name, string template, string source)
@@ -100,7 +205,7 @@ namespace Sv.Unity.Timelines
                 Array.IndexOf(SvPackAuthoring.FileNames, Path.GetFileName(path)) >= 0)
                 throw new ArgumentException("Select a separate timelines JSON file in Assets.");
             string json = WithSource(File.ReadAllText(path), name, template, source);
-            byte[] bytes = Compile(Read(asset), json, name, request.Type);
+            byte[] bytes = Compile(Read(new SvPackAuthoring(Folder(asset))), json, name, request.Type);
             using var clip = new SerializedObject(request.Clip);
             var field = clip.FindProperty(request.ParamPath) ?? throw new ArgumentException("Reopen Chain for this clip field.");
             if (!settings.TryParamType(name, out _) && !settings.TryAddParam(name, request.Type, out var error))
@@ -143,7 +248,7 @@ namespace Sv.Unity.Timelines
                 if (binding == null) return;
                 try
                 {
-                    var schema = Read(binding).Schema;
+                    var schema = Read(new SvPackAuthoring(Folder(binding))).Schema;
                     templates.Add("*");
                     foreach (var item in schema.Templates) templates.Add(item.Name);
                     foreach (var item in schema.Stats) lanes.Add(item.Name);
@@ -198,6 +303,7 @@ namespace Sv.Unity.Timelines
     sealed class SvWeaveInspector : UnityEditor.Editor
     {
         string result = "";
+        MessageType severity;
 
         public override void OnInspectorGUI()
         {
@@ -208,10 +314,23 @@ namespace Sv.Unity.Timelines
                 {
                     SvWeaveChain.Rebuild((SvWeave)target);
                     result = "Compiled";
+                    severity = MessageType.Info;
                 }
-                catch (Exception e) { result = e.Message; }
+                catch (Exception e) { result = e.Message; severity = MessageType.Error; }
             }
-            if (result.Length > 0) EditorGUILayout.HelpBox(result, result == "Compiled" ? MessageType.Info : MessageType.Error);
+            if (GUILayout.Button("Export pack and Timeline sources"))
+            {
+                string directory = EditorUtility.OpenFolderPanel("Export pack and Timeline sources", "", "");
+                if (directory.Length == 0) return;
+                try
+                {
+                    SvWeaveChain.Export((SvWeave)target, directory);
+                    result = "Exported to " + directory;
+                    severity = MessageType.Info;
+                }
+                catch (Exception e) { result = e.Message; severity = MessageType.Error; }
+            }
+            if (result.Length > 0) EditorGUILayout.HelpBox(result, severity);
         }
     }
 }

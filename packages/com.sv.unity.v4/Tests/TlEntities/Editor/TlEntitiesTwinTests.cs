@@ -485,6 +485,45 @@ namespace Sv.Unity.TlEntitiesTests
             Assert.NotNull(global::Tl.Unity.Editor.TlClipEditor.ChainToHost);
         }
 
+        [Test]
+        public void An_exported_pack_recompiles_its_own_latest_sources_and_protects_local_edits()
+        {
+            string folder = Path.Combine(PackageInfo.FindForAssembly(typeof(TimelineWeaveTests).Assembly)!.resolvedPath, "Samples~", "Hello", "Pack");
+            var kinds = new Dictionary<string, global::Tl.ParamType> { ["hp"] = global::Tl.ParamType.Int };
+            string source = SvWeaveChain.WithSource("{}", "hp", "hero", @"{""terms"":[[""self.Health"",""1""]]}");
+            string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            string json = Path.Combine(root, "timelines.sv.json");
+            string extra = Path.Combine(root, "user.txt");
+            try
+            {
+                File.WriteAllText(extra, "designer");
+                SvWeaveChain.Export(folder, source, kinds, root);
+                string Read(string name) => File.ReadAllText(Path.Combine(root, name));
+                var files = new global::Sv.Rules.PackSource(Read("values.sv.json"), Read("rules.sv.json"), Read("cards.sv.json"), Read("templates.sv.json"));
+                var imported = global::Sv.Rules.PackCompiler.Compile(files).Value!;
+                Assert.AreEqual(Hello().Hash, imported.Hash);
+                string first = Read("timelines.sv.json");
+                Assert.AreEqual(source, first);
+                Assert.AreEqual("{\"hp\":\"Int\"}\n", Read("timelines.types.json"));
+                byte[] before = SvWeaveChain.Bake(imported, first, kinds);
+                Assert.NotNull(HostParamRows.Load(before, Pack()));
+                var changed = source.Replace("self.Health", "self.Shield");
+                SvWeaveChain.Export(folder, changed, kinds, root);
+                Assert.AreEqual(changed, File.ReadAllText(json));
+                CollectionAssert.AreNotEqual(before, SvWeaveChain.Bake(imported, Read("timelines.sv.json"), kinds));
+                Assert.Catch<Exception>(() => SvWeaveChain.Export(folder, source.Replace("self.Health", "self.Unknown"), kinds, root));
+                Assert.AreEqual(changed, File.ReadAllText(json));
+                SvWeaveChain.Export(folder, "{}", kinds, root);
+                Assert.AreEqual("{}", File.ReadAllText(json));
+                Assert.AreEqual("{}\n", Read("timelines.types.json"));
+                File.WriteAllText(json, "local edit");
+                Assert.Throws<IOException>(() => SvWeaveChain.Export(folder, source, kinds, root));
+                Assert.AreEqual("local edit", File.ReadAllText(json));
+                Assert.AreEqual("designer", File.ReadAllText(extra));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
         static SvTimelineRows Open(EcsWorld ecs, global::Sv.World state, HostPack pack)
         {
             ulong key = global::Tl.TlText.Of("health").Value;
