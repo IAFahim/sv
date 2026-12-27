@@ -1,0 +1,35 @@
+{
+    "name": "Sv.Unity.V4.Tl.Editor",
+    "rootNamespace": "Sv.Unity.Timelines",
+    "references": [
+        "Sv.Engine.Core",
+        "Sv.Engine.Host",
+        "Sv.Engine.Rules",
+        "Sv.Unity.V4",
+        "Sv.Unity.V4.Tl",
+        "Sv.Unity.V4.Editor",
+        "Sv.Unity.V4.Authoring",
+        "Tl.Core",
+        "Tl.Unity",
+        "Tl.Unity.Tracks.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "SV_TL_UNITY"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.tl.unity",
+            "expression": "0.0.0",
+            "define": "SV_TL_UNITY"
+        }
+    ],
+    "noEngineReferences": false
+}

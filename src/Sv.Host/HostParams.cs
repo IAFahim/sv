@@ -5,6 +5,9 @@ using System.Numerics;
 using System.Text;
 using Sv.Columns;
 using Sv.Rules;
+using Rule = Sv.Host.HostParamRows.Rule;
+using Term = Sv.Host.HostParamRows.Term;
+using Node = Sv.Host.HostParamRows.Node;
 
 namespace Sv.Host
 {
@@ -14,6 +17,7 @@ namespace Sv.Host
         const byte When = 1;
         const byte Compare = 2;
 
+        readonly HostParamRows rows;
         readonly PackSchema schema;
         readonly string[] names;
         readonly ParamKind[] kinds;
@@ -30,6 +34,7 @@ namespace Sv.Host
 
         HostParams(PackSchema schema, string[] names, ParamKind[] kinds, string[] anchorNames, int[] anchorLanes, Rule[] rules, Term[] terms, Node[] nodes, int[] parts, int[][] layouts, int[][] rulesOf, string[] texts, List<string> warnings)
         {
+            rows = new HostParamRows(names, kinds, anchorLanes, rules, terms, nodes, parts, layouts, rulesOf);
             this.schema = schema;
             this.names = names;
             this.kinds = kinds;
@@ -43,13 +48,7 @@ namespace Sv.Host
             this.rulesOf = rulesOf;
             this.texts = texts;
             this.warnings = warnings;
-            var stride = 1;
-            foreach (var layout in layouts)
-            {
-                stride = Math.Max(stride, layout.Length);
-            }
-
-            Stride = stride;
+            Stride = rows.Stride;
         }
 
         public IReadOnlyList<string> Names => names;
@@ -65,6 +64,8 @@ namespace Sv.Host
             var glue = PackJson.ReadTimelines(json);
             return new Compiler(schema, kinds).Run(glue);
         }
+
+        public byte[] Bake(ulong packHash) => rows.Bake(packHash);
 
         public void Resolve(World world, int* values, int stride, int slots)
         {
@@ -94,7 +95,7 @@ namespace Sv.Host
                     var at = values + (long)slot * stride;
                     for (var k = 0; k < row.Length; k++)
                     {
-                        at[k] = Evaluate(world, slot, row[k]);
+                        at[k] = rows.Evaluate(world.View, world.ChunkCount, slot, row[k]);
                     }
                 }
             }
@@ -103,7 +104,7 @@ namespace Sv.Host
         public int? Value(World world, int slot, int param)
         {
             var rule = RuleOf(world, slot, param);
-            return rule < 0 ? null : Evaluate(world, slot, rule);
+            return rule < 0 ? null : rows.Evaluate(world.View, world.ChunkCount, slot, rule);
         }
 
         public string Dump(World world)
@@ -126,7 +127,7 @@ namespace Sv.Host
                         var rule = rulesOf[template][k];
                         var param = layouts[template][k];
                         text.Append("entity ").Append(slot).Append(' ').Append(schema.Templates[template].Name).Append(": ")
-                            .Append(names[param]).Append(" = ").Append(ReferenceParams.Show(kinds[param], Evaluate(world, slot, rule)))
+                            .Append(names[param]).Append(" = ").Append(ReferenceParams.Show(kinds[param], rows.Evaluate(world.View, world.ChunkCount, slot, rule)))
                             .Append(" <- ").Append(Explain(world, slot, rule)).Append('\n');
                     }
                 }
@@ -152,93 +153,6 @@ namespace Sv.Host
             return at < 0 ? -1 : rulesOf[template][at];
         }
 
-        int Evaluate(World world, int slot, int index)
-        {
-            ref readonly var rule = ref rules[index];
-            if (rule.Kind == When)
-            {
-                return Holds(world, slot, rule.Node) ? 1 : 0;
-            }
-
-            if (rule.Kind == Compare)
-            {
-                long value = Read(world, slot, rule.FromAnchor, rule.FromLane);
-                return (rule.HasAtLeast == 0 || value >= rule.AtLeast) && (rule.HasAtMost == 0 || value <= rule.AtMost) ? 1 : 0;
-            }
-
-            var sum = rule.Add;
-            for (var t = rule.TermFirst; t < rule.TermFirst + rule.TermCount; t++)
-            {
-                sum += Read(world, slot, terms[t].Anchor, terms[t].Lane) * terms[t].Times;
-            }
-
-            sum = rule.HasMax != 0 && sum > rule.Max ? rule.Max : sum;
-            sum = rule.HasMin != 0 && sum < rule.Min ? rule.Min : sum;
-            return rule.Output == ParamKind.Float ? ParamKernel.FloatBits(sum) : ParamKernel.IntOf(sum);
-        }
-
-        long Read(World world, int slot, int anchor, int lane)
-        {
-            if (anchor >= 0)
-            {
-                var target = unchecked(world.Read(slot, anchorLanes[anchor]) - 1);
-                if (target < 0 || world.StateOf(target) != SlotState.Live)
-                {
-                    return 0;
-                }
-
-                slot = target;
-            }
-
-            return world.Read(slot, lane);
-        }
-
-        bool Holds(World world, int slot, int index)
-        {
-            ref readonly var node = ref nodes[index];
-            if (node.Op == CondOp.All)
-            {
-                for (var p = node.PartFirst; p < node.PartFirst + node.PartCount; p++)
-                {
-                    if (!Holds(world, slot, parts[p]))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
-
-            bool holds;
-            switch (node.Op)
-            {
-                case CondOp.Event:
-                    holds = world.Level(slot, node.Lane);
-                    break;
-                case CondOp.Bit:
-                    holds = ((world.Read(slot, node.Lane) >> (int)node.Value) & 1) != 0;
-                    break;
-                case CondOp.Below:
-                    holds = (long)world.Read(slot, node.Lane) * 100 < (long)world.Read(slot, node.Other) * node.Value;
-                    break;
-                default:
-                    var left = (long)world.Read(slot, node.Lane) * node.LeftTimes;
-                    var right = node.Other >= 0 ? (long)world.Read(slot, node.Other) * node.RightTimes : node.Value;
-                    holds = node.Op switch
-                    {
-                        CondOp.Gt => left > right,
-                        CondOp.Ge => left >= right,
-                        CondOp.Lt => left < right,
-                        CondOp.Le => left <= right,
-                        CondOp.Eq => left == right,
-                        _ => left != right,
-                    };
-                    break;
-            }
-
-            return holds != node.Negated;
-        }
-
         string Explain(World world, int slot, int index)
         {
             ref readonly var rule = ref rules[index];
@@ -254,7 +168,7 @@ namespace Sv.Host
                 var times = term.Times * term.Scale;
                 sum.Append(times < 0 ? " - " : " + ").Append(ParamRule.Decimal(Math.Abs(times))).Append(" x ")
                     .Append(term.Anchor < 0 ? string.Empty : anchorNames[term.Anchor] + ".").Append(term.Name).Append(' ')
-                    .Append(Scaled(Read(world, slot, term.Anchor, term.Lane), term.Scale));
+                    .Append(Scaled(rows.Read(world.View, world.ChunkCount, slot, term.Anchor, term.Lane), term.Scale));
             }
 
             if (rule.HasMin != 0 || rule.HasMax != 0)
@@ -276,48 +190,6 @@ namespace Sv.Host
             var digits = scale.ToString(CultureInfo.InvariantCulture).Length - 1;
             var sign = raw < 0 && whole.IsZero ? "-" : string.Empty;
             return sign + whole.ToString(CultureInfo.InvariantCulture) + "." + BigInteger.Abs(rest).ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0');
-        }
-
-        struct Rule
-        {
-            public byte Kind;
-            public ParamKind Output;
-            public int TermFirst;
-            public int TermCount;
-            public long Add;
-            public int HasMin;
-            public long Min;
-            public int HasMax;
-            public long Max;
-            public int Node;
-            public int FromAnchor;
-            public int FromLane;
-            public int HasAtLeast;
-            public long AtLeast;
-            public int HasAtMost;
-            public long AtMost;
-        }
-
-        struct Term
-        {
-            public int Anchor;
-            public int Lane;
-            public long Times;
-            public int Scale;
-            public string Name;
-        }
-
-        struct Node
-        {
-            public CondOp Op;
-            public bool Negated;
-            public int Lane;
-            public int Other;
-            public long Value;
-            public long LeftTimes;
-            public long RightTimes;
-            public int PartFirst;
-            public int PartCount;
         }
 
         sealed class Compiler
