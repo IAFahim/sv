@@ -79,13 +79,16 @@ namespace Sv.Unity.Timelines
                 throw new InvalidOperationException("sv: the player already has a Timeline parameter row");
             manager.CompleteAllTrackedJobs();
             table.SetLayout(slot, 0);
-            manager.AddComponentData(player, new TimelineParamRow { Value = slot });
+            var row = new TimelineParamRow { Value = slot };
+            if (manager.HasComponent<TimelineParamRow>(player)) manager.SetComponentData(player, row);
+            else manager.AddComponentData(player, row);
             slots[player] = slot;
         }
 
         public void Sample()
         {
             if (closed) throw new ObjectDisposedException(nameof(SvTimelineRows));
+            if (slots.Count == 0) return;
             manager.CompleteAllTrackedJobs();
             foreach (var pair in slots)
             {

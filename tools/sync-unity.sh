@@ -178,6 +178,11 @@ if [ "$target" = both ] || [ "$target" = columns ]; then
   mirror columns "${3:-$root/packages/com.sv.columns}" Runtime/Columns Tests/Editor/Canon Tests/Packs~
 fi
 if [ "$target" = both ]; then
+  if [ "$mode" = check ]; then
+    python3 "$root/tools/sync-weave.py" --check || failed=1
+  else
+    python3 "$root/tools/sync-weave.py"
+  fi
   for sample in "$root"/samples/Sv.Hello/pack/*.sv.json; do
     sync_sample "$sample" "$root/packages/com.sv.unity.v4/Samples~/Hello/Pack/${sample##*/}"
   done

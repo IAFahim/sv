@@ -68,6 +68,58 @@ public sealed unsafe class HostParamRowsTests
         Assert.Equal(-1, rows.Sample(world, slot, Span<int>.Empty));
     }
 
+    [Fact]
+    public void The_portable_reader_follows_live_anchors_events_and_scaled_float_lanes()
+    {
+        const string json = """
+            {"anchors":{"hand":{"lane":"Hand"}},"params":{
+              "speed":{"*":{"terms":[["self.MoveSpeed","2"]],"add":"0.5"}},
+              "armed":{"player":{"from":"hand.Health","atLeast":1}},
+              "hurt":{"player":{"when":"Health < 50% of MaxHealth and not event Warded"}}
+            }}
+            """;
+        var plan = WeavePack.Plan;
+        var pack = HostPack.From(plan);
+        var declared = new Dictionary<string, ParamKind>
+        {
+            ["speed"] = ParamKind.Float,
+            ["armed"] = ParamKind.Bool,
+            ["hurt"] = ParamKind.Bool
+        };
+        var compiled = HostParams.Compile(plan.Schema, json, declared);
+        var program = HostParamRows.Load(compiled.Bake(plan.Hash), pack);
+        using var state = World.Create(pack.Classes, pack.Channels, 256);
+        foreach (var template in pack.TemplateValues)
+            state.AddTemplate(template.Select(x => unchecked((uint)x)).ToArray());
+        int player = state.Acquire(Packs.Template(plan, "player"));
+        int sword = state.Acquire(Packs.Template(plan, "sword"));
+        int hand = plan.Schema.FindByName(ValueClass.Intrinsic, "Hand")!.Lane;
+        int health = plan.Schema.FindByName(ValueClass.Intrinsic, "Health")!.Lane;
+        int speed = plan.Schema.FindByName(ValueClass.Stat, "MoveSpeed")!.Lane;
+        int warded = plan.Schema.FindByName(ValueClass.Event, "Warded")!.Id;
+        var row = new int[program.Stride];
+        state.Write(player, hand, sword + 1);
+        state.Write(player, speed, 525);
+        state.Write(sword, health, 3);
+        state.Write(player, health, 22);
+        state.WriteLevel(player, warded, false);
+        int templateId = program.Sample(state, player, row);
+        Assert.Equal(11f, BitConverter.Int32BitsToSingle(row[0]));
+        Assert.Equal(1, row[1]);
+        Assert.Equal(1, row[2]);
+        state.WriteLevel(player, warded, true);
+        state.Release(sword);
+        program.Sample(state, player, row);
+        Assert.Equal(0, row[1]);
+        Assert.Equal(0, row[2]);
+        foreach (int anchor in new[] { 0, int.MinValue, int.MaxValue, -1 })
+        {
+            state.Write(player, hand, anchor);
+            Assert.Equal(templateId, program.Sample(state, player, row));
+            Assert.Equal(0, row[1]);
+        }
+    }
+
     static readonly Dictionary<string, ParamKind> Types = new()
     {
         ["health"] = ParamKind.Int,
