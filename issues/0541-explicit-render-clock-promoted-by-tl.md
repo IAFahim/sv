@@ -1,12 +1,22 @@
 # 0541 tl promotion overrides a host's render-frame clock
 
-Status: closed
+Status: open
 
 Publishing a v3 Sv world with `SvClock.RenderFrame` should keep it in `SvStepSystem` after a `TimelineLibrary` loads. In Bond's Timeline Unit scene, automatic promotion added `SvFixedStep` to this handle. Bond advanced from frame 8 to 208 while repeatedly skipping Observe because Sv had not stepped since Apply. The timeline request never fired. See [the Bond PlayMode reproduction](https://github.com/IAFahim/bond/actions/runs/50541321847).
 
 Run `Sv.Unity.TlEntitiesTests.TlEntitiesTwinTests` in EditMode in a project with `com.tl.unity` and `com.sv.unity.v4`. The explicit render regression checks the clock after initialization and verifies that the render system advances one Sv frame. The existing automatic-clock test checks that publishing with the two-argument overload still promotes the world after a timeline library loads.
 
-## Verification at fd0a662
+## Authored worlds at b308952
+
+At 41a62bc, bake a GameObject with SvWorldAuthoring.Clock set to RenderFrame, move its config into a world and call `SvEntities.Publish(manager, sv, config)`. The baker emits neither clock tag. Once a library is present, the initialization query adds SvFixedStep. The previous explicit and automatic tests both publish from code without baking a config, so their prior passes missed this case.
+
+The authoring field has defaulted to FixedStep since d929d03. RenderFrame serializes as 0 and FixedStep as 1. A saved zero carries no record of how it was selected. The baker now adds SvRenderFrame for zero, including on an empty Pack config. Select Fixed Step and rebake scenes that depended on promotion for tl requests and outbox sends.
+
+A .NET probe called the actual baker with a recording stand-in for AddComponent and applied the library query rule. Before, RenderFrame emitted no marker and became FixedStep (exit 1). After, both clocks emitted their own marker and kept their selection (exit 0). This is a baker check only.
+
+Run the full EditMode fixture `Sv.Unity.TlEntitiesTests.TlSceneTests` with tl installed. Both cases of `A_baked_world_keeps_its_authored_clock_when_a_tl_library_is_published` must verify the baked tags, clock after initialization and render step count (1 for RenderFrame and 0 for FixedStep). Rerun both publication controls below. Awaiting this Unity run.
+
+## Prior code publication controls at fd0a662
 
 The overload in `Runtime/SvSlot.cs` adds SvRenderFrame for an explicit render clock. The automatic overload creates only the handle and frame. `Tl/SvTimelines.cs` requires a published library and selects handles with neither SvFixedStep nor SvRenderFrame. `SvStepSystem` selects handles without SvFixedStep.
 
