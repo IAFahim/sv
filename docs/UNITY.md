@@ -168,6 +168,8 @@ Edit a binding through `EntityManager`, `ColumnsBindings.SetNamed` or a buffer y
 
 Outside ECS, `ColumnsBurstHost(pack, capacity, writers, parts, kernel, history: h)` runs the same frame: `Schedule(dependsOn)`, `Complete()`, `Step()`, `Sender`, `View`, `World`.
 
+In the v4 Chain picker, give each external pack JSON asset the exact name used by its anchor, for example `bags.json` for `"pack":"bags"`. Assign that asset to a Columns World in an open scene. Chain reads each target's own lanes and flags missing or ambiguous schemas before updating the clip. Multiple worlds using the same asset share one schema. Authoring validates names. The host supplies live views during playback.
+
 With the optional tl integration, bind each external `timelines.anchors` pack by its exact name after creating the consumer world's `ColumnsWeaveSystem`. For example, keep the lease from `ColumnsWeaveSystem.BindAnchor(consumerWorld, "bags", bagHost)` for as long as the consumer reads that host. The anchor lane stores the target slot plus one. Zero and dead slots contribute zero. Reusing a slot makes it refer to its new occupant.
 
 Register, step and release on the main thread. Schedule the external hosts first. The consumer completes their pending steps and finishes the cross-pack reads before returning. Keep the hosts and their packs alive through this update. After a rewind, restore all participating worlds before resolving again. Dispose the lease to remove its binding, then bind a replacement under the same name. Duplicate names in one consumer throw. Missing or disposed sources withdraw the table and its row bindings on the next weave update. The caller owns the hosts and chooses their stepping order.

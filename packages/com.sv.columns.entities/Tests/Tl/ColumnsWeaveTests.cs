@@ -753,6 +753,51 @@ namespace Sv.Columns.Entities.TlTests
         const string Bags = @"{ ""lanes"":[{""name"":""Count"",""default"":7}],""channels"":[""Add""],""templates"":[{""name"":""pouch""}] }";
 
         [Test]
+        public void Chain_uses_each_named_pack_for_choices_and_rechecks_the_external_lane_before_writing()
+        {
+            var items = new List<Object>();
+            ColumnsWorldAuthoring Add(string name, string json)
+            {
+                var owner = new GameObject(name + " schema");
+                items.Add(owner);
+                var asset = new TextAsset(json) { name = name };
+                items.Add(asset);
+                var world = owner.AddComponent<ColumnsWorldAuthoring>();
+                world.Pack = asset;
+                return world;
+            }
+
+            try
+            {
+                using var pack = PackJson.Read(Reader).Compile();
+                var bags = Add("bags", Bags);
+                StringAssert.Contains("gear", ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int) ?? "accepted");
+                var gear = Add("gear", Gear);
+                Assert.IsNull(ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int));
+                var choices = ColumnsWeaveChain.Lanes(pack);
+                CollectionAssert.Contains(choices, "hand.Weight");
+                CollectionAssert.Contains(choices, "bag.Count");
+                CollectionAssert.Contains(choices, "self.Hand");
+                CollectionAssert.DoesNotContain(choices, "bag.Weight");
+                CollectionAssert.DoesNotContain(choices, "hand.Bag");
+                var changed = ColumnsWeaveChain.WithSource(Reader, "burn", "*", ColumnsWeaveChain.Number("bag.Count", "2", "0"));
+                Assert.IsNull(ColumnsWeaveChain.Problem(changed, "burn", global::Tl.ParamType.Int));
+                var wrong = ColumnsWeaveChain.WithSource(Reader, "burn", "*", ColumnsWeaveChain.Number("hand.Count", "2", "0"));
+                StringAssert.Contains("Count", ColumnsWeaveChain.Problem(wrong, "burn", global::Tl.ParamType.Int) ?? "accepted");
+                var duplicate = Add("gear", Bags);
+                StringAssert.Contains("gear", ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int) ?? "accepted");
+                duplicate.Pack = gear.Pack;
+                Assert.IsNull(ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int));
+                bags.Pack = null;
+                StringAssert.Contains("bags", ColumnsWeaveChain.Problem(changed, "burn", global::Tl.ParamType.Int) ?? "accepted");
+            }
+            finally
+            {
+                foreach (var item in items) Object.DestroyImmediate(item);
+            }
+        }
+
+        [Test]
         public unsafe void Missing_reordered_disposed_and_rebound_worlds_follow_the_external_schema()
         {
             var key = global::Tl.TlText.Of("burn").Value;
