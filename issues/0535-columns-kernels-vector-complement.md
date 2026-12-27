@@ -1,6 +1,6 @@
 # 0535 Sv.Columns kernels still use vector complement, which a22 Burst miscompiles
 
-Status: open
+Status: closed
 
 Found by: the #131 root-cause work (issue 0534, fix dbd75b6), 2026-11-30.
 
@@ -25,7 +25,7 @@ Run `Sv.Columns.Entities.Tests.ColumnsEntitiesTests.ComplementMasksSelectExactly
 | != always true | 2 | 3 | 7 |
 | Ignore negation | 0 | 14 | 6 |
 
-The Unity dispatch cases await an editor run. On .NET the Vector choice uses Vector128. Portable Simd requires a separate netstandard2.1 build.
+At sv `4143618623b1a146ed319245763cd00e82972742`, Linux Unity 7000.0.0a22 and Windows Unity 7000.0.0b2 each passed 102/102 selected EditMode cases with zero skips. Both complement cases on each host reported Burst 2.0.0 enabled, bucket probe 1 and resolve probe 1. All 67 scores matched for Rows and Scalar. This covers the two dispatched kernels only. The .NET Vector choice uses Vector128. Portable Simd requires a separate netstandard2.1 build.
 
 ## Verification at bb06276
 
