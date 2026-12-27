@@ -84,6 +84,8 @@ The tl Unity package ticks in `TlSimulationGroup`, inside `FixedStepSimulationSy
 
 `SvEntities.Publish(manager, world)` uses the automatic clock. It starts on render frames and moves to fixed steps when `SvTimelineClockSystem` (`Sv.Unity.V4.Tl`) finds a `TimelineLibrary` in that ECS world.
 
+The baker honors the **Clock** on `SvWorldAuthoring`, including when you publish on its config entity from code. Fixed Step remains the default. Existing scenes that saved Render Frame (0) now keep it when tl loads. If your scene relied on automatic promotion for timeline requests or outbox sends, select Fixed Step (1) and rebake the SubScene.
+
 `SvFrame` is unmanaged: `World` (a `WorldView` for `Lanes.Read`), `Sender` (the external `EffectWriter*`), `Events`/`EventCount` (the last step's `HostEvent`s), `Frame`, `LastDigest`. sv never references tl:
 
 1. `SvOutboxSystem<TCell>` (Burst `ISystem`, in `com.sv.unity.v4`, in `SvSendGroup`) reads every `TCell : IComponentData, ISvOutboxCell` on an entity with `SvSlot`, turns each non-zero cell into the record `Outbox.Send` makes (source the slot, target from the aim lane holding slot + 1 or 0 for self, kind from the kind lane clamped to 0..255, `Origin.Timeline`) and zeroes the cell.
