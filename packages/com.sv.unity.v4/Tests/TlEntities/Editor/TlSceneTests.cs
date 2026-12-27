@@ -6,6 +6,7 @@ using NUnit.Framework;
 using Sv.Host;
 using Sv.Kernels.NorthStar3;
 using Sv.Kernels.NorthStar3.Glue;
+using Sv.Unity.Authoring;
 using Sv.Unity.Timelines;
 using Tl.Generated;
 using Tl.Unity;
@@ -127,6 +128,38 @@ namespace Sv.Unity.TlEntitiesTests
             }
 
             return 0;
+        }
+
+        [TestCase(SvClock.RenderFrame)]
+        [TestCase(SvClock.FixedStep)]
+        public void A_baked_world_keeps_its_authored_clock_when_a_tl_library_is_published(SvClock clock)
+        {
+            var root = new GameObject("sv-clock");
+            made.Add(root);
+            var authoring = root.AddComponent<SvWorldAuthoring>();
+            Assert.That(authoring.Clock, Is.EqualTo(SvClock.FixedStep));
+            authoring.Clock = clock;
+            using var baked = new Baked(new[] { root });
+            using var sv = PackWorld.Create(new HostOptions { Workers = 1, EntityCapacity = 1 << 12, RawCapacity = 1 << 12 });
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(TlSceneTests).Assembly)!;
+            using var library = TlLibrary.FromBytes(File.ReadAllBytes(Path.Combine(package.resolvedPath, "Tests", "Tl", "Glue", "game.bytes")));
+            using var world = new EcsWorld("sv-authored-clock");
+            DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type>
+            {
+                typeof(SvTimelineClockSystem),
+                typeof(SvStepSystem),
+            });
+            var manager = world.EntityManager;
+            manager.MoveEntitiesFrom(baked.World.EntityManager);
+            var config = Single<SvWorldConfig>(manager);
+            Assert.That(manager.HasComponent<SvRenderFrame>(config), Is.EqualTo(clock == SvClock.RenderFrame));
+            Assert.That(manager.HasComponent<SvFixedStep>(config), Is.EqualTo(clock == SvClock.FixedStep));
+            SvEntities.Publish(manager, sv, config);
+            library.Publish(manager);
+            world.GetExistingSystemManaged<InitializationSystemGroup>().Update();
+            Assert.That(SvEntities.ClockOf(manager, config), Is.EqualTo(clock));
+            world.GetExistingSystemManaged<SimulationSystemGroup>().Update();
+            Assert.That(sv.Frame, Is.EqualTo(clock == SvClock.RenderFrame ? 1 : 0));
         }
 
         [TestCaseSource(nameof(Scenes))]

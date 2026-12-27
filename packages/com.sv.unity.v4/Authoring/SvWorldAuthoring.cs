@@ -11,7 +11,7 @@ namespace Sv.Unity.Authoring
         [Tooltip("The generated pack this world runs: the namespace it was generated with (Window > sv > Pack Authoring, or sv pack --host unity --namespace). Use one sv world per ECS world and assign it to each templated SvSlotAuthoring. Leave Pack empty to create the world from code (PackWorld.Create, then SvEntities.Publish on this entity).")]
         public string Pack = "";
 
-        [Tooltip("Fixed Step steps sv once per fixed tick, after tl, in the fixed step group. Render Frame steps it once per rendered frame.")]
+        [Tooltip("Fixed Step steps sv once per fixed tick, after tl, in the fixed step group. Render Frame steps it once per rendered frame even when tl loads. Choose Fixed Step for tl events and outbox sends.")]
         public SvClock Clock = SvClock.FixedStep;
 
         [Tooltip("How many entities the world holds at most (sv slots).")]
@@ -42,6 +42,10 @@ namespace Sv.Unity.Authoring
                 if (authoring.Clock == SvClock.FixedStep)
                 {
                     AddComponent<SvFixedStep>(entity);
+                }
+                else if (authoring.Clock == SvClock.RenderFrame)
+                {
+                    AddComponent<SvRenderFrame>(entity);
                 }
             }
         }
