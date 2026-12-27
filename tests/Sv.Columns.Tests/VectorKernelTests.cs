@@ -80,6 +80,41 @@ public sealed class VectorKernelTests
         Assert.Equal(Kernels.Supported ? KernelPath.Vector256 : Simd.Supported ? KernelPath.Vector : KernelPath.Scalar, best.KernelPath);
     }
 
+    [Theory]
+    [InlineData(KernelChoice.Scalar)]
+    [InlineData(KernelChoice.Vector)]
+    [InlineData(KernelChoice.Best)]
+    public void ComplementMasksSelectExactlyTheExpectedRows(KernelChoice choice)
+    {
+        var source = new ColumnPack();
+        source.Lanes.Add(new LaneSpec("Input"));
+        source.Lanes.Add(new LaneSpec("Output"));
+        source.Channels.Add("Score");
+        var unit = new TemplateSpec("unit");
+        unit.Ops.Add(new OpSpec("Score", 1, when: Cond.Ge("Input", 0)));
+        unit.Ops.Add(new OpSpec("Score", 2, when: Cond.Le("Input", 0)));
+        unit.Ops.Add(new OpSpec("Score", 4, when: Cond.Ne("Input", 0)));
+        unit.Ops.Add(new OpSpec("Score", 8, when: Cond.Not(Cond.Ge("Input", 0))));
+        source.Templates.Add(unit);
+        source.Rules.Add(new FlowRule("Output", new[] { "Score" }, Array.Empty<string>()));
+        using var pack = source.Compile();
+        using var world = new ColumnWorld(pack, 128, kernels: choice);
+        var values = new[] { int.MinValue, -1, 0, 1, int.MaxValue };
+        var input = pack.Lane("Input");
+        var output = pack.Lane("Output");
+        for (var i = 0; i < 67; i++)
+        {
+            world.Set(world.Spawn(0), input, values[i % values.Length]);
+        }
+
+        world.Step();
+        for (var i = 0; i < 67; i++)
+        {
+            var value = values[i % values.Length];
+            Assert.Equal(value < 0 ? 14 : value == 0 ? 3 : 5, world.Get(i, output));
+        }
+    }
+
     [Fact]
     public void ArenaPackMatchesTheScalarLawUnderRandomTraffic()
     {

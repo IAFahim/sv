@@ -139,6 +139,26 @@ public sealed class EdgeTests
     }
 
     [Fact]
+    public void CachedWriterRejectsEverySendAfterPackDisposal()
+    {
+        using var pack = Small().Compile();
+        using var world = new ColumnWorld(pack, 64);
+        var slot = world.Spawn(0);
+        var writer = world.Writer(0);
+        writer.Send(slot, 0, 1);
+        writer.Send(-1, 0, 1);
+        pack.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => writer.Send(slot, 0, 1));
+        Assert.Throws<ObjectDisposedException>(() => writer.SendFrom(slot, slot, 0, 1));
+        Assert.Throws<ObjectDisposedException>(() => writer.SendRecord(0));
+        Assert.Throws<ObjectDisposedException>(() => writer.Send(-1, 0, 1));
+        Assert.Throws<ObjectDisposedException>(() => writer.SendFrom(slot, slot, -1, 1));
+        Assert.Equal(1, writer.Count);
+        Assert.Equal(1L, writer.PendingRefusals);
+    }
+
+    [Fact]
     public void AWorldRefusesEveryCallAfterDispose()
     {
         using var pack = Small().Compile();

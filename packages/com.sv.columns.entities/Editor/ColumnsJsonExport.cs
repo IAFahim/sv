@@ -84,6 +84,15 @@ namespace Sv.Columns.Entities
                 throw new InvalidOperationException("This export supports standalone Columns packs. Timeline and HUD bindings require the separate tl host.");
             }
 
+            foreach (var binding in UnityEngine.Resources.FindObjectsOfTypeAll<ColumnsEntityAuthoring>())
+            {
+                var bindingScene = binding.gameObject.scene;
+                if (bindingScene.isLoaded && bindingScene != world.gameObject.scene && binding.World == world)
+                {
+                    throw new InvalidOperationException(binding.name + " references " + world.name + " from another scene. Move it into the world's scene before exporting.");
+                }
+            }
+
             var entities = new SortedDictionary<string, ColumnsEntityAuthoring>(StringComparer.Ordinal);
             foreach (var root in world.gameObject.scene.GetRootGameObjects())
             {
@@ -137,7 +146,7 @@ namespace Sv.Columns.Entities
                 rows.Add(new JsonObject { ["name"] = entity.name, ["template"] = entity.Template, ["lanes"] = lanes });
             }
 
-            if (entities.Count > world.Capacity || chunks > (world.Capacity + ColumnWorld.Rows - 1) / ColumnWorld.Rows)
+            if (chunks > (world.Capacity + ColumnWorld.Rows - 1) / ColumnWorld.Rows)
             {
                 throw new InvalidOperationException("Increase Columns Capacity. Each template occupies separate 64-slot chunks.");
             }
