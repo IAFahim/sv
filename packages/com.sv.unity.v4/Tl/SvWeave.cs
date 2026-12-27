@@ -87,11 +87,10 @@ namespace Sv.Unity.Timelines
         {
             if (closed) throw new ObjectDisposedException(nameof(SvTimelineRows));
             manager.CompleteAllTrackedJobs();
-            var view = state.View;
             foreach (var pair in slots)
             {
                 int slot = pair.Value;
-                int template = program.Sample(view, state.ChunkCount, slot, new Span<int>(table.ValuesOf(slot), program.Stride));
+                int template = program.Sample(state, slot, new Span<int>(table.ValuesOf(slot), program.Stride));
                 table.SetLayout(slot, template < 0 ? 0 : layouts[template]);
             }
         }

@@ -459,4 +459,79 @@ namespace Sv.Unity.TlEntitiesTests
             Assert.That(sv.Frame, Is.EqualTo(1));
         }
     }
+
+    public sealed unsafe class TimelineWeaveTests
+    {
+        static global::Sv.Rules.PackPlan Hello()
+        {
+            var path = Path.Combine(PackageInfo.FindForAssembly(typeof(TimelineWeaveTests).Assembly)!.resolvedPath, "Samples~", "Hello", "Pack");
+            string Read(string name) => File.ReadAllText(Path.Combine(path, name));
+            var files = new global::Sv.Rules.PackSource(Read("values.sv.json"), Read("rules.sv.json"), Read("cards.sv.json"), Read("templates.sv.json"));
+            return global::Sv.Rules.PackCompiler.Compile(files).Value!;
+        }
+
+        [Test]
+        public void Chain_compiles_a_separate_json_file_for_a_v3_template_only()
+        {
+            var plan = Hello();
+            var kinds = new Dictionary<string, global::Tl.ParamType> { ["hp"] = global::Tl.ParamType.Int };
+            string source = @"{""terms"":[[""self.Health"",""1""]]}";
+            string json = SvWeaveChain.WithSource("{}", "hp", "hero", source);
+            Assert.That(json, Does.Contain("self.Health"));
+            var bytes = SvWeaveChain.Bake(plan, json, kinds);
+            Assert.AreEqual(bytes, SvWeaveChain.Bake(plan, SvWeaveChain.WithSource(json, "hp", "hero", source), kinds));
+            Assert.Catch<Exception>(() => SvWeaveChain.Bake(plan, json.Replace("self.Health", "self.NotInThisPack"), kinds));
+            Assert.Catch<Exception>(() => SvWeaveChain.Bake(plan, json, new Dictionary<string, global::Tl.ParamType>()));
+            Assert.NotNull(global::Tl.Unity.Editor.TlClipEditor.ChainToHost);
+        }
+
+        [Test]
+        public void Health_hits_the_bound_tl_field_and_dispose_unpublishes_the_rows()
+        {
+            var plan = Hello();
+            const string data = @"{""params"":{""health"":{""*"":{""terms"":[[""self.Health"",""1""]]}}}}";
+            var types = new Dictionary<string, global::Tl.ParamType> { ["health"] = global::Tl.ParamType.Int };
+            byte[] payload = SvWeaveChain.Bake(plan, data, types);
+            var t = global::Sv.Rules.PackTables.Of(plan);
+            var pack = new HostPack(t.Classes, t.Channels, t.Stats, t.TemplateValues, t.Cards, t.Sources, t.CurveValues, t.PackHash, t.ChannelIds);
+            using var state = global::Sv.World.Create(t.Classes, t.Channels, 256);
+            foreach (var values in t.TemplateValues) state.AddTemplate(Array.ConvertAll(values, x => unchecked((uint)x)));
+            int slot = state.Acquire(0);
+            int lane = plan.Schema.FindByName(global::Sv.Rules.ValueClass.Intrinsic, "Health")!.Lane;
+            using var ecs = new EcsWorld("v3 health to TL");
+            var manager = ecs.EntityManager;
+            var player = manager.CreateEntity();
+            ulong key = global::Tl.TlText.Of("health").Value;
+            byte type = (byte)global::Tl.ParamType.Int;
+            var library = new KindIndex { ParamCount = 1, ParamKeys = &key, ParamTypes = &type, Stamp = 17 };
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+            Assert.IsTrue(query.IsEmptyIgnoreFilter);
+            ushort* binds = stackalloc ushort[5] { 0, 1, 0, 0, 4 };
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                using (var binding = new SvTimelineRows(manager, state, library, HostParamRows.Load(payload, pack)))
+                {
+                    binding.Bind(player, slot);
+                    Assert.AreEqual(slot, manager.GetComponentData<TimelineParamRow>(player).Value);
+                    foreach (var health in new[] { 100, 17, 0, 100 })
+                    {
+                        Assert.IsTrue(state.Write(slot, lane, health));
+                        var frame = state.Frame;
+                        var digest = state.Digest();
+                        binding.Sample();
+                        Assert.AreEqual(frame, state.Frame);
+                        Assert.AreEqual(digest, state.Digest());
+                        var rows = TimelineParams.Of(query, library);
+                        int fallback = 9;
+                        int copy = 0;
+                        byte* clip = rows.Copy((byte*)&fallback, (byte*)&copy, 4, binds, 1, slot);
+                        Assert.AreEqual(health, *(int*)clip);
+                        Assert.AreEqual(9, fallback);
+                    }
+                }
+                Assert.IsTrue(query.IsEmptyIgnoreFilter);
+                Assert.IsFalse(manager.HasComponent<TimelineParamRow>(player));
+            }
+        }
+    }
 }

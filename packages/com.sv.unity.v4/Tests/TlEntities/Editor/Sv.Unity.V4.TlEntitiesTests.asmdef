@@ -15,6 +15,8 @@
         "Unity.Collections",
         "Sv.Engine.Core",
         "Sv.Engine.Host",
+        "Sv.Engine.Rules",
+        "Sv.Unity.V4.Tl.Editor",
         "Sv.Unity.V4",
         "Sv.Unity.V4.Tl",
         "Sv.Unity.V4.Authoring",

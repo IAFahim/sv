@@ -45,13 +45,21 @@ namespace Sv.Unity.Timelines
 
         static byte[] Compile(PackPlan plan, string text, string? proposed = null, global::Tl.ParamType kind = default)
         {
-            var kinds = new Dictionary<string, ParamKind>(StringComparer.Ordinal);
+            var kinds = new Dictionary<string, global::Tl.ParamType>(StringComparer.Ordinal);
             foreach (var item in PackJson.ReadTimelines(text).Params)
             {
-                if (item.Param != proposed && !TlProjectSettings.instance.TryParamType(item.Param, out kind))
+                var declared = kind;
+                if (item.Param != proposed && !TlProjectSettings.instance.TryParamType(item.Param, out declared))
                     throw new ArgumentException("Declare '" + item.Param + "' in Project Settings > Tl > Params.");
-                kinds[item.Param] = (ParamKind)kind;
+                kinds[item.Param] = declared;
             }
+            return Bake(plan, text, kinds);
+        }
+
+        public static byte[] Bake(PackPlan plan, string text, IReadOnlyDictionary<string, global::Tl.ParamType> parameters)
+        {
+            var kinds = new Dictionary<string, ParamKind>(StringComparer.Ordinal);
+            foreach (var pair in parameters) kinds.Add(pair.Key, (ParamKind)pair.Value);
             return HostParams.Compile(plan.Schema, text, kinds).Bake(plan.Hash);
         }
 
@@ -71,6 +79,15 @@ namespace Sv.Unity.Timelines
             Store(asset, Compile(Read(asset), asset.Timelines.text));
         }
 
+        public static string WithSource(string text, string name, string template, string source)
+        {
+            var data = JsonNode.Parse(text) as JsonObject ?? throw new ArgumentException("Timeline sources need a JSON object.");
+            var bindings = data["params"] ??= new JsonObject();
+            var overrides = bindings[name] ??= new JsonObject();
+            overrides[template] = JsonNode.Parse(source) as JsonObject ?? throw new ArgumentException("Choose a number or condition.");
+            return data.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n";
+        }
+
         public static void Chain(TlClipEditor.TlChainRequest request, SvWeave asset, string name, string template, string source)
         {
             var problem = TlProjectSettings.ParamNameProblem(name);
@@ -82,11 +99,7 @@ namespace Sv.Unity.Timelines
             if (!path.StartsWith("Assets/", StringComparison.Ordinal) || !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
                 Array.IndexOf(SvPackAuthoring.FileNames, Path.GetFileName(path)) >= 0)
                 throw new ArgumentException("Select a separate timelines JSON file in Assets.");
-            var data = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? throw new ArgumentException("Timeline sources need a JSON object.");
-            var bindings = data["params"] ??= new JsonObject();
-            var overrides = bindings[name] ??= new JsonObject();
-            overrides[template] = JsonNode.Parse(source) as JsonObject ?? throw new ArgumentException("Choose a number or condition.");
-            string json = data.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n";
+            string json = WithSource(File.ReadAllText(path), name, template, source);
             byte[] bytes = Compile(Read(asset), json, name, request.Type);
             using var clip = new SerializedObject(request.Clip);
             var field = clip.FindProperty(request.ParamPath) ?? throw new ArgumentException("Reopen Chain for this clip field.");
@@ -105,8 +118,10 @@ namespace Sv.Unity.Timelines
             readonly Action<TlClipEditor.TlChainRequest>? other;
             SvWeave? binding;
             string param;
-            string template = "*";
-            string lane = "";
+            readonly List<string> templates = new List<string>();
+            readonly List<string> lanes = new List<string>();
+            int template;
+            int lane;
             string threshold = "";
             string problem = "";
 
@@ -115,7 +130,27 @@ namespace Sv.Unity.Timelines
                 this.request = request;
                 this.other = other;
                 param = request.Suggested;
-                if (assets.Length == 1) binding = AssetDatabase.LoadAssetAtPath<SvWeave>(AssetDatabase.GUIDToAssetPath(assets[0]));
+                if (assets.Length == 1) Choose(AssetDatabase.LoadAssetAtPath<SvWeave>(AssetDatabase.GUIDToAssetPath(assets[0])));
+            }
+
+            void Choose(SvWeave? selected)
+            {
+                binding = selected;
+                template = lane = 0;
+                templates.Clear();
+                lanes.Clear();
+                problem = "";
+                if (binding == null) return;
+                try
+                {
+                    var schema = Read(binding).Schema;
+                    templates.Add("*");
+                    foreach (var item in schema.Templates) templates.Add(item.Name);
+                    foreach (var item in schema.Stats) lanes.Add(item.Name);
+                    foreach (var item in schema.Intrinsics) lanes.Add(item.Name);
+                    if (lanes.Count == 0) problem = "The selected pack has no stats or intrinsics.";
+                }
+                catch (Exception error) { problem = error.Message; }
             }
 
             public override Vector2 GetWindowSize() => new Vector2(420, 295);
@@ -123,14 +158,15 @@ namespace Sv.Unity.Timelines
             public override void OnGUI(Rect rect)
             {
                 EditorGUILayout.LabelField("Chain " + request.Field + " to sv v3", EditorStyles.boldLabel);
-                binding = (SvWeave?)EditorGUILayout.ObjectField("Timeline sources", binding, typeof(SvWeave), false);
+                var selected = (SvWeave?)EditorGUILayout.ObjectField("Timeline sources", binding, typeof(SvWeave), false);
+                if (selected != binding) Choose(selected);
                 if (binding == null)
                     EditorGUILayout.HelpBox("Create > sv > Timeline sources. Assign the v3 pack's values file and a separate JSON file containing {}.", MessageType.Info);
-                else
+                else if (lanes.Count != 0)
                 {
                     param = EditorGUILayout.TextField("Timeline parameter", param);
-                    template = EditorGUILayout.TextField("Template (* for all)", template);
-                    lane = EditorGUILayout.TextField("Stat or intrinsic", lane);
+                    template = EditorGUILayout.Popup("Template (* for all)", template, templates.ToArray());
+                    lane = EditorGUILayout.Popup("Stat or intrinsic", lane, lanes.ToArray());
                     bool condition = request.Type == global::Tl.ParamType.Bool;
                     if (condition) threshold = EditorGUILayout.TextField("Below", threshold);
                     if (GUILayout.Button("Chain"))
@@ -138,9 +174,9 @@ namespace Sv.Unity.Timelines
                         try
                         {
                             var source = condition
-                                ? new JsonObject { ["when"] = lane + " < " + threshold }
-                                : new JsonObject { ["terms"] = new JsonArray(new JsonArray("self." + lane, "1")) };
-                            Chain(request, binding, param.Trim(), template, source.ToJsonString());
+                                ? new JsonObject { ["when"] = lanes[lane] + " < " + threshold }
+                                : new JsonObject { ["terms"] = new JsonArray(new JsonArray("self." + lanes[lane], "1")) };
+                            Chain(request, binding, param.Trim(), templates[template], source.ToJsonString());
                             editorWindow.Close();
                             return;
                         }

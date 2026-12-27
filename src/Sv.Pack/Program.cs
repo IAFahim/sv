@@ -61,6 +61,7 @@ namespace Sv.Pack
             Console.Error.WriteLine("  sv run <pack> <scenario|folder> [--host reference|compiled] [--kernels <dll>] [--workers <n>] [--parts <n>] [--policy shared|dense]");
             Console.Error.WriteLine("  sv trace <pack> <scenario> [--entity <name>] [--frame <n>]");
             Console.Error.WriteLine("  sv params dump <pack.json> [--set Lane=v,Lane=v] [--int param,param]   (v4 column pack: one entity per template)");
+            Console.Error.WriteLine("  sv params bake <v3 pack folder> --params <sources.json> --out <rows.bytes> [--int name,name]");
             Console.Error.WriteLine("  sv params dump <v3 pack folder> --params <params.json> [--set Lane=v,Lane=v] [--int param,param]   (v3 pack: one entity per template)");
             return Usage;
         }
@@ -190,7 +191,8 @@ namespace Sv.Pack
             var file = arguments.Positional(2);
             var v3 = file != null && Directory.Exists(file);
             var paramsFile = arguments.Option("--params");
-            if (arguments.Positional(1) != "dump" || file == null || (v3 ? paramsFile == null : !ColumnsGlue.IsColumnPack(file)))
+            var bake = arguments.Positional(1) == "bake" && v3 && !string.IsNullOrWhiteSpace(arguments.Option("--out"));
+            if ((!bake && arguments.Positional(1) != "dump") || file == null || (v3 ? paramsFile == null : !ColumnsGlue.IsColumnPack(file)))
             {
                 return Help();
             }
@@ -205,7 +207,19 @@ namespace Sv.Pack
                         return Failed;
                     }
 
-                    Console.Out.Write(HostParamsDump.Dump(plan, File.ReadAllText(paramsFile!), arguments.Option("--set"), arguments.Option("--int")));
+                    var text = File.ReadAllText(paramsFile!);
+                    var ints = arguments.Option("--int");
+                    if (bake)
+                    {
+                        var target = arguments.Option("--out")!;
+                        if (!target.EndsWith(".bytes", StringComparison.OrdinalIgnoreCase) ||
+                            Path.GetFullPath(target) == Path.GetFullPath(paramsFile!))
+                            throw new ArgumentException("write compiled sources to a separate .bytes file");
+                        var rows = HostParamsDump.Compile(plan, text, ints);
+                        PackFolder.WriteIfChanged(target, rows.Bake(plan.Hash));
+                        Console.Out.WriteLine("sv params: " + rows.Names.Count + " timeline parameters -> " + target);
+                    }
+                    else Console.Out.Write(HostParamsDump.Dump(plan, text, arguments.Option("--set"), ints));
                     return Ok;
                 }
 

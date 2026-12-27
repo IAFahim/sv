@@ -16,6 +16,7 @@ namespace Sv.Host
         const byte When = 1;
         const byte Compare = 2;
         readonly string[] names;
+        int requiredLanes;
         readonly ParamKind[] kinds;
         readonly int[] anchorLanes;
         readonly Rule[] rules;
@@ -53,8 +54,12 @@ namespace Sv.Host
                 (Lanes.WordsOf(world, chunk, world.Layout.MetaLane)[ChunkMeta.Live] & Slot.Bit(slot)) != 0;
         }
 
-        public int Sample(in WorldView world, int chunks, int slot, Span<int> row)
+        public int Sample(World state, int slot, Span<int> row)
         {
+            var world = state.View;
+            int chunks = state.ChunkCount;
+            if (world.Layout.ValueLanes != requiredLanes || world.TemplateCount != Templates)
+                throw new ArgumentException("sv: parameter rows and world layouts disagree", nameof(state));
             if (!Live(world, chunks, slot)) return -1;
             int template = ChunkMeta.TemplateOf(Lanes.WordsOf(world, Slot.Chunk(slot), world.Layout.MetaLane)[ChunkMeta.Template]);
             if ((uint)template >= (uint)rulesOf.Length) return -1;
@@ -196,6 +201,7 @@ namespace Sv.Host
 
         public static HostParamRows Load(byte[] bytes, HostPack pack)
         {
+            if (bytes.Length < 12) throw new InvalidDataException("sv: incomplete timeline source header");
             using var buffer = new MemoryStream(bytes, false);
             using var reader = new BinaryReader(buffer, Encoding.UTF8, true);
             if (reader.ReadUInt32() != Version || reader.ReadUInt64() != pack.PackHash)
@@ -237,6 +243,7 @@ namespace Sv.Host
             if (buffer.Position != buffer.Length) throw new InvalidDataException("sv: trailing timeline data");
             var rows = new HostParamRows(names, kinds, anchors, rules, terms, nodes, parts, layouts, rulesOf);
             rows.Check(pack.Classes);
+            rows.requiredLanes = pack.Classes.Length;
             return rows;
         }
 
@@ -278,6 +285,9 @@ namespace Sv.Host
             foreach (var rule in rules)
             {
                 Require(rule.Kind <= Compare && rule.Output <= ParamKind.Bool);
+                if (rule.Kind == When) Require(rule.Output != ParamKind.Float);
+                if (rule.Kind == Compare) Require(rule.Output != ParamKind.Float);
+                if (rule.Kind == 0) Require(rule.Output != ParamKind.Bool);
                 if (rule.Kind == When) Require((uint)rule.Node < (uint)nodes.Length);
                 else if (rule.Kind == Compare) Require(ValidSource(rule.FromAnchor, rule.FromLane));
                 else Require(rule.TermFirst >= 0 && (uint)rule.TermCount <= 4 && rule.TermFirst <= terms.Length - rule.TermCount);
