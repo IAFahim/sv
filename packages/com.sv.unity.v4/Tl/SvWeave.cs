@@ -16,8 +16,18 @@ namespace Sv.Unity.Timelines
         public TextAsset? Timelines;
         [SerializeField, HideInInspector] byte[] program = Array.Empty<byte>();
 
-        public SvTimelineRows Open(EntityManager manager, HostPack pack, global::Sv.World state, global::Tl.Unity.KindIndex library) =>
-            new SvTimelineRows(manager, state, library, HostParamRows.Load(program, pack));
+#if UNITY_EDITOR
+        internal static Action<SvWeave, SvTimelineRows>? Published;
+#endif
+
+        public SvTimelineRows Open(EntityManager manager, HostPack pack, global::Sv.World state, global::Tl.Unity.KindIndex library)
+        {
+            var rows = new SvTimelineRows(manager, state, library, HostParamRows.Load(program, pack));
+#if UNITY_EDITOR
+            Published?.Invoke(this, rows);
+#endif
+            return rows;
+        }
     }
 
     internal struct SvTimelineOwner : IComponentData
@@ -114,6 +124,33 @@ namespace Sv.Unity.Timelines
             if (manager.HasComponent<SvSlot>(player)) return manager.GetComponentData<SvSlot>(player).Value == binding.Slot;
             return !binding.Attached;
         }
+
+#if UNITY_EDITOR
+        internal bool Inspect(string name, Action<int, int, global::Tl.ParamType, int> show)
+        {
+            if (closed || !ecs.IsCreated || !occupants.IsCreated || !OwnsTable() ||
+                manager.HasComponent<Disabled>(publication) || manager.GetComponentData<TimelineParams>(publication).Stamp != stamp)
+                return false;
+            int param = 0;
+            while (param < program.Names.Count && program.Names[param] != name) param++;
+            if (param == program.Names.Count) return true;
+            for (int i = 0, shown = 0; i < players.Count && shown < 8; i++)
+            {
+                var binding = players[i];
+                if (!Current(binding) || table.Rows.Header->Layouts[binding.Slot] == 0) continue;
+                int template = state.TemplateOf(global::Sv.Slot.Chunk(binding.Slot));
+                var layout = program.LayoutOf(template);
+                for (int k = 0; k < layout.Count; k++)
+                {
+                    if (layout[k] != param) continue;
+                    show(binding.Slot, template, (global::Tl.ParamType)program.KindOf(param), table.ValuesOf(binding.Slot)[k]);
+                    shown++;
+                    break;
+                }
+            }
+            return true;
+        }
+#endif
 
         bool Open()
         {

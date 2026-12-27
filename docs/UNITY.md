@@ -138,6 +138,14 @@ sv params dump packages/com.sv.unity.v4/Samples~/Hello/Pack --params hero.timeli
 sv params bake packages/com.sv.unity.v4/Samples~/Hello/Pack --params hero.timelines.json --int health --out hero.bytes
 ```
 
+### Inspect and scrub v3 sources
+
+Select a **Timeline sources** asset and open **Window > sv > Weave Overview (v3)**. The matrix lists the TL parameter, declared kind and source for each template. An explicit template overrides `*`. A missing rule uses the clip default. Refresh after changing project declarations. **Tl > Export Params Guide** includes the authored source JSON. If the v4 package is installed, its overview and preview hooks remain available.
+
+For edit-time scrubbing, select a scene Playable Director with the desired Timeline, choose a template and click **Scrub with this template**. Move the playhead to resample against the authored template defaults. The override belongs only to this director and clip library in the current editor session. Closing the window, changing selection in the fields, exiting the current mode or reloading scripts releases its rows. **Stop scrub override** returns the director to the baked values. Another director using the same Timeline keeps its own preview.
+
+In Play mode the clip inspector displays the last published value, slot, template and formula for up to eight current bindings per source opened with `SvWeave.Open`. It reads the published table on demand. Sampling, time and rewind stay with the owner. Recompile the source and reopen its binding after source edits. The live view does not step SV or write into the game.
+
 A code-created host can load `Sv.Host.HostParamRows.Load(bytes, pack)` once. `rows.Sample(state, slot, buffer)` returns the template index or -1. Read entries in `rows.LayoutOf(template)` order. A row has `rows.Stride` integers. Use `new SvTimelineRows(manager, state, library, rows)` to publish an externally baked program directly. Keep these files separate from the generated kernels. The same timeline sources can be edited and recompiled without regenerating the pack.
 
 For maintainers, `python3 tools/sync-weave.py --check` verifies the optional runtime reader and editor compiler. Run without `--check` after changing the canonical v3 reader, JSON parser or rounding law. Both mirrors use the existing checked schema rules and exact integer rounding. Only the optional Editor assembly includes the JSON compiler. The runtime has no v4 columns assembly dependency.

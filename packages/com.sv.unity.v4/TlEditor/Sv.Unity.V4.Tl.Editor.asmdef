@@ -9,6 +9,7 @@
         "Sv.Unity.V4.Tl",
         "Sv.Unity.V4.Editor",
         "Sv.Unity.V4.Authoring",
+        "Unity.Entities",
         "Tl.Core",
         "Tl.Unity",
         "Tl.Unity.Tracks.Editor"
