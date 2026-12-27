@@ -76,7 +76,7 @@ P2 complete. SDK 10.0.404, Release, single MSBuild node. Run `dotnet test tests/
 
 ## Remaining work and decisions
 - G3 counts changed entities under the decision in `docs/consult/BRIEF-weave-params-open.md`, section 0. Full churn exceeded the original budget.
-- Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
+- Cross-pack anchors in Unity have a host binding in `ColumnsWeaveSystem.BindAnchor` (see `docs/UNITY.md`). Run `Sv.Columns.Entities.TlTests.ColumnsWeaveAnchorsTests` for reference parity, removal and replacement, and repeat G3 on the ordinary path.
 - v3 weave params in Unity: the v3 reader is .NET only and nothing in Unity resolves or chains v3 params, so studio's sv world (bond's v3 Lego session) cannot be woven. See `0540-v3-weave-params-in-unity.md`.
 - The optional 16-sample `curve`.
 - P7 (latch, pull mode): only on a designer request or a measurement.

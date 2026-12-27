@@ -21,6 +21,9 @@ namespace Sv.Columns.Entities.Timelines
         readonly CompiledPack pack;
         readonly ParamKind[] kinds;
         ReferenceParams? reference;
+        IReadOnlyDictionary<string, CompiledPack>? anchorPacks;
+        ColumnsBurstHost[]? sources;
+        ColumnView* views;
         int* layoutOfTemplate;
         ulong* seenAlive;
         int* seenTemplate;
@@ -51,7 +54,11 @@ namespace Sv.Columns.Entities.Timelines
 
         public ParamResolver Resolver => resolver;
 
-        public static ColumnsWeave? Create(CompiledPack pack, int capacity, global::Tl.Unity.KindIndex library, List<string> problems)
+        public static ColumnsWeave? Create(CompiledPack pack, int capacity, global::Tl.Unity.KindIndex library, List<string> problems) =>
+            Create(pack, capacity, library, problems, null);
+
+        internal static ColumnsWeave? Create(CompiledPack pack, int capacity, global::Tl.Unity.KindIndex library, List<string> problems,
+            Dictionary<string, ColumnsBurstHost>? targets)
         {
             var names = pack.Params.Names;
             if (names.Count == 0)
@@ -79,21 +86,27 @@ namespace Sv.Columns.Entities.Timelines
                 return null;
             }
 
+            Dictionary<string, CompiledPack>? anchorPacks = null;
+            if (targets != null)
+            {
+                anchorPacks = new Dictionary<string, CompiledPack>(StringComparer.Ordinal);
+                foreach (var anchor in pack.Params.Anchors)
+                {
+                    if (anchor.Pack != null && targets.TryGetValue(anchor.Pack, out var source))
+                    {
+                        anchorPacks[anchor.Pack] = source.World.Pack;
+                    }
+                }
+            }
+
             ParamResolver resolver;
             try
             {
-                resolver = new ParamResolver(pack, kinds, capacity);
+                resolver = new ParamResolver(pack, kinds, capacity, anchorPacks);
             }
             catch (PackException error)
             {
                 problems.AddRange(error.Problems);
-                return null;
-            }
-
-            if (resolver.ViewPacks.Count != 0)
-            {
-                problems.Add("sv weave in Unity reads anchors inside its own pack only; anchors into '" + string.Join("', '", resolver.ViewPacks) + "' are not supported");
-                resolver.Dispose();
                 return null;
             }
 
@@ -116,7 +129,20 @@ namespace Sv.Columns.Entities.Timelines
                 layouts[t] = table.AddLayout(paramOfSlot);
             }
 
-            return new ColumnsWeave(resolver, table, layouts, (capacity + Law.Rows - 1) / Law.Rows, pack, kinds);
+            var weave = new ColumnsWeave(resolver, table, layouts, (capacity + Law.Rows - 1) / Law.Rows, pack, kinds);
+            if (resolver.ViewPacks.Count != 0)
+            {
+                weave.anchorPacks = anchorPacks;
+                weave.sources = new ColumnsBurstHost[resolver.ViewPacks.Count];
+                for (var i = 0; i < weave.sources.Length; i++)
+                {
+                    weave.sources[i] = targets![resolver.ViewPacks[i]];
+                }
+
+                weave.views = (ColumnView*)UnsafeUtility.Malloc((long)(weave.sources.Length + 1) * sizeof(ColumnView), 16, Allocator.Persistent);
+            }
+
+            return weave;
         }
 
         public string? Explain(ColumnView view, string param, int limit)
@@ -127,7 +153,14 @@ namespace Sv.Columns.Entities.Timelines
                 return null;
             }
 
-            reference ??= new ReferenceParams(pack, kinds);
+            reference ??= new ReferenceParams(pack, kinds, anchorPacks);
+            Dictionary<string, ColumnView>? others = null;
+            if (sources != null)
+            {
+                if (views == null || !ReadAnchors()) return "anchor pack unavailable";
+                others = new Dictionary<string, ColumnView>(StringComparer.Ordinal);
+                for (var i = 0; i < sources.Length; i++) others.Add(resolver.ViewPacks[i], views[i + 1]);
+            }
             var text = new System.Text.StringBuilder();
             var shown = 0;
             var more = 0;
@@ -148,7 +181,7 @@ namespace Sv.Columns.Entities.Timelines
                         continue;
                     }
 
-                    text.Append(shown == 0 ? string.Empty : "\n").Append("entity ").Append(slot).Append(' ').Append(pack.TemplateNames[view.TemplateOf(slot)]).Append(": ").Append(reference.Explain(view, null, slot, index));
+                    text.Append(shown == 0 ? string.Empty : "\n").Append("entity ").Append(slot).Append(' ').Append(pack.TemplateNames[view.TemplateOf(slot)]).Append(": ").Append(reference.Explain(view, others, slot, index));
                     shown++;
                 }
             }
@@ -161,7 +194,50 @@ namespace Sv.Columns.Entities.Timelines
             return shown == 0 ? "no live sv entity" : text.ToString();
         }
 
-        public ColumnsWeaveJob Job(ColumnView view) => new ColumnsWeaveJob
+        internal bool ReadAnchors()
+        {
+            if (sources == null)
+            {
+                return true;
+            }
+
+            for (var i = 0; i < sources.Length; i++)
+            {
+                var source = sources[i];
+                try
+                {
+                    if (source.Running) source.Complete();
+                    views[i + 1] = source.View;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        internal JobHandle Schedule(ColumnView view, JobHandle dependency)
+        {
+            var job = MakeJob(view);
+            if (views == null)
+            {
+                return job.Schedule(Chunks, 1, dependency);
+            }
+
+            views[0] = view;
+            new ColumnsAnchoredWeaveJob { Rows = job, Views = views }.Schedule(Chunks, 1, dependency).Complete();
+            return default;
+        }
+
+        public ColumnsWeaveJob Job(ColumnView view)
+        {
+            if (sources != null) throw new InvalidOperationException("Use ColumnsWeaveSystem for a weave with external anchors.");
+            return MakeJob(view);
+        }
+
+        ColumnsWeaveJob MakeJob(ColumnView view) => new ColumnsWeaveJob
         {
             Run = resolver.Run,
             View = view,
@@ -183,6 +259,8 @@ namespace Sv.Columns.Entities.Timelines
             UnsafeUtility.Free(seenAlive, Allocator.Persistent);
             UnsafeUtility.Free(seenTemplate, Allocator.Persistent);
             layoutOfTemplate = null;
+            if (views != null) UnsafeUtility.Free(views, Allocator.Persistent);
+            views = null;
             resolver.Dispose();
             table.Dispose();
         }
@@ -206,6 +284,13 @@ namespace Sv.Columns.Entities.Timelines
                 return;
             }
 
+            Layout(chunk);
+            var view = View;
+            Run.Resolve(&view, chunk);
+        }
+
+        internal void Layout(int chunk)
+        {
             var alive = View.ChunkAlive(chunk);
             var template = View.ChunkTemplate(chunk);
             if (alive != SeenAlive[chunk] || template != SeenTemplate[chunk])
@@ -219,9 +304,19 @@ namespace Sv.Columns.Entities.Timelines
                     Header->Layouts[first + row] = (alive >> row & 1ul) != 0 ? layout : 0;
                 }
             }
+        }
+    }
 
-            var view = View;
-            Run.Resolve(&view, chunk);
+    [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]
+    internal unsafe struct ColumnsAnchoredWeaveJob : IJobParallelFor
+    {
+        public ColumnsWeaveJob Rows;
+        [NativeDisableUnsafePtrRestriction] public ColumnView* Views;
+
+        public void Execute(int chunk)
+        {
+            Rows.Layout(chunk);
+            Rows.Run.Resolve(Views, chunk);
         }
     }
 
@@ -232,6 +327,50 @@ namespace Sv.Columns.Entities.Timelines
     [UpdateInGroup(typeof(ColumnsEventGroup))]
     public partial struct ColumnsWeaveSystem : ISystem
     {
+        sealed class AnchorBindings
+        {
+            internal readonly Dictionary<string, ColumnsBurstHost> Targets = new Dictionary<string, ColumnsBurstHost>(StringComparer.Ordinal);
+            internal bool Changed;
+
+            internal sealed class Lease : IDisposable
+            {
+                readonly AnchorBindings bindings;
+                readonly string name;
+                bool disposed;
+
+                internal Lease(AnchorBindings bindings, string name)
+                {
+                    this.bindings = bindings;
+                    this.name = name;
+                }
+
+                public void Dispose()
+                {
+                    if (disposed) return;
+                    disposed = true;
+                    if (bindings.Targets.Remove(name)) bindings.Changed = true;
+                }
+            }
+        }
+
+        GCHandle anchorHandle;
+
+        public static IDisposable BindAnchor(global::Unity.Entities.World owner, string name, ColumnsBurstHost source)
+        {
+            if (owner == null || !owner.IsCreated) throw new ArgumentException("Give the live consumer ECS world.", nameof(owner));
+            if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Give the external pack name.", nameof(name));
+            if (source == null) throw new ArgumentNullException(nameof(source));
+            _ = source.View;
+            var handle = owner.GetExistingSystem<ColumnsWeaveSystem>();
+            if (handle == SystemHandle.Null) throw new InvalidOperationException("Create ColumnsWeaveSystem in the consumer world before binding anchor packs.");
+            ref var system = ref owner.Unmanaged.GetUnsafeSystemRef<ColumnsWeaveSystem>(handle);
+            if (!system.anchorHandle.IsAllocated) system.anchorHandle = GCHandle.Alloc(new AnchorBindings());
+            var bindings = (AnchorBindings)system.anchorHandle.Target!;
+            if (!bindings.Targets.TryAdd(name, source)) throw new InvalidOperationException("An anchor pack named '" + name + "' is already bound in this world.");
+            bindings.Changed = true;
+            return new AnchorBindings.Lease(bindings, name);
+        }
+
         EntityQuery hosts;
         EntityQuery libraries;
         EntityQuery boundRows;
@@ -275,12 +414,14 @@ namespace Sv.Columns.Entities.Timelines
 
             var hostEntity = hosts.GetSingletonEntity();
             var library = libraries.GetSingleton<global::Tl.Unity.TimelineLibrary>();
-            if (hostEntity != sourceHost || library.Generation != generation)
+            var anchors = anchorHandle.IsAllocated ? (AnchorBindings)anchorHandle.Target! : null;
+            if (hostEntity != sourceHost || library.Generation != generation || anchors?.Changed == true)
             {
                 Release(manager);
                 sourceHost = hostEntity;
                 generation = library.Generation;
                 failed = false;
+                if (anchors != null) anchors.Changed = false;
             }
 
             if (!manager.Exists(publication) || manager.HasComponent<Disabled>(publication) ||
@@ -288,18 +429,26 @@ namespace Sv.Columns.Entities.Timelines
                 !manager.HasComponent<global::Tl.Unity.TimelineParams>(publication))
             {
                 Release(manager);
-                if (failed || !Create(manager, hostEntity, library.Kinds))
+                if (failed || !Create(manager, hostEntity, library.Kinds, anchors?.Targets))
                 {
                     return;
                 }
             }
 
+            var weave = (ColumnsWeave)weaveHandle.Target!;
+            if (!weave.ReadAnchors())
+            {
+                Release(manager);
+                failed = true;
+                UnityEngine.Debug.LogError("sv weave: an anchor world was disposed. Remove its binding and bind a live host.");
+                return;
+            }
+
             RemoveRows(manager, staleRows);
             BindRows(manager);
 
-            var weave = (ColumnsWeave)weaveHandle.Target!;
             var view = hosts.GetSingleton<ColumnsState>().View;
-            state.Dependency = weave.Job(view).Schedule(weave.Chunks, 1, state.Dependency);
+            state.Dependency = weave.Schedule(view, state.Dependency);
         }
 
         void BindRows(EntityManager manager)
@@ -326,7 +475,15 @@ namespace Sv.Columns.Entities.Timelines
             }
         }
 
-        public void OnDestroy(ref SystemState state) => Release(state.EntityManager);
+        public void OnDestroy(ref SystemState state)
+        {
+            Release(state.EntityManager);
+            if (anchorHandle.IsAllocated)
+            {
+                ((AnchorBindings)anchorHandle.Target!).Targets.Clear();
+                anchorHandle.Free();
+            }
+        }
 
         void Release(EntityManager manager)
         {
@@ -347,12 +504,12 @@ namespace Sv.Columns.Entities.Timelines
             weaveHandle.Free();
         }
 
-        bool Create(EntityManager manager, Entity hostEntity, global::Tl.Unity.KindIndex library)
+        bool Create(EntityManager manager, Entity hostEntity, global::Tl.Unity.KindIndex library, Dictionary<string, ColumnsBurstHost>? targets)
         {
             manager.CompleteAllTrackedJobs();
             var host = ColumnsStepSystem.HostOf(manager, hostEntity);
             var problems = new List<string>();
-            var weave = ColumnsWeave.Create(host.World.Pack, host.World.Capacity, library, problems);
+            var weave = ColumnsWeave.Create(host.World.Pack, host.World.Capacity, library, problems, targets);
             if (weave == null)
             {
                 failed = true;
