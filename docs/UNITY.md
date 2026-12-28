@@ -150,6 +150,12 @@ A code-created host can load `Sv.Host.HostParamRows.Load(bytes, pack)` once. `ro
 
 For maintainers, `python3 tools/sync-weave.py --check` verifies the optional runtime reader and editor compiler. Run without `--check` after changing the canonical v3 reader, JSON parser or rounding law. Both mirrors use the existing checked schema rules and exact integer rounding. Only the optional Editor assembly includes the JSON compiler. The runtime has no v4 columns assembly dependency.
 
+### Watch a v3 rule change an existing clip in Studio
+
+Choose **Studio > Build Showcase** in a fresh Studio checkout. If the scene already exists, save your changes before using **Studio > Rebuild Showcase...**. Open **Assets/Showcase/Leader Pull.playable** and inspect **Gain** on the **Pull** clip. **Chain…** shows the v3 source on that clip. The Leader's gain follows `self.Health` times 0.16, rounded to the nearest integer. A drop from 100 Health to 80 changes the gain from 16 to 13.
+
+In Play mode, clear **Leader Pull** on the **Showcase** object to try the authored gain of 16. Assign **Leader Health** again to follow the first Lego unit's Health. The [verification record](../issues/0540-v3-weave-params-in-unity.md) identifies the package versions and the test that checks both the clip and the Gi emitter on every change.
+
 ## sv v4 columns in Entities and Burst (`com.sv.columns.entities`)
 
 Add `com.sv.columns` and `com.sv.columns.entities` as `file:` packages; the second pulls Entities 7.0.0, Burst 2.0.0 and Collections 7.0.0.
