@@ -22,6 +22,7 @@ using UnityEngine;
 namespace Sv.Unity.Timelines
 {
     [InitializeOnLoad]
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class SvWeaveChain : EditorWindow
     {
         static Action<TlClipEditor.TlChainRequest>? chain;

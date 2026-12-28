@@ -10,6 +10,7 @@ using TimelineParamRow = global::Tl.Unity.TimelineParamRow;
 namespace Sv.Unity.Timelines
 {
     [CreateAssetMenu(menuName = "sv/Timeline sources")]
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class SvWeave : ScriptableObject
     {
         public TextAsset? Values;
