@@ -67,7 +67,6 @@ namespace Sv.Unity
         {
             var handle = manager.GetComponentData<SvWorldHandle>(handleEntity);
             manager.CompleteDependencyBeforeRW<SvFrame>();
-            // Bindings contain world-local slot IDs. Never let them survive publication.
             SvHandles.ClearBindings(manager);
             if (manager.HasComponent<SvWorldOwned>(handleEntity))
             {
