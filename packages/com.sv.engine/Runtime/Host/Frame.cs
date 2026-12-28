@@ -1182,6 +1182,7 @@ namespace Sv.Host
 
             stats.Rewind(epoch);
             raw.Reset();
+            sendThread = 0;
             opCount = 0;
             for (var word = 0; word < chunkWords; word++)
             {
