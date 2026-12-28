@@ -209,6 +209,59 @@ public sealed unsafe class RedTeamHostMisuseTests
         Assert.Equal(threadCount * PerThread, charges);
     }
 
+    [Fact]
+    public void RewindingDiscardsTheAbandonedFramesSingleSenderReservation()
+    {
+        using var host = new FrameLoop<ReferenceKernels>(PackData.Create(), new HostOptions
+        {
+            Workers = 1, EntityCapacity = 256, FramesPerEpoch = 1
+        });
+        var hero = host.Spawn((int)Template.player);
+        var neighbor = host.Spawn((int)Template.player);
+        host.Step();
+        var epoch = host.World.Epoch;
+        var restoredFrame = host.Frame;
+        host.Step();
+        Assert.Equal(0, host.Read(hero, (int)Intrinsic.ImmuneCharges));
+        Assert.Equal(0, host.Read(neighbor, (int)Intrinsic.ImmuneCharges));
+        Assert.True(host.Send(hero, -1, 0, (int)Channel.GiveCharges, 9));
+        Assert.False(host.Rewind(host.World.Epoch + 1u));
+
+        Exception? denied = null;
+        var rival = new System.Threading.Thread(() =>
+        {
+            try { host.Send(neighbor, -1, 0, (int)Channel.GiveCharges, 99); }
+            catch (Exception error) { denied = error; }
+        });
+        rival.Start();
+        rival.Join();
+        Assert.IsType<InvalidOperationException>(denied);
+        Assert.Contains("Sender(i)", denied!.Message);
+
+        Assert.True(host.Rewind(epoch));
+        Assert.Equal(restoredFrame, host.Frame);
+        Exception? replayError = null;
+        var heroSent = false;
+        var neighborSent = false;
+        var replacement = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                heroSent = host.Send(hero, -1, 0, (int)Channel.GiveCharges, 5);
+                neighborSent = host.Send(neighbor, -1, 0, (int)Channel.GiveCharges, 7);
+            }
+            catch (Exception error) { replayError = error; }
+        });
+        replacement.Start();
+        replacement.Join();
+        Assert.Null(replayError);
+        Assert.True(heroSent);
+        Assert.True(neighborSent);
+        host.Step();
+        Assert.Equal(5, host.Read(hero, (int)Intrinsic.ImmuneCharges));
+        Assert.Equal(7, host.Read(neighbor, (int)Intrinsic.ImmuneCharges));
+    }
+
     static string Overflow<TKernels>(PackPlan plan, int limit, int targets)
         where TKernels : struct, IPackKernels
     {
