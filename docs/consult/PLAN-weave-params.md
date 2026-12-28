@@ -1,6 +1,8 @@
 # Weave params: any clip value or UI value can come from sv
 
-Status: plan, 2026-12-02. Revised after a council of two reviewers (engine, and designer + UI). Nothing here is built on `main`. The experiment sources are in `weave-params-experiment/` beside this file (section 10). The senior brief is `SENIOR-BRIEF-weave-params.md`.
+Current checks: [0536](../../issues/0536-weave-params.md) records the one-thread replay, cross-pack anchors and four-worker costs. [0540](../../issues/0540-v3-weave-params-in-unity.md) records the v3 Unity and Studio results. The original estimates and experiments below describe the revisions being measured.
+
+Status: plan, 2026-12-02. Revised after a council of two reviewers (engine, and designer + UI). At the time of the plan, the experiments were in `weave-params-experiment/` beside this file (section 10). The senior brief is `SENIOR-BRIEF-weave-params.md`.
 
 ## 1. The short answer
 
@@ -430,7 +432,7 @@ What changed from the plan, on purpose, and what the gates measured.
 | P3, P4 sv weave system and editor glue | IAFahim/sv#138 (draft) | green in Unity at 6bf54c9 (EditMode 51 of 51, no own warnings); pins tl.unity to the #71 head, moves to main after #71 |
 | P5 sv HUD data | sv main (#137 merged) | green in Unity |
 | P5 tl.unity.ui | IAFahim/tl.unity.ui#1 (draft) | never compiled in Unity yet (no CI there, local Unity was busy) |
-| P6 v3 reader | sv main | .NET only |
+| P6 v3 reader | sv | .NET and the optional Unity Timeline adapter ([0540](../../issues/0540-v3-weave-params-in-unity.md)) |
 
 Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
 
@@ -448,8 +450,8 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   | G6 | met: `ColumnsWeaveTests`. A Timeline fire clip chained to `burn` hits two units by their own Dexterity (3 and 7 a tick) and follows a change to 10. |
   | Params tests | 8 of 8 green in Unity (`Tests/Params`). Burst compiles synchronously, so the Burst jobs are what ran. |
   | G3 in Unity | not met as written; accepted as measured (decision 2026-12-03; the gate counts changed entities). 1,048,576 entities x 4 params, 4 workers, Burst, CI box, `ColumnsWeaveTests`, every chunk changed (gate 0.5 ms): fractional rules 3.226 ms; whole-number int rules 0.713 ms after #141 (2.901 before), with small lane values (the int32 path; large-value chunks use the int64 loop, untimed with row-major writes). A tenth changed: 0.134 ms (whole-number). Unchanged: 0.060 ms. Memory floor: 0.320 ms. Decision in the brief, sections 0 and 3. |
-  | G1 in Unity | instructions met; time met at 11 workers; one-thread row B +7.6 % open. For tl.unity 91b78f1; measured again after the Unity G1b port. 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. One thread, 2 rounds: a tenth playing 23.6 and 25.4 ns/entity (+7.6 %, equal instructions). Instructions (2026-12-03, one thread, `perf stat -e instructions:u` around the measured steps only, mean of 2 rounds): all playing -0.001 %, a tenth playing 0.000 %, staggered -0.034 %, no boundary +0.050 %; rounds differ by up to 0.063 %. |
-  | G1b | .NET (IAFahim/tl#695): met when no entity has params (+0.0 %); entities without params in a mixed world +2.3 % / +3.5 % (0.1 % bound) to +5.8 % / +8.4 % (half), so not met there. Unity: being ported. |
+  | G1 in Unity | instructions met; time met at 11 workers; row B medians 31.0 to 31.0 ns/entity after the port ([0536](../../issues/0536-weave-params.md)). For tl.unity 91b78f1; measured again after the Unity G1b port. 1,000,000 entities, Burst, 11 workers, Unity 7000.0.0a22 on the owner's quiet Linux desktop, 3 rounds taken in turn. Medians main then params: 13.3 and 13.2 ns/entity all playing, 3.8 and 3.7 a tenth playing, 13.2 and 13.2 staggered and no boundary. One thread, 2 rounds: a tenth playing 23.6 and 25.4 ns/entity (+7.6 %, equal instructions). Instructions (2026-12-03, one thread, `perf stat -e instructions:u` around the measured steps only, mean of 2 rounds): all playing -0.001 %, a tenth playing 0.000 %, staggered -0.034 %, no boundary +0.050 %; rounds differ by up to 0.063 %. |
+  | G1b | .NET (IAFahim/tl#695): met when no entity has params (+0.0 %); entities without params in a mixed world +2.3 % / +3.5 % (0.1 % bound) to +5.8 % / +8.4 % (half), so not met there. Unity: the port landed in tl.unity#72. |
 
 **P4, editor.**
 - Built:
@@ -506,6 +508,6 @@ Open decisions are in `docs/consult/BRIEF-weave-params-open.md`.
   - Resolving allocates 0 B once warm.
   - Refusals are by name.
 - Preview: `sv params dump <v3 pack folder> --params p.json [--set Lane=v] [--int p]`.
-- .NET only. It is kept out of `com.sv.engine`, like `ColumnRunner.cs`, because v3 has no Entities host.
+- Unity now consumes baked v3 sources in the optional `Sv.Unity.V4.Tl` adapter. The compiler stays in its Editor assembly. [Wire a v3 source](../UNITY.md#chain-a-timeline-field-to-v3-health) and [verify the bridge](../../issues/0540-v3-weave-params-in-unity.md).
 
 **P7.** Not built. The plan makes it conditional: a latch only if designers ask for "frozen at clip start", and a pull mode only if a measurement asks for one. Neither has happened. A latch also changes tl core, which is under review in tl#694.
