@@ -67,9 +67,9 @@ namespace Sv.Unity
         {
             var handle = manager.GetComponentData<SvWorldHandle>(handleEntity);
             manager.CompleteDependencyBeforeRW<SvFrame>();
-            SvHandles.ClearBindings(manager);
             if (manager.HasComponent<SvWorldOwned>(handleEntity))
             {
+                SvHandles.ClearBindings(manager);
                 SvPackWorlds.Release(manager.GetComponentData<SvWorldOwned>(handleEntity).Value);
                 manager.RemoveComponent<SvWorldOwned>(handleEntity);
             }
