@@ -19,7 +19,7 @@ trap 'rm -rf "$stage"' EXIT
 
 engine_sources() {
   (cd "$root/src/Sv.Core" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Runtime/Core/#')
-  (cd "$root/src/Sv.Host" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' -not -name 'HostPack.Plan.cs' -not -name 'ColumnRunner.cs' -not -name 'HostParams.cs' | sed 's#^\./##' | sort | sed 's#^#Runtime/Host/#')
+  (cd "$root/src/Sv.Host" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' -not -name 'HostPack.Plan.cs' -not -name 'ColumnRunner.cs' -not -name 'HostParams.cs' -not -name 'HostParamRows.cs' | sed 's#^\./##' | sort | sed 's#^#Runtime/Host/#')
   (cd "$root/src/Sv.Rules" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Editor/Rules/#')
 }
 
@@ -178,6 +178,11 @@ if [ "$target" = both ] || [ "$target" = columns ]; then
   mirror columns "${3:-$root/packages/com.sv.columns}" Runtime/Columns Tests/Editor/Canon Tests/Packs~
 fi
 if [ "$target" = both ]; then
+  if [ "$mode" = check ]; then
+    python3 "$root/tools/sync-weave.py" --check || failed=1
+  else
+    python3 "$root/tools/sync-weave.py"
+  fi
   for sample in "$root"/samples/Sv.Hello/pack/*.sv.json; do
     sync_sample "$sample" "$root/packages/com.sv.unity.v4/Samples~/Hello/Pack/${sample##*/}"
   done

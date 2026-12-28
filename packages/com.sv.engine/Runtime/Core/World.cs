@@ -22,6 +22,8 @@ namespace Sv
         ulong* patternKeys;
         uint* patternLanes;
         long frame;
+        ulong[][]? generations;
+        int observers;
 
         World(ReadOnlySpan<LaneClass> classes, int channels, int entityCapacity, StoragePolicy policy, int ringEpochs, int framesPerEpoch)
         {
@@ -236,6 +238,42 @@ namespace Sv
             return (meta[ChunkMeta.Live] & bit) != 0ul ? SlotState.Live : (meta[ChunkMeta.Dying] & bit) != 0ul ? SlotState.Dying : SlotState.Free;
         }
 
+        public sealed class SlotTracker : IDisposable
+        {
+            World? owner;
+
+            internal SlotTracker(World world)
+            {
+                owner = world;
+                world.generations ??= new ulong[world.chunkCapacity][];
+                world.observers++;
+            }
+
+            public bool IsCreated => owner != null && owner.view.LaneOf != null;
+
+            public ulong LifetimeOf(int slot)
+            {
+                var world = owner;
+                if (world == null || world.view.LaneOf == null || world.StateOf(slot) != SlotState.Live) return 0;
+                var rows = world.generations![Slot.Chunk(slot)] ??= new ulong[Slot.Rows];
+                return rows[Slot.Row(slot)] + 1;
+            }
+
+            public void Dispose()
+            {
+                var world = owner;
+                if (world == null) return;
+                owner = null;
+                if (--world.observers == 0) world.generations = null;
+            }
+        }
+
+        public SlotTracker TrackSlots()
+        {
+            if (view.LaneOf == null) throw new ObjectDisposedException(nameof(World));
+            return new SlotTracker(this);
+        }
+
         public uint DeathEpochOf(int slot) =>
             StateOf(slot) == SlotState.Dying ? (uint)Lanes.Ints(view, Slot.Chunk(slot), view.Layout.DeathLane)[Slot.Row(slot)] : 0u;
 
@@ -298,6 +336,8 @@ namespace Sv
             meta[ChunkMeta.Live] |= 1ul << row;
             meta[ChunkMeta.Dying] &= ~(1ul << row);
             journal.Absorb(ref main);
+            var versions = generations?[chunk];
+            if (versions != null) versions[row]++;
             return Slot.Of(chunk, row);
         }
 
@@ -509,6 +549,9 @@ namespace Sv
                 return fault;
             }
 
+            var versions = generations?[chunk];
+            if (versions != null)
+                for (int row = 0; row < Slot.Rows; row++) versions[row]++;
             if (chunk >= chunkCount)
             {
                 chunkCount = chunk + 1;
@@ -549,6 +592,7 @@ namespace Sv
             Memory.Free(patternKeys);
             Memory.Free(patternLanes);
             view = default;
+            generations = null;
             cursor = null;
             patternKeys = null;
             patternLanes = null;

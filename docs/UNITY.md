@@ -97,6 +97,65 @@ Proof: `Sv.Unity.V4.TlEntitiesTests` builds a World in code (`TimelineKindTickSy
 
 tl glue: `sv pack <folder> --glue tl` and `docs/V3-HANDOFF.md` (M9). The old adapter v3 (`com.sv.unity`: `SvHost`, `SvLinkRegistry`, `SvJobs`) was deleted in M11; its history is in git and its issues are `issues/0127`, `0140`, `0142`.
 
+## Chain a Timeline field to v3 Health
+
+The optional `Sv.Unity.V4.Tl` adapter reads an existing v3 slot. Its editor compiler runs when you author a source. The SV pack, TL declaration, clip and source map are separately editable. A project without the TL package pays no registration, row storage or sampling cost.
+
+1. Install `com.sv.engine`, `com.sv.unity.v4` and `com.tl.unity`. Put the four files of the v3 pack under Assets. The **Hello** sample has a hero with the integer intrinsic `Health`. Put an independent file named `hero.timelines.json` containing `{}` outside that pack folder, also under Assets.
+2. Create **sv > Timeline sources** in the Project window. Select its `values.sv.json` asset and the separate timelines file. On a TL clip integer field click **Chain…**, choose that source asset, name the TL parameter `health`, choose the hero and `Health`, then **Chain**. A bool field also asks for a threshold. Choose **Other Timeline source** for the previously registered provider, including the v4 columns UI. In a project with no v3 source assets the previous handler receives the click directly.
+3. Chain checks the source against the selected pack and declared type before writing it and binding the clip. You can also edit the separate JSON directly. Declare the TL parameter and its type in Project Settings > Tl > Params, choose the source asset and click **Compile Timeline sources** after editing JSON, pack or declarations. Rebuild the TL library after adding/changing a declaration. Commit the source JSON with the rebuilt binding. A different SV hash or missing or mistyped TL parameter stops binding at load.
+4. In the **Timeline sources** Inspector click **Export pack and Timeline sources** and select a separate destination folder. The optional adapter checks the current pack and JSON against TL declarations on disk. It writes the four v3 source files, the editable source under the fixed name `timelines.sv.json` and the referenced TL types in `timelines.types.json`. The hidden `.sv-timelines` receipt lets the exporter replace its own unchanged files on a repeat export. Local changes to generated files stop the export. Keep other files in place. To import, select the exported `values.sv.json` and `timelines.sv.json` in a new Timeline sources asset, declare matching types from the type list and compile. The clip and TL library travel through TL's own authoring tools. The standalone Pack Authoring export keeps its existing file set.
+5. In your host, open once after loading the generated `HostPack`, its simulation and the TL library. `manager` belongs to the player's ECS world. `state` is your v3 `FrameLoop.World` (for `SvWorld<TKernels>`, use `world.Loop.World`). Bind the player's existing sv slot. After sv finishes writing and before the next TL step, sample once. Resample after every rewind or replay before TL consumes it again.
+
+```csharp
+var bridge = binding.Open(manager, pack, state, library);
+bridge.Bind(player, slot);
+bridge.Sample();
+```
+
+### Owner, clock and teardown
+
+The host chooses the clock. On the main thread, finish SV's frame writer, then call `Sample()` before TL schedules that frame's reads. After a rewind or replay, sample again before playback. The binding never steps, creates or rewinds the player. A missing source for the template selects the clip's authored default. TL playback history belongs to the host.
+
+TL's tick and generated kind/feed jobs pass a read-only `TimelineParamRow` component handle through their system dependency. The publisher waits for readers and writers of that component before writing native memory. If a custom job borrows a TL parameter pointer directly, include the same read-only component handle and register its dependency, or explicitly finish the job before mutating or disposing the bridge. The sample loop skips the fence when it has no players. Adding or removing row components is a structural ECS change on attach and detach. Normal sampling leaves the archetype alone.
+
+Keep the returned bridge with the actor owner. `Bind(player, slot)` requires a live slot and an enabled entity. If the player carries `SvSlot`, its value must match. Explicitly `Unbind(player)` when disabling, then `Bind` after reactivation. Sampling also retires disabled or destroyed players, lost ownership, mismatched `SvSlot`, deaths and slot reuse. Once detached, a different occupant needs a fresh bind. A successful chunk import starts fresh identities for that chunk. Rewind keeps a surviving occupant's identity. Reacquisition at the same numeric slot creates a new lifetime even when sampling skipped the whole death quarantine. `World.TrackSlots()` provides this host-only observation. The first observer shares a directory with other observers, with counters allocated by watched chunk. The last observer frees that tracking state. No extra snapshot bytes, digest lanes or stepping phases.
+
+Use one publisher per ECS world. Call `Dispose()` on disable or shutdown, including when the ECS or SV owner has already been disposed. Repeated disposal is safe. If the publication disappears or changes owners, the next active sample retires this bridge and respects the replacement. Open again and bind players when the new SV world and TL library are available. Dispose before rebuilding the TL library. The bridge owns the row table and its binding components, the host owns the players, worlds and library.
+
+### Editable files outside Unity
+
+The separate source file with the hero-only mapping is:
+
+```json
+{"params":{"health":{"hero":{"terms":[["self.Health","1"]]}}}}
+```
+
+Preview and bake the same data with the CLI from the repository root. `--int health` declares an integer field. Numeric sources otherwise produce single-precision bits, and conditions are bool. In Unity, the TL declaration supplies this type.
+
+```sh
+sv params dump packages/com.sv.unity.v4/Samples~/Hello/Pack --params hero.timelines.json --int health --set Health=17
+sv params bake packages/com.sv.unity.v4/Samples~/Hello/Pack --params hero.timelines.json --int health --out hero.bytes
+```
+
+### Inspect and scrub v3 sources
+
+Select a **Timeline sources** asset and open **Window > sv > Weave Overview (v3)**. The matrix lists the TL parameter, declared kind and source for each template. An explicit template overrides `*`. A missing rule uses the clip default. Refresh after changing project declarations. **Tl > Export Params Guide** includes the authored source JSON. If the v4 package is installed, its overview and preview hooks remain available.
+
+For edit-time scrubbing, select a scene Playable Director with the desired Timeline, choose a template and click **Scrub with this template**. Move the playhead to resample against the authored template defaults. The override belongs only to this director and clip library in the current editor session. Closing the window, changing selection in the fields, exiting the current mode or reloading scripts releases its rows. **Stop scrub override** returns the director to the baked values. Another director using the same Timeline keeps its own preview.
+
+In Play mode the clip inspector displays the last published value, slot, template and formula for up to eight current bindings per source opened with `SvWeave.Open`. It reads the published table on demand. Sampling, time and rewind stay with the owner. Recompile the source and reopen its binding after source edits. The live view does not step SV or write into the game.
+
+A code-created host can load `Sv.Host.HostParamRows.Load(bytes, pack)` once. `rows.Sample(state, slot, buffer)` returns the template index or -1. Read entries in `rows.LayoutOf(template)` order. A row has `rows.Stride` integers. Use `new SvTimelineRows(manager, state, library, rows)` to publish an externally baked program directly. Keep these files separate from the generated kernels. The same timeline sources can be edited and recompiled without regenerating the pack.
+
+For maintainers, `python3 tools/sync-weave.py --check` verifies the optional runtime reader and editor compiler. Run without `--check` after changing the canonical v3 reader, JSON parser or rounding law. Both mirrors use the existing checked schema rules and exact integer rounding. Only the optional Editor assembly includes the JSON compiler. The runtime has no v4 columns assembly dependency.
+
+### Watch a v3 rule change an existing clip in Studio
+
+Choose **Studio > Build Showcase** in a fresh Studio checkout. If the scene already exists, save your changes before using **Studio > Rebuild Showcase...**. Open **Assets/Showcase/Leader Pull.playable** and inspect **Gain** on the **Pull** clip. **Chain…** shows the v3 source on that clip. The Leader's gain follows `self.Health` times 0.16, rounded to the nearest integer. A drop from 100 Health to 80 changes the gain from 16 to 13.
+
+In Play mode, clear **Leader Pull** on the **Showcase** object to try the authored gain of 16. Assign **Leader Health** again to follow the first Lego unit's Health. The [verification record](../issues/0540-v3-weave-params-in-unity.md) identifies the package versions and the test that checks both the clip and the Gi emitter on every change.
+
 ## sv v4 columns in Entities and Burst (`com.sv.columns.entities`)
 
 Add `com.sv.columns` and `com.sv.columns.entities` as `file:` packages; the second pulls Entities 7.0.0, Burst 2.0.0 and Collections 7.0.0.
@@ -122,6 +181,12 @@ An unknown name or out-of-range ID keeps the entity pending while the batch proc
 Edit a binding through `EntityManager`, `ColumnsBindings.SetNamed` or a buffer you fetch in the same frame. Unity Entities tracks changes when write access is taken, so a `DynamicBuffer` handle kept from an earlier frame can write without the stepper noticing, and the entity stays pending until something else changes it.
 
 Outside ECS, `ColumnsBurstHost(pack, capacity, writers, parts, kernel, history: h)` runs the same frame: `Schedule(dependsOn)`, `Complete()`, `Step()`, `Sender`, `View`, `World`.
+
+In the v4 Chain picker, give each external pack JSON asset the exact name used by its anchor, for example `bags.json` for `"pack":"bags"`. Assign that asset to a Columns World in an open scene. Chain reads each target's own lanes and flags missing or ambiguous schemas before updating the clip. Multiple worlds using the same asset share one schema. Authoring validates names. The host supplies live views during playback.
+
+With the optional tl integration, bind each external `timelines.anchors` pack by its exact name after creating the consumer world's `ColumnsWeaveSystem`. For example, keep the lease from `ColumnsWeaveSystem.BindAnchor(consumerWorld, "bags", bagHost)` for as long as the consumer reads that host. The anchor lane stores the target slot plus one. Zero and dead slots contribute zero. Reusing a slot makes it refer to its new occupant.
+
+Register, step and release on the main thread. Schedule the external hosts first. The consumer completes their pending steps and finishes the cross-pack reads before returning. Keep the hosts and their packs alive through this update. After a rewind, restore all participating worlds before resolving again. Dispose the lease to remove its binding, then bind a replacement under the same name. Duplicate names in one consumer throw. Missing or disposed sources withdraw the table and its row bindings on the next weave update. The caller owns the hosts and chooses their stepping order.
 
 Rollback runs on the Burst jobs too (spec section 9). With history above 0, records sent through `Sender` and the writers are logged per frame, and the host has `Inputs(frame)`, `Rewind(frame)` and `Resimulate()`; `Resimulate` replays the edited frames as the same two Burst jobs, resolving only the chunks an edit can reach. In ECS take the host with `ColumnsStepSystem.HostOf(entityManager, entity)` on the `ColumnsHostHandle` entity and call them on the main thread between updates. Resimulate before sending for the current frame (it throws otherwise). `Rewind` and edits that spawn or despawn can move slots, so the `ColumnsSlot` of an entity is only kept right if the same entities spawn in the same order again. The Arena sample (Package Manager > Samples) has a Burst attack system, a Burst health readout and their bakers.
 

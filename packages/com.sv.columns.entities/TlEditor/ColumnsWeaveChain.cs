@@ -105,8 +105,11 @@ namespace Sv.Columns.Entities.Timelines
                     kinds[p] = KindOf(names[p] == param ? type : TlProjectSettings.instance.TryParamType(names[p], out var declared) ? declared : global::Tl.ParamType.Float);
                 }
 
-                using var resolver = new ParamResolver(pack, kinds, Law.Rows);
-                return null;
+                return WithSchemas<string?>(pack, schemas =>
+                {
+                    using var resolver = new ParamResolver(pack, kinds, Law.Rows, schemas);
+                    return null;
+                });
             }
             catch (PackException error)
             {
@@ -205,35 +208,57 @@ namespace Sv.Columns.Entities.Timelines
             return null;
         }
 
-        public static List<string> Lanes(CompiledPack pack)
+        static T WithSchemas<T>(CompiledPack pack, Func<IReadOnlyDictionary<string, CompiledPack>, T> use)
+        {
+            var schemas = new Dictionary<string, CompiledPack>(StringComparer.Ordinal);
+            List<TextAsset>? open = null;
+            try
+            {
+                foreach (var anchor in pack.Params.Anchors)
+                {
+                    string? name = anchor.Pack;
+                    if (name == null || schemas.ContainsKey(name)) continue;
+                    open ??= OpenPacks();
+                    TextAsset? match = null;
+                    foreach (var asset in open)
+                    {
+                        if (asset.name != name) continue;
+                        if (match != null) throw new ArgumentException("More than one open Columns pack is named '" + name + "'. Choose a unique asset name.");
+                        match = asset;
+                    }
+
+                    if (match == null)
+                        throw new ArgumentException("Open a ColumnsWorldAuthoring with pack asset '" + name + "' to check anchor '" + anchor.Name + "'.");
+                    schemas.Add(name, PackJson.Read(ColumnsPackEdit.Text(match)).Compile());
+                }
+
+                return use(schemas);
+            }
+            finally
+            {
+                foreach (var schema in schemas.Values) schema.Dispose();
+            }
+        }
+
+        public static List<string> Lanes(CompiledPack pack) => WithSchemas(pack, schemas =>
         {
             var lanes = new List<string>();
-            foreach (var lane in pack.LaneNames)
+            void Add(string name, CompiledPack schema)
             {
-                if (lane[0] != '@')
+                foreach (var lane in schema.LaneNames)
                 {
-                    lanes.Add("self." + lane);
+                    if (lane[0] != '@') lanes.Add(name + "." + lane);
                 }
             }
 
+            Add("self", pack);
             foreach (var anchor in pack.Params.Anchors)
             {
-                if (anchor.Pack != null)
-                {
-                    continue;
-                }
-
-                foreach (var lane in pack.LaneNames)
-                {
-                    if (lane[0] != '@')
-                    {
-                        lanes.Add(anchor.Name + "." + lane);
-                    }
-                }
+                Add(anchor.Name, anchor.Pack == null ? pack : schemas[anchor.Pack]);
             }
 
             return lanes;
-        }
+        });
 
         internal static List<TextAsset> OpenPacks()
         {
@@ -479,7 +504,7 @@ namespace Sv.Columns.Entities.Timelines
                 EditorGUILayout.LabelField("Chain " + request.Field + " to sv", EditorStyles.boldLabel);
                 if (packs.Count == 0)
                 {
-                    EditorGUILayout.HelpBox("No sv pack in the open scenes. Chain writes to the pack JSON of a ColumnsWorldAuthoring (an sv v4 columns world): open a scene that has one, then chain again. An sv v3 world (SvWorldAuthoring, or one a script creates) has no weave params in Unity yet.", MessageType.Info);
+                    EditorGUILayout.HelpBox("For v4, open a scene with a ColumnsWorldAuthoring and assign its pack. For v3, create an sv > Timeline sources asset, assign its values and timelines JSON, then reopen Chain.", MessageType.Info);
                     return;
                 }
 
@@ -515,11 +540,23 @@ namespace Sv.Columns.Entities.Timelines
                     }
                     else
                     {
-                        var lanes = Lanes(compiled).ToArray();
-                        lane = EditorGUILayout.Popup("Value", Math.Min(lane, lanes.Length - 1), lanes);
+                        string[] lanes;
+                        try { lanes = Lanes(compiled).ToArray(); }
+                        catch (Exception error) when (error is ArgumentException || error is PackException)
+                        {
+                            EditorGUILayout.HelpBox(error.Message, MessageType.Error);
+                            return;
+                        }
                         times = EditorGUILayout.TextField("Times", times);
                         add = EditorGUILayout.TextField("Plus", add);
-                        source = lanes.Length == 0 ? "{}" : Number(lanes[lane], times, add);
+                        if (lanes.Length == 0)
+                        {
+                            EditorGUILayout.HelpBox("The selected pack has no numeric lanes.", MessageType.Info);
+                            return;
+                        }
+
+                        lane = EditorGUILayout.Popup("Value", Math.Min(lane, lanes.Length - 1), lanes);
+                        source = Number(lanes[lane], times, add);
                     }
 
                     if (problem != null)

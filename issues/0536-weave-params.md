@@ -53,7 +53,7 @@ Full detail: plan section 16.
 - P4: tl.unity#71 and #138 add chain export and import, the params guide, Play-mode live values, the Weave Overview window and the section 8 item 6 checks.
 - P5: `Hud` and `WeaveHud` (`Self` plus one `Hud` per same-pack anchor) are on main (#137), green in Unity.
 - P6:
-  - The v3 reader is `src/Sv.Host/HostParams.cs`, .NET only.
+  - The .NET compiler lives in `src/Sv.Host/HostParams.cs`. The optional reader in `src/Sv.Host/HostParamRows.cs` also serves Unity (0540).
   - Lane scales are folded into term coefficients, and v4's rounding is reused.
   - It is proven against a BigInteger reference (`HostParamsTests`).
   - Preview: `sv params dump <v3 folder> --params`.
@@ -74,11 +74,35 @@ P2 complete. SDK 10.0.404, Release, single MSBuild node. Run `dotnet test tests/
 - 15 timeline cases passed twice, 0 skipped. Eight were WeaveRollbackTests. The coupled correction matched fresh cells, digests, bindings and layouts. The sv-only control replayed stale records. All three oldest-frame seeds passed after ring wrap.
 - Run `sv params dump packages/com.sv.columns.entities/Tests/Tl/Pack~/arena-weave.json --set Dexterity=7 --int burn`, then set Dexterity to 3. All nine templates returned burn 7 then 3.
 
-## Remaining work and decisions
-- G3 counts changed entities under the decision in `docs/consult/BRIEF-weave-params-open.md`, section 0. Full churn exceeded the original budget.
-- Cross-pack anchors in Unity. The v4 kernel has them; `ColumnsWeaveSystem` refuses them.
-- v3 weave params in Unity: the v3 reader is .NET only and nothing in Unity resolves or chains v3 params, so studio's sv world (bond's v3 Lego session) cannot be woven. See `0540-v3-weave-params-in-unity.md`.
-- The optional 16-sample `curve`.
-- P7 (latch, pull mode): only on a designer request or a measurement.
-- Unity G1 one-thread row B still needs a post-port comparison. The Unity G1b result alone does not identify the five-round G1 run. Mixed-world .NET G1b and G3 were accepted as measured in the brief, section 0.
-- The brief records tl#694 reviewed and merged, tl.unity#72 row B at -1.5%. The runtime and chain editor are in this checkout. The managed integration used the local tl sources. The optional Unity package and editor remain a separate check.
+## Unity and host checks, 2026-12-28
+
+The v3 reader, host slot binding and Inspector now work in Unity. [0540](0540-v3-weave-params-in-unity.md) records the runtime, editor and Studio tests. The CLI and Unity adapter consume the same baked program. V3 sources use their own Timeline JSON. V4 keeps its pack JSON and Columns world.
+
+**Cross-pack anchors.** A host binds external worlds by exact pack name through `ColumnsWeaveSystem.BindAnchor`. The host steps the providers first. The consumer completes their pending jobs before reading them. The editor checks external lanes again before writing a Chain. In Unity Edit Mode with TL installed run `Sv.Columns.Entities.TlTests.ColumnsWeaveAnchorsTests`, `Sv.Columns.Entities.TlTests.ColumnsWeaveTests` and `Sv.Unity.TlEntitiesTests.TimelineWeaveTests`. Windows Unity 7000.0.0b2 passed all 16 cases. The two anchor cases check pack selection, validation, reference values, removal, disposal and replacement. [World setup and slot reuse](../docs/UNITY.md#sv-v4-columns-in-entities-and-burst-comsvcolumnsentities).
+
+**Managed coverage.** At `e6c94f0`, set `TL_ROOT` and `TL_UNITY_ROOT` to the TL checkout at `8c09a5df` and run `bash eng/v3-verify.sh`. Default runs passed all 284 Columns cases and 15 Columns.Timelines cases including eight coupled rollback cases. Run `dotnet test tests/Sv.Columns.Timelines -c Release -m:1 -p:TlRoot="$TL_ROOT" --filter FullyQualifiedName~WeaveRollbackTests` for the coupled path. The two `dotnet run --project benchmarks/Sv.Bench -c Release -- --ms 1000` runs reported 0 B for the warmed v3 frame loop. The optional parameter resolver has its own allocation checks.
+
+### G1 one-thread comparison
+
+The port comparison is complete for the two historical tl.unity revisions. Linux Unity 7000.0.0a22, Burst enabled, 0 job workers, 1,000,000 entities, CPU 5 with sibling 11 idle. Run `KindBench.RunBatch` with the same warmed harness in two projects at `6a9afe9` (before params) and `7e5db3c` (after the `f1cea35` port). Set the bench size to one million in temporary copies. Run ten warmup steps and 200 measured steps in each process. Alternate the two warmed projects in the order `ABBAABBAABBA`. In row B, one tenth play and no entity has any parameter rows. Its medians were 31.0 and 31.0 ns/entity (0.0%, paired median −1.129%), inside the +2% time limit. The other median deltas were −0.732% for all playing, −1.711% for staggered starts and −1.800% away from boundaries. This comparison covers row B timing on those two revisions. The earlier instruction counts belong to a separate run. The mixed-world cost with some bound entities belongs to G1b.
+
+### G3 on the ordinary path
+
+Run the Edit Mode test `Sv.Columns.Entities.TlTests.ColumnsWeaveTests.G3_resolving_four_params_for_a_million_entities_on_four_workers_is_timed` with `-job-worker-count 4 --burst-force-sync-compilation`. Read the `SVCOLUMNS G3` output. The NUnit result records that the timer ran. Compare the reported medians to the budget separately.
+
+Windows Unity 7000.0.0b2 with Burst, 1,048,576 entities × four parameters, four workers. Times below are milliseconds per resolve on the ordinary path, without external anchor traffic. The second run used Studio with SV `e6c94f0` and TL `8c09a5df`. All 16 targeted cases passed on the package host. The G3 case also passed in Studio. The broader Studio run had failures outside the SV suite.
+
+| Project and rule type | All chunks changed | 10% of chunks changed | Unchanged |
+|---|---:|---:|---:|
+| Package host, whole numbers (4 int) | 1.277 | 0.249 | 0.104 |
+| Package host, fractional (3 int, 1 float) | 5.257 | 0.602 | 0.104 |
+| Studio, whole numbers (4 int) | 0.747 | 0.151 | 0.059 |
+| Studio, fractional (3 int, 1 float) | 3.393 | 0.371 | 0.060 |
+
+Both full-change paths exceed the original **0.5 ms** budget on both hosts. Even the unchanged path reads source lanes. Copying the same data without arithmetic took 0.627 ms on the package host. With the changed-entity decision, both one-tenth whole-number measurements fit 0.5 ms. The fractional one-tenth case exceeded it on the package host and fit it in Studio. Neither timer establishes the highest supported change rate on another machine.
+
+## Remaining scope
+
+- The all-changed 0.5 ms target remains unmet. The [decision record](../docs/consult/BRIEF-weave-params-open.md) accepts measured G3 costs and budgets the changed entities. Measure representative changes and external anchor traffic before quoting a host-specific capacity.
+- G1b covers unbound entities in a mixed world. Earlier .NET mixed-world overhead and the G2 loop instruction result were accepted as measured. The plain-project G1 time comparison above cannot establish either mixed-world parity or a fresh current-head instruction count.
+- The optional 16-sample `curve` remains open. P7 latch and pull mode remain conditional on a designer request or a measurement.

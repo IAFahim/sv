@@ -1,33 +1,21 @@
 # 0540 v3 weave params do not reach Unity, so studio's sv world cannot be chained
 
-Status: open
+Status: closed
 
 Found by: Studio audit 2026-12-18, gap 25, checked at sv 0fa09a6, studio 0a98b91 (bond pinned at 2f9de6e, read at aa52187).
 
-## What a designer sees
-In studio, the tl clip inspector's "Chain…" button opens a popup that says "No sv pack in the open scenes". The Weave Overview window (Window > sv > Weave Overview) is empty too.
+## Original symptom
 
-## Why
-The chain popup, the Weave Overview, the clip's live values and the scrub preview all look for `ColumnsWorldAuthoring` components with a `Pack` TextAsset (`ColumnsWeaveChain.OpenPacks`, `ColumnsWeaveGuide.OnGUI` and `Source`). At runtime only `ColumnsWeaveSystem` writes tl param rows, and it reads a v4 `ColumnsWorld`. Weave params in Unity are v4 only.
+The Chain picker only found v4 Columns worlds. Studio used Bond's v3 Lego host and a separate Timeline library. There was no way for a designer to drive the Leader's pull from that session's Health. The v3 CLI could calculate a value, but Unity lacked the reader, authoring controls and binding.
 
-Studio has no v4 world. No scene, sample or builder in studio, bond, tl.unity or the other libraries puts a `ColumnsWorldAuthoring` in a scene. The columns Arena sample has no scene either; its README has you build one by hand. Studio's only sv world is bond's Lego session (`BondSvLegoSession`), which `StudioShowcase` and `BondSvLegoPlayground` create from code. It is a v3 world (`SvWorld<HostKernels>` in `com.sv.unity.v4`), generated from `packs/lego` by bond's `eng/gen-unity-lego.sh`, so its pack JSON is not an asset in the Unity project.
+## Resolution, 2026-12-28
 
-`eng/engine-sync.sh` leaves `src/Sv.Host/HostParams.cs` (the v3 reader, 0536 P6) out of `com.sv.engine`. Adding it to the sync alone does not compile. It uses `Sv.Columns` (`ParamKind`, `ParamKernel`, `PackJson.ReadTimelines`, `ReferenceParams`), which `Sv.Engine.Host` does not reference, and `Sv.Rules.PackSchema`, which is in the editor-only `Sv.Engine.Rules`. Even when it compiles, nothing in Unity would call it: there is no v3 weave system and no v3 chain target.
+SV `738d4ff` added the portable v3 reader and Timeline adapter. A separate timelines JSON file holds the rules. The **Timeline sources** asset associates the values file and that JSON with the baked rows. The Unity Editor builds the data. The optional runtime reads it against the host pack hash, then samples the host's existing live slots. Neither the engine manifest nor the v3 pack schema changed. The optional adapter includes the scalar rounding functions from the same source as v4. The rules compiler and JSON parser compile in the Editor assembly only. The player assembly references the SV engine and adapter, TL, and Unity. It adds no Columns dependency.
 
-On .NET the reader already works on the Lego pack. With `{"params":{"hit_scale":{"*":{"terms":[["self.Power","0.5"]],"add":"1"}},"low_health":{"*":{"when":"Health < 30"}}}}` in `p.json`, `dotnet src/Sv.Pack/bin/Release/net10.0/sv.dll params dump packs/lego --params p.json` prints `entity 0 dummy: hit_scale = 6 <- 1 + 0.5 x Power 10` and `entity 0 dummy: low_health = false <- lt(Health, 30)` for each template.
+The host passes the actor’s ECS manager, pack, live SV world and TL library to `SvWeave.Open`. It calls `Bind` once per player and slot, then `Sample` after SV writes and before TL reads, including on replay. The bridge checks the lifetime of the slot and removes only its own rows on disposal. [Authoring, export, lifecycle and CLI](../docs/UNITY.md#chain-a-timeline-field-to-v3-health) cover setup, including the separate v3 Overview window.
 
-## What it takes
-sv:
-- Split `HostParams` into a compiler that needs `PackSchema` (editor or build time) and a resolver that needs only `Sv.Core` and `ParamKernel`. Bake the compiled rules into data the runtime reads. Alternatively, make `Sv.Rules`' schema reader available at runtime.
-- Decide which package owns it. `com.sv.engine` would depend on `com.sv.columns`, or the v3 resolver gets its own copy of the rounding law.
-- Add a v3 weave system in `com.sv.unity.v4/Tl` that does what `ColumnsWeaveSystem` does for the world on an `SvWorldHandle` entity: bind `TimelineParamRow` on `SvSlot` entities that have tl `Playback`, and publish `TimelineParams`.
-- Decide where the v3 `timelines` JSON lives. A v3 pack is four files, and the reader takes `params` and `anchors` from a separate file. Then teach the chain popup, the Weave Overview, the live values and the preview to read it. Weave params would follow the generated-pack authoring of IAFahim/sv#154.
+## How to reproduce and what passed
 
-bond:
-- Studio's units play tl clips in bond's own ECS world (`BondTlWorld`, "bond-tl-world"). That world has a library made by `BuildDefaultLibrary`, not the project's Tl settings. A param chained in a studio clip would not exist there, and the clips a designer edits are not the ones bond's units play.
-- The Lego session would need to publish its sv world and its units' slots where a weave system can see them, and ship the Lego pack's params file as an asset.
-
-studio:
-- After the work above, the showcase needs a params file wired in the Inspector and a tl clip with a chained field. Alternatively, add a v4 weave scene (a `ColumnsWorldAuthoring` with a pack, entities with `ColumnsEntityAuthoring` and tl playback) to the demos, so the chain popup has a pack to write to.
-
-These choices (v3 weave in Unity, the package dependency, and bond's tl world) are the owner's. Until then the popup and the Weave Overview say that weave params need a v4 columns world, and that a v3 world has none in Unity.
+- Managed proof at `e6c94f0` with SDK 10.0.404 and TL `8c09a5df`: set `TL_ROOT` and `TL_UNITY_ROOT` to the TL checkout. Run `python3 -B tools/sync-weave.py --check` and `bash eng/v3-verify.sh`. The `Sv.Host.Tests` suite passed all 84 cases on default, no AVX2, all hardware intrinsics disabled and SV_CHECKED. Run `dotnet test tests/Sv.Host.Tests -c Release -m:1 --filter 'FullyQualifiedName~HostParam'` for the independent exact reference, baked/live parity, anchors, invalid bytes, rewind and replay.
+- Unity 7 Edit Mode with TL installed: run `Sv.Unity.TlEntitiesTests.TimelineWeaveTests`. All nine cases passed on Windows 7000.0.0b2. The tests use the Chain command and verify export, template overrides, validation, observed gameplay, slot reuse, row replacement, disposal in either order and scrub isolation for one director. The clip explanation reads the published row. Editor scrubbing uses an explicitly selected template. The original v4 Overview still belongs to Columns. The complete Edit Mode run passed 122/122 at `b4c4dfa` with TL `e144c68f`. The only subsequent diff through `e6c94f0` is the generator stamp in `eng/tl-plain.stamp`.
+- Studio verification used SV `e6c94f0`, TL `8c09a5df` and Bond `a251109c` as candidate pins. Run **Studio > Build Showcase**, then run `Studio.Showcase.Tests.StudioShowcaseTests.TheLeaderPullsWithHealthAndReturnsToTheClipWhenDisconnected` in Play Mode. With the v3 Lego session as the source, a 20-point hit changes both Aura output and Gi gain. Rewind restores them. Disconnecting selects the authored gain of 16 and reconnecting restores the chain. The case passed. The dedicated Edit Mode rerun of `Studio.Editor.Tests.DemoSceneTests.ExistingShowcaseKeepsItsOwnTimelineAndHealthSourceAfterReload` passed after unloading the open scene. This covers the showcase's own player and library. It does not change the default library of every Bond session.

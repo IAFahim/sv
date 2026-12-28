@@ -1,5 +1,7 @@
 # Weave params: what is still open (brief for a senior reviewer)
 
+Current checks: [0536](../../issues/0536-weave-params.md) records the one-thread replay, cross-pack anchors and four-worker costs. [0540](../../issues/0540-v3-weave-params-in-unity.md) records the v3 Unity and Studio results. The original estimates and experiments below describe the revisions being measured.
+
 Date: 2026-12-02. Plan: `docs/consult/PLAN-weave-params.md`. Section 16 says what is built.
 Each item says what blocks it and what decision is needed.
 
@@ -53,7 +55,7 @@ The owner handed the open decisions to the agent on 2026-12-03 ("take decisions 
   - Unchanged chunks cost 0.060 ms, not 0: each chunk still reads its source lanes to compare. Commit marks could remove that read. They would save at most 0.06 ms and add a risk of stale values (a missed mark), so I recommend against them.
   - Kernel work for G3 stops here.
   - **Decided (2026-12-03):** (a) accept about 3.2 ms per million changed entities for fractional rules (0.36 ms when a tenth change) and 0.7 ms for whole-number rules. The gate counts changed entities. Not taken: (b) a vectorisable exact rounding, for example a fixed-point multiply that avoids the division.
-- **G1 in Unity: instructions met; time met at 11 workers; one-thread row B +7.6 % still open.** A plain project (nothing chained) runs the same instructions on the params branch. These numbers are for tl.unity params head 91b78f1. Row B stays open until the Unity G1b port changes that loop; then G1 is measured again, with row B on one thread over 5 or more rounds.
+- **G1 in Unity: instructions met; time met at 11 workers; post-port timing recorded in [0536](../../issues/0536-weave-params.md).** A plain project (nothing chained) runs the same instructions on the params branch. These numbers are for tl.unity params head 91b78f1. Row B stays open until the Unity G1b port changes that loop; then G1 is measured again, with row B on one thread over 5 or more rounds.
   - Setup: Unity 7000.0.0a22, Burst, 11 workers, `KindBench` at 1,000,000 entities (the bench's `N` raised from 100,000 in scratch copies only), on the owner's Linux desktop (12 cores, quiet). Two separate projects, tl.unity main 6a9afe9 and params 91b78f1, 3 rounds taken in turn.
   - Medians, main then params: all playing 13.3 and 13.2 ns/entity; a tenth playing 3.8 and 3.7; staggered 13.2 and 13.2; no boundary 13.2 and 13.2 ns/playback. The gate is +2 %.
   - At 100,000 entities: 14.0 and 13.5; 2.7 and 2.7; 13.2 and 13.0; 12.9 and 13.0.
@@ -76,7 +78,7 @@ The owner handed the open decisions to the agent on 2026-12-03 ("take decisions 
   - G1 (KindShape, nothing chained) against tl#694, instructions only: +0.023 %, -0.130 %, -0.010 %, same hashes. Time not measured.
   - G2 (a bound visit over the per-entity path), from the old test game: `loop` +25.1 %, `act` +7.7 %; `loop` is over the +15 % gate, as before (+22.3 %). The cause is open; it is not dense mode.
   - A second agent reviews tl#694 and tl#695 (tl's rule); merge after its findings are fixed.
-  - Unity: being ported now, in a tl.unity PR stacked on #71, per chunk with the param row component. It decides from `Layouts[row]` only, because sv's Unity weave (`ColumnsWeaveSystem`) writes `Layouts` directly and keeps neither `Bound` nor `Words`.
+  - Unity: tl.unity#72 shipped the check per chunk with the param row component. It decides from `Layouts[row]` only, because sv's Unity weave (`ColumnsWeaveSystem`) writes `Layouts` directly and keeps neither `Bound` nor `Words`.
 - **Decided (2026-12-03):** relative gates run on the quiet desktop, G3 on the CI box.
 
 ## 4. tl.unity.ui gate (done)

@@ -737,6 +737,183 @@ namespace Sv.Columns.Entities.TlTests
         }
     }
 
+    public sealed class ColumnsWeaveAnchorsTests
+    {
+        const string Reader = @"{
+            ""lanes"":[{""name"":""Hand"",""default"":1},{""name"":""Bag"",""default"":1}],
+            ""channels"":[""Fire""],
+            ""templates"":[{""name"":""player""}],
+            ""timelines"":{
+                ""anchors"":{""hand"":{""lane"":""Hand"",""pack"":""gear""},""bag"":{""lane"":""Bag"",""pack"":""bags""}},
+                ""params"":{""burn"":{""*"":{""terms"":[[""hand.Weight"",""-2""],[""bag.Count"",""1""]],""add"":""1"",""clamp"":[""-1000"",""1000""]}}}
+            }
+        }";
+
+        const string Gear = @"{ ""lanes"":[{""name"":""Weight"",""default"":3}],""channels"":[""Add""],""templates"":[{""name"":""item""}] }";
+        const string Bags = @"{ ""lanes"":[{""name"":""Count"",""default"":7}],""channels"":[""Add""],""templates"":[{""name"":""pouch""}] }";
+
+        [Test]
+        public void Chain_uses_each_named_pack_for_choices_and_rechecks_the_external_lane_before_writing()
+        {
+            var items = new List<Object>();
+            ColumnsWorldAuthoring Add(string name, string json)
+            {
+                var owner = new GameObject(name + " schema");
+                items.Add(owner);
+                var asset = new TextAsset(json) { name = name };
+                items.Add(asset);
+                var world = owner.AddComponent<ColumnsWorldAuthoring>();
+                world.Pack = asset;
+                return world;
+            }
+
+            try
+            {
+                using var pack = PackJson.Read(Reader).Compile();
+                var bags = Add("bags", Bags);
+                StringAssert.Contains("gear", ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int) ?? "accepted");
+                var gear = Add("gear", Gear);
+                Assert.IsNull(ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int));
+                var choices = ColumnsWeaveChain.Lanes(pack);
+                CollectionAssert.Contains(choices, "hand.Weight");
+                CollectionAssert.Contains(choices, "bag.Count");
+                CollectionAssert.Contains(choices, "self.Hand");
+                CollectionAssert.DoesNotContain(choices, "bag.Weight");
+                CollectionAssert.DoesNotContain(choices, "hand.Bag");
+                var changed = ColumnsWeaveChain.WithSource(Reader, "burn", "*", ColumnsWeaveChain.Number("bag.Count", "2", "0"));
+                Assert.IsNull(ColumnsWeaveChain.Problem(changed, "burn", global::Tl.ParamType.Int));
+                var wrong = ColumnsWeaveChain.WithSource(Reader, "burn", "*", ColumnsWeaveChain.Number("hand.Count", "2", "0"));
+                StringAssert.Contains("Count", ColumnsWeaveChain.Problem(wrong, "burn", global::Tl.ParamType.Int) ?? "accepted");
+                var duplicate = Add("gear", Bags);
+                StringAssert.Contains("gear", ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int) ?? "accepted");
+                duplicate.Pack = gear.Pack;
+                Assert.IsNull(ColumnsWeaveChain.Problem(Reader, "burn", global::Tl.ParamType.Int));
+                bags.Pack = null;
+                StringAssert.Contains("bags", ColumnsWeaveChain.Problem(changed, "burn", global::Tl.ParamType.Int) ?? "accepted");
+            }
+            finally
+            {
+                foreach (var item in items) Object.DestroyImmediate(item);
+            }
+        }
+
+        [Test]
+        public unsafe void Missing_reordered_disposed_and_rebound_worlds_follow_the_external_schema()
+        {
+            var key = global::Tl.TlText.Of("burn").Value;
+            var type = (byte)global::Tl.ParamType.Int;
+            using var pack = ColumnsPacks.Create(Reader);
+            using var gearPack = PackJson.Read(Gear).Compile();
+            using var bagPack = PackJson.Read(Bags).Compile();
+            using var replacementPack = PackJson.Read(Bags.Replace(@"""lanes"":[", @"""lanes"":[{""name"":""Other"",""default"":55},")).Compile();
+            using var gear = new ColumnsBurstHost(gearPack, 64);
+            using var bags = new ColumnsBurstHost(bagPack, 64);
+            using var replacement = new ColumnsBurstHost(replacementPack, 128);
+            using var world = new World("Reading two packs");
+            var manager = world.EntityManager;
+            var step = world.CreateSystem<ColumnsFixedStepSystem>();
+            var weave = world.CreateSystem<ColumnsWeaveSystem>();
+            var library = manager.CreateEntity(typeof(TimelineLibrary));
+            manager.SetComponentData(library, new TimelineLibrary
+            {
+                Generation = 1,
+                Kinds = new KindIndex { Stamp = 1, ParamCount = 1, ParamKeys = &key, ParamTypes = &type }
+            });
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig), typeof(ColumnsFixedStep));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = pack, Capacity = 128 });
+            var player = manager.CreateEntity(typeof(ColumnsTemplate));
+            manager.AddBuffer<global::Tl.Unity.Playback>(player);
+            using var published = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineParams>());
+            step.Update(world.Unmanaged);
+            manager.CompleteAllTrackedJobs();
+            using var hosts = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
+            var hero = ColumnsStepSystem.HostOf(manager, hosts.GetSingletonEntity());
+            hero.Complete();
+            var slot = manager.GetComponentData<ColumnsSlot>(player).Value;
+            var target = bags.World.Spawn(0);
+            gear.World.Spawn(0);
+            replacement.World.Spawn(0);
+            var foreign = new World("another consumer in the same process");
+            foreign.CreateSystem<ColumnsWeaveSystem>();
+            using var foreignLease = ColumnsWeaveSystem.BindAnchor(foreign, "gear", replacement);
+            foreign.Dispose();
+            Assert.Throws<ArgumentException>(() => ColumnsWeaveSystem.BindAnchor(foreign, "gear", gear));
+            using var bagLease = ColumnsWeaveSystem.BindAnchor(world, "bags", bags);
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("sv weave: .*gear.*not given"));
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("sv weave: .*Weight.*gear"));
+            Update();
+            Missing();
+            using var gearLease = ColumnsWeaveSystem.BindAnchor(world, "gear", gear);
+            foreignLease.Dispose();
+            Assert.Throws<InvalidOperationException>(() => ColumnsWeaveSystem.BindAnchor(world, "gear", replacement));
+            Update();
+            Check(bags, 2);
+            var first = published.GetSingletonEntity();
+            bags.World.Set(target, bagPack.Lane("Count"), 19);
+            bags.Schedule();
+            Update();
+            Assert.IsFalse(bags.Running);
+            Check(bags, 14);
+            hero.World.Set(slot, hero.World.Pack.Lane("Bag"), 0);
+            Update();
+            Check(bags, -5);
+            hero.World.Set(slot, hero.World.Pack.Lane("Bag"), target + 1);
+            bags.World.Despawn(target);
+            Update();
+            Check(bags, -5);
+            bagLease.Dispose();
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("sv weave: .*bags.*not given"));
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("sv weave: .*Count.*bags"));
+            Update();
+            Missing();
+            Update();
+            Missing();
+            using var newLease = ColumnsWeaveSystem.BindAnchor(world, "bags", replacement);
+            replacement.World.Set(0, replacementPack.Lane("Count"), 31);
+            bagLease.Dispose();
+            Update();
+            Assert.AreNotEqual(first, published.GetSingletonEntity());
+            Check(replacement, 26);
+            replacement.Dispose();
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, "sv weave: an anchor world was disposed. Remove its binding and bind a live host.");
+            Update();
+            Missing();
+            newLease.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => ColumnsWeaveSystem.BindAnchor(world, "bags", replacement));
+            using var last = ColumnsWeaveSystem.BindAnchor(world, "bags", bags);
+            Update();
+            Check(bags, -5);
+
+            void Update()
+            {
+                weave.Update(world.Unmanaged);
+                manager.CompleteAllTrackedJobs();
+            }
+
+            void Missing()
+            {
+                Assert.IsTrue(published.IsEmpty);
+                Assert.IsFalse(manager.HasComponent<TimelineParamRow>(player));
+            }
+
+            void Check(ColumnsBurstHost bag, int expected)
+            {
+                var packs = new Dictionary<string, CompiledPack> { ["bags"] = bag.World.Pack, ["gear"] = gearPack };
+                var views = new Dictionary<string, ColumnView> { ["bags"] = bag.View, ["gear"] = gear.View };
+                var reference = new ReferenceParams(hero.World.Pack, new[] { ParamKind.Int }, packs);
+                var row = manager.GetComponentData<TimelineParamRow>(player).Value;
+                var rows = published.GetSingleton<TimelineParams>().Rows.Header;
+                Assert.AreEqual(slot, row);
+                Assert.AreEqual(expected, reference.Value(hero.View, views, slot, 0));
+                Assert.AreEqual(expected, rows->Values[row * rows->Stride]);
+                var handle = manager.GetComponentData<ColumnsWeaveHandle>(published.GetSingletonEntity());
+                var current = (ColumnsWeave)GCHandle.FromIntPtr(handle.Value).Target!;
+                CollectionAssert.AreEquivalent(new[] { "gear", "bags" }, current.Resolver.ViewPacks);
+                StringAssert.Contains(reference.Explain(hero.View, views, slot, 0), current.Explain(hero.View, "burn", 1));
+            }
+        }
+    }
+
     [BurstCompile(CompileSynchronously = true)]
     unsafe struct G3FloorJob : Unity.Jobs.IJobParallelFor
     {
