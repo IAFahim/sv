@@ -1,6 +1,9 @@
 tl_package_path() {
   local checkout=$1
-  if [ -d "$checkout/unity/com.tl.unity" ]; then
+  if [ -d "$checkout/unity/com.tl.unity" ] && [ -d "$checkout/com.tl.unity" ]; then
+    echo "ambiguous tl package roots under $checkout" >&2
+    return 1
+  elif [ -d "$checkout/unity/com.tl.unity" ]; then
     echo "$checkout/unity/com.tl.unity"
   elif [ -d "$checkout/com.tl.unity" ]; then
     echo "$checkout/com.tl.unity"
