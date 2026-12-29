@@ -207,6 +207,11 @@ namespace Sv.Columns
             {
                 throw new InvalidOperationException("no frame is running: call BeginFrame first");
             }
+
+            if (framed)
+            {
+                throw new InvalidOperationException("a fused frame is running: use its buckets and CloseFrame");
+            }
         }
 
         void Editable()
