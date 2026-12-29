@@ -180,6 +180,11 @@ namespace Sv
             for (var i = 0; i < record->KillCount; i++)
             {
                 var chunk = record->Kills[i];
+                if ((uint)chunk >= (uint)chunkCapacity)
+                {
+                    continue;
+                }
+
                 var word = seenChunks + (chunk >> 6);
                 var bit = 1ul << (chunk & 63);
                 if ((*word & bit) == 0ul)

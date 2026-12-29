@@ -560,6 +560,11 @@ namespace Sv
         uint NextExpiry(int chunk, uint after)
         {
             var dying = DyingMask(chunk);
+            if (dying == 0ul)
+            {
+                return 0u;
+            }
+
             var death = (uint*)Lanes.Ints(view, chunk, view.Layout.DeathLane);
             var ring = (uint)journal.Ring;
             var earliest = 0u;
