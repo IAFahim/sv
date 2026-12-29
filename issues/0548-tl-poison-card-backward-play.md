@@ -1,4 +1,4 @@
-# 0548 Define backward playback for generated SV card commands
+# 0548 Prove recorded rewind of generated SV card commands
 
 Status: open
 
@@ -8,4 +8,6 @@ Reproduce with `SV_WITH_TL=1 SV_UNITY_STEPS=EditMode bash eng/unity-columns-ci.s
 
 Starting with a zero mailbox and a clip level of 3, the forward start writes 3. Backward playback produces zero, so the same kind leaves the mailbox at 3. Starting with a nonzero value below 3 also loses that previous value. The TL rewind buffer can restore an explicitly retained mailbox, and the coupled rollback test in `tests/Sv.Columns.Timelines/WeaveRollbackTests.cs` covers SV replay. Those operations do not give the track an inverse for backward playback.
 
-Resolve the contract for this command before claiming bidirectional coverage. Preserve forward start timing, max combination of concurrent requests and the SV timer. Keep both the existing forward/SV rollback checks and the generated TL coverage check active.
+The recorded witness uses the TL #904 test API, keeps a real mailbox initially at 2, and plays the existing poison clip at level 3. The native host proof bakes the same scene with history and an uninvolved second slot. It checks both concurrent track orders and a level-2 control. Each run observes the actual mailbox before the native card consumer and compares copied history inputs, timer, health, events, digest and timeline playback against a separate straight run. It restores both owners at completed fixed ticks and steps the real systems again.
+
+Coverage is pending the accepted TL #904 commit, the official SV analyzer sync and the native columns gate. Run `The_poison_mailbox_and_native_columns_replay_from_completed_ticks` and the generated `EveryClipGoesBack` inventory on that pin. The earlier failing aggregate remains the only native result for this recorded coverage.

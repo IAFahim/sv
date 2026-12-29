@@ -43,6 +43,14 @@ namespace Sv.Columns.Entities.TlTests
             SeedOutboxes(stage);
             stage.Play(new HealingClip { Amount = 5 });
         }
+
+        [GoesBack(typeof(PoisonCardClip), typeof(PoisonCard), Mode = GoesBackMode.Recorded)]
+        static void Poison(Stage stage)
+        {
+            stage.Entities.AddComponentData(stage.Player, new PoisonCard { Value = 2 });
+            stage.Keep(buffer => buffer.Keep<PoisonCard>());
+            stage.Play(new PoisonCardClip { Level = 3 });
+        }
     }
 
     public sealed class ColumnsWeaveTests
