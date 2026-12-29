@@ -398,12 +398,7 @@ namespace Sv.Columns.Entities.TlTests
                 ((Sv_Columns_Entities_TlTests_Glue_PoisonCardClip_TlData)((TlClip)clip.asset).Data).Level = strongerFirst ? 2 : level;
             }
 
-            var neighbor = new GameObject("uninvolved columns entity");
-            made.Add(neighbor);
-            var entity = neighbor.AddComponent<ColumnsEntityAuthoring>();
-            entity.World = authoring;
-            entity.Template = "dummy";
-            return new[] { roots[0], roots[1], neighbor };
+            return roots;
         }
 
         PoisonFrame[] PoisonHistory(int level, bool strongerFirst, PoisonFrame[]? straight = null, int checkpoint = 0)
@@ -434,18 +429,22 @@ namespace Sv.Columns.Entities.TlTests
             var sends = world.GetExistingSystemManaged<ColumnsSendGroup>();
             sends.AddSystemToUpdateList(probe);
             sends.SortSystems();
-            Step(0);
+            Step(-1);
             var host = ColumnsStepSystem.HostOf(manager, Single<ColumnsHostHandle>(manager));
             host.Complete();
             var owner = manager.GetComponentData<ColumnsSlot>(unit).Value;
-            int neighbor;
-            using (var slots = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsSlot>()))
-            using (var rows = slots.ToComponentDataArray<ColumnsSlot>(Unity.Collections.Allocator.Temp))
-            {
-                Assert.AreEqual(2, rows.Length);
-                neighbor = rows[0].Value == owner ? rows[1].Value : rows[0].Value;
-            }
-            Assert.AreNotEqual(owner, neighbor);
+            Assert.AreEqual(0, owner, "the host binds the timeline owner before the neighbor exists");
+            Assert.AreEqual(1, host.World.Count);
+            Assert.AreEqual(0, manager.GetBuffer<TimelineRequest>(unit, true).Length);
+            Assert.AreEqual(0, manager.GetBuffer<Playback>(unit, true).Length);
+
+            var neighborEntity = manager.CreateEntity();
+            ColumnsBindings.SetNamed(manager, neighborEntity, "dummy", ReadOnlySpan<ColumnsNamedLane>.Empty);
+            Step(0);
+            host.Complete();
+            var neighbor = manager.GetComponentData<ColumnsSlot>(neighborEntity).Value;
+            Assert.AreEqual(1, neighbor, "the unrelated dummy binds after the timeline owner");
+            Assert.AreEqual(2, host.World.Count);
             using var dense = manager.CreateEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<TimelineDense>() },
@@ -513,7 +512,7 @@ namespace Sv.Columns.Entities.TlTests
                     global::Tl.TlRequests.Start(manager.GetBuffer<TimelineRequest>(unit),
                         tick == SceneScript.BurnTick ? burn : mend);
                 }
-                world.SetTime(new TimeData(tick / TicksPerSecond, FixedStep));
+                world.SetTime(new TimeData((tick + 1) / TicksPerSecond, FixedStep));
                 step.Update();
                 manager.CompleteAllTrackedJobs();
             }
@@ -534,6 +533,8 @@ namespace Sv.Columns.Entities.TlTests
             {
                 var live = host.World;
                 var view = live.View;
+                Assert.AreEqual(owner, manager.GetComponentData<ColumnsSlot>(unit).Value);
+                Assert.AreEqual(neighbor, manager.GetComponentData<ColumnsSlot>(neighborEntity).Value);
                 Assert.IsTrue(view.IsAlive(owner));
                 Assert.IsTrue(view.IsAlive(neighbor));
                 var playbacks = manager.GetBuffer<Playback>(unit, true);
