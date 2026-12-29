@@ -60,7 +60,7 @@ namespace Sv
 
         public static void Range(int items, int part, int parts, out int from, out int to)
         {
-            var most = (items + MinimumRange - 1) / MinimumRange;
+            var most = (int)(((long)items + MinimumRange - 1) / MinimumRange);
             var used = parts < most ? parts : most;
             if (used < 1 || (uint)part >= (uint)used)
             {

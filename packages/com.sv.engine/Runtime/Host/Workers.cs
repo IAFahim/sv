@@ -18,7 +18,7 @@ namespace Sv.Host
 
         public static int PartsFor(int items, int parts)
         {
-            var most = (items + MinimumItems - 1) / MinimumItems;
+            var most = (int)(((long)items + MinimumItems - 1) / MinimumItems);
             return parts < most ? parts : most;
         }
 
