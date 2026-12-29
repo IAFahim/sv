@@ -1325,7 +1325,11 @@ namespace Sv.Host
             var writer = raw.Writer(0);
             for (var at = 0; at < copied; at++)
             {
-                writer->Send(replayRecords[at].Key, replayRecords[at].Amount, replayRecords[at].Hits);
+                var record = replayRecords[at];
+                if (!writer->Send(record.Key, record.Amount, record.Hits) && raw.GrowFor(writer))
+                {
+                    writer->Send(record.Key, record.Amount, record.Hits);
+                }
             }
         }
 
