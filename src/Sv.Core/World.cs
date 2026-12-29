@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Sv
 {
@@ -23,6 +24,7 @@ namespace Sv
         uint* patternLanes;
         long frame;
         ulong[][]? generations;
+        ImportedExpiries? imported;
         int observers;
 
         World(ReadOnlySpan<LaneClass> classes, int channels, int entityCapacity, StoragePolicy policy, int ringEpochs, int framesPerEpoch)
@@ -490,18 +492,55 @@ namespace Sv
         void Mark()
         {
             journal.Absorb(ref main);
-            var expired = journal.Expiring(out var chunks);
+            var expired = journal.Expiring(out var chunks, out var replayed);
+            var current = journal.Current;
+            var next = current + 1u;
             for (var at = 0; at < expired; at++)
             {
-                var template = TemplateOf(chunks[at]);
-                if (template >= 0)
+                var chunk = chunks[at];
+                if (!replayed || NextExpiry(chunk, current) == next)
                 {
-                    cursor[template] = Math.Min(cursor[template], chunks[at]);
+                    WakeCursor(chunk);
                 }
             }
 
+            if (expired != 0 && !replayed)
+            {
+                journal.RetainExpiry(chunkCapacity);
+            }
+
+            imported?.Advance(this, next);
             journal.Advance(frame, view, pool);
             view.Epoch = journal.Current;
+        }
+
+        void WakeCursor(int chunk)
+        {
+            var template = TemplateOf(chunk);
+            if (template >= 0)
+            {
+                cursor[template] = Math.Min(cursor[template], chunk);
+            }
+        }
+
+        uint NextExpiry(int chunk, uint after)
+        {
+            var dying = DyingMask(chunk);
+            var death = (uint*)Lanes.Ints(view, chunk, view.Layout.DeathLane);
+            var ring = (uint)journal.Ring;
+            var earliest = 0u;
+            while (dying != 0ul)
+            {
+                var row = Bits.Tzcnt(dying);
+                dying &= dying - 1ul;
+                var due = death[row] + ring;
+                if (due > after && (earliest == 0u || due < earliest))
+                {
+                    earliest = due;
+                }
+            }
+
+            return earliest;
         }
 
         public uint EpochAtOrBefore(long atFrame) => journal.AtOrBefore(atFrame);
@@ -524,6 +563,7 @@ namespace Sv
             }
 
             unassignedCursor = 0;
+            imported?.Rebuild(this, epoch);
             return true;
         }
 
@@ -561,20 +601,129 @@ namespace Sv
             if (template < 0)
             {
                 unassignedCursor = Math.Min(unassignedCursor, chunk);
+                imported?.Set(chunk, 0u);
                 return ChunkImageFault.None;
             }
 
             cursor[template] = Math.Min(cursor[template], chunk);
-            var dying = DyingMask(chunk);
-            var death = (uint*)Lanes.Ints(view, chunk, view.Layout.DeathLane);
-            while (dying != 0ul)
+            var due = NextExpiry(chunk, journal.Current);
+            if (due != 0u)
             {
-                var row = Bits.Tzcnt(dying);
-                dying &= dying - 1ul;
-                journal.NoteKill(death[row], chunk);
+                imported ??= new ImportedExpiries(chunkCapacity);
             }
 
+            imported?.Set(chunk, due);
             return ChunkImageFault.None;
+        }
+
+        sealed class ImportedExpiries
+        {
+            readonly int[] positions;
+            readonly List<int> tracked = new List<int>();
+            (int Chunk, uint Due)[] heap = Array.Empty<(int, uint)>();
+            int count;
+
+            public ImportedExpiries(int chunks)
+            {
+                positions = new int[chunks];
+            }
+
+            public void Set(int chunk, uint due)
+            {
+                var position = positions[chunk];
+                if (position == 0)
+                {
+                    if (due == 0u)
+                    {
+                        return;
+                    }
+
+                    tracked.Add(chunk);
+                    if (tracked.Count > heap.Length)
+                    {
+                        Array.Resize(ref heap, Math.Min(positions.Length, Math.Max(4, 2 * heap.Length)));
+                    }
+                }
+
+                Update(chunk, position, due);
+            }
+
+            public void Advance(World world, uint epoch)
+            {
+                while (count != 0 && heap[0].Due <= epoch)
+                {
+                    var chunk = heap[0].Chunk;
+                    world.WakeCursor(chunk);
+                    Update(chunk, 1, world.NextExpiry(chunk, epoch));
+                }
+            }
+
+            public void Rebuild(World world, uint epoch)
+            {
+                count = 0;
+                foreach (var chunk in tracked)
+                {
+                    Update(chunk, -1, world.NextExpiry(chunk, epoch));
+                }
+            }
+
+            void Update(int chunk, int position, uint due)
+            {
+                if (due == 0u)
+                {
+                    positions[chunk] = -1;
+                    if (position > 0)
+                    {
+                        var at = position - 1;
+                        if (at != --count)
+                        {
+                            Place(at, heap[count]);
+                        }
+                    }
+                    return;
+                }
+
+                Place(position > 0 ? position - 1 : count++, (chunk, due));
+            }
+
+            void Place(int at, (int Chunk, uint Due) item)
+            {
+                while (at > 0)
+                {
+                    var parent = (at - 1) >> 1;
+                    if (heap[parent].Due <= item.Due)
+                    {
+                        break;
+                    }
+
+                    Store(at, heap[parent]);
+                    at = parent;
+                }
+
+                while (2 * at + 1 < count)
+                {
+                    var child = 2 * at + 1;
+                    if (child + 1 < count && heap[child + 1].Due < heap[child].Due)
+                    {
+                        child++;
+                    }
+                    if (heap[child].Due >= item.Due)
+                    {
+                        break;
+                    }
+
+                    Store(at, heap[child]);
+                    at = child;
+                }
+
+                Store(at, item);
+            }
+
+            void Store(int at, (int Chunk, uint Due) item)
+            {
+                heap[at] = item;
+                positions[item.Chunk] = at + 1;
+            }
         }
 
         public void Dispose()
@@ -593,6 +742,7 @@ namespace Sv
             Memory.Free(patternLanes);
             view = default;
             generations = null;
+            imported = null;
             cursor = null;
             patternKeys = null;
             patternLanes = null;

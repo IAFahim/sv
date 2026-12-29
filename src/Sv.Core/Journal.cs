@@ -18,7 +18,17 @@ namespace Sv
     {
         public const int DefaultRing = 32;
 
+        struct RetiredExpiry
+        {
+            public uint Due;
+            public int* Chunks;
+            public int Count;
+            public int Capacity;
+        }
+
         EpochRecord* ring;
+        RetiredExpiry* retired;
+        ulong* seenChunks;
         readonly int length;
         uint current;
 
@@ -108,9 +118,10 @@ namespace Sv
             record->KillCount++;
         }
 
-        public int Expiring(out int* chunks)
+        public int Expiring(out int* chunks) => ReadKills(RecordOf(current + 1u), out chunks);
+
+        static int ReadKills(EpochRecord* record, out int* chunks)
         {
-            var record = RecordOf(current + 1u);
             if (record->Epoch == 0u)
             {
                 chunks = null;
@@ -119,6 +130,72 @@ namespace Sv
 
             chunks = record->Kills;
             return record->KillCount;
+        }
+
+        internal int Expiring(out int* chunks, out bool replayed)
+        {
+            var next = current + 1u;
+            var index = (int)(next % (uint)length);
+            var count = ReadKills(ring + index, out chunks);
+            replayed = false;
+            if (count != 0 || retired == null)
+            {
+                return count;
+            }
+
+            var record = retired + index;
+            if (record->Due != next)
+            {
+                return 0;
+            }
+
+            chunks = record->Chunks;
+            replayed = true;
+            return record->Count;
+        }
+
+        internal void RetainExpiry(int chunkCapacity)
+        {
+            if (retired == null)
+            {
+                retired = (RetiredExpiry*)Memory.AllocZeroed((nuint)length, (nuint)sizeof(RetiredExpiry));
+            }
+
+            var next = current + 1u;
+            var index = (int)(next % (uint)length);
+            var record = ring + index;
+            var saved = retired + index;
+            saved->Due = next;
+            if (record->KillCapacity <= Math.Max(64, 2 * chunkCapacity))
+            {
+                var chunks = saved->Chunks;
+                saved->Chunks = record->Kills;
+                record->Kills = chunks;
+                (record->KillCapacity, saved->Capacity) = (saved->Capacity, record->KillCapacity);
+                saved->Count = record->KillCount;
+                return;
+            }
+
+            var words = (chunkCapacity + 63) >> 6;
+            if (seenChunks == null)
+            {
+                seenChunks = (ulong*)Memory.Alloc((nuint)words, sizeof(ulong));
+            }
+
+            Memory.Clear(seenChunks, (nuint)words * sizeof(ulong));
+            Ensure(ref saved->Chunks, ref saved->Capacity, Math.Min(chunkCapacity, record->KillCount));
+            saved->Count = 0;
+            for (var i = 0; i < record->KillCount; i++)
+            {
+                var chunk = record->Kills[i];
+                var word = seenChunks + (chunk >> 6);
+                var bit = 1ul << (chunk & 63);
+                if ((*word & bit) == 0ul)
+                {
+                    *word |= bit;
+                    saved->Chunks[saved->Count++] = chunk;
+                }
+            }
         }
 
         public void Advance(long frame, in WorldView world, LanePool pool)
@@ -210,8 +287,14 @@ namespace Sv
             {
                 Memory.Free(ring[at].Entries);
                 Memory.Free(ring[at].Kills);
+                if (retired != null)
+                {
+                    Memory.Free(retired[at].Chunks);
+                }
             }
 
+            Memory.Free(seenChunks);
+            Memory.Free(retired);
             Memory.Free(ring);
             ring = null;
         }
