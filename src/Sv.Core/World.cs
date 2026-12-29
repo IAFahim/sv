@@ -25,6 +25,7 @@ namespace Sv
         long frame;
         ulong[][]? generations;
         ImportedExpiries? imported;
+        ImportedIdentityEpoch[]? importedIdentities;
         uint replayThrough;
         int observers;
 
@@ -596,7 +597,9 @@ namespace Sv
             {
                 replayThrough = Math.Max(replayThrough, journal.Current);
             }
+            var previousEpoch = journal.Current;
             journal.Rewind(epoch, view, pool);
+            ForgetRewoundImportIdentities(epoch, previousEpoch);
             view.Epoch = journal.Current;
             frame = journal.BeginOf(epoch);
             view.Frame = frame;
@@ -632,9 +635,8 @@ namespace Sv
                 return fault;
             }
 
-            var versions = generations?[chunk];
-            if (versions != null)
-                for (int row = 0; row < Slot.Rows; row++) versions[row]++;
+            NoteImportIdentity(chunk);
+            InvalidateChunkIdentities(chunk);
             if (chunk >= chunkCount)
             {
                 chunkCount = chunk + 1;
@@ -657,6 +659,51 @@ namespace Sv
 
             imported?.Set(chunk, due);
             return ChunkImageFault.None;
+        }
+
+        struct ImportedIdentityEpoch
+        {
+            public uint Epoch;
+            public HashSet<int>? Chunks;
+        }
+
+        void NoteImportIdentity(int chunk)
+        {
+            importedIdentities ??= new ImportedIdentityEpoch[journal.Ring];
+            uint epoch = journal.Current;
+            ref var record = ref importedIdentities[(int)(epoch % (uint)journal.Ring)];
+            if (record.Epoch != epoch)
+            {
+                record.Epoch = epoch;
+                record.Chunks?.Clear();
+            }
+
+            (record.Chunks ??= new HashSet<int>()).Add(chunk);
+        }
+
+        void InvalidateChunkIdentities(int chunk)
+        {
+            var versions = generations?[chunk];
+            if (versions != null)
+                for (int row = 0; row < Slot.Rows; row++) versions[row]++;
+        }
+
+        void ForgetRewoundImportIdentities(uint target, uint previous)
+        {
+            if (importedIdentities == null) return;
+
+            for (uint epoch = previous; epoch >= target; epoch--)
+            {
+                ref var record = ref importedIdentities[(int)(epoch % (uint)journal.Ring)];
+                if (record.Epoch == epoch && record.Chunks != null)
+                {
+                    foreach (int chunk in record.Chunks) InvalidateChunkIdentities(chunk);
+                    record.Chunks.Clear();
+                    record.Epoch = 0;
+                }
+
+                if (epoch == target) break;
+            }
         }
 
         sealed class ImportedExpiries
@@ -789,6 +836,7 @@ namespace Sv
             view = default;
             generations = null;
             imported = null;
+            importedIdentities = null;
             cursor = null;
             patternKeys = null;
             patternLanes = null;
