@@ -1,6 +1,6 @@
 # 0548 Prove recorded rewind of generated SV card commands
 
-Status: open
+Status: closed
 
 The [SV #203 columns job](https://github.com/IAFahim/sv/actions/runs/52507048237/job/162443134015) at SV `25b778ed256e3fe87c1505cb746cc14dff08cf80` with TL `d9b2c52e97ac45d7d1c84f7598b8df161cc3c9c8` compiled and ran 118 EditMode cases. The only failure was `Tl.Generated.Sv_Columns_Entities_TlTests.EveryClipGoesBack.Forward_and_back`. The full XML lists FireClip, HealingClip and PoisonCardClip. The Actions console truncates the message.
 
@@ -20,4 +20,6 @@ At SV `6ee2741efdaa842ef853d8e4fcc871bc709f9d01`, the adapter passed 175/175 and
 
 The fixture now lets the real fixed-step host bind the baked owner first in an idle setup step. It then binds the unrelated dummy through the normal named input in the next step, before either world records its starting state. Each independent world must bind the owner at slot 0 and the neighbor at slot 1 and retain that mapping through every read, including after restore. Scripted Fire and Heal, card consumption, requested checkpoints relative to the recorded baseline, raw input and digest comparisons, and all three test cases remain in place.
 
-Rerun `SV_WITH_TL=1 SV_UNITY_STEPS=EditMode bash eng/unity-columns-ci.sh` and `SV_WITH_TL=1 SV_UNITY_STEPS=EditMode bash eng/unity-ci.sh` with the same TL pin. Expect 175 passing adapter cases and 124 passing columns cases, including the recorded PoisonCard sample, both proof inventories, and all three `The_poison_mailbox_and_native_columns_replay_from_completed_ticks` cases. The accepted SV #205 receipts passed 172 adapter and 117 columns cases before these witness additions. Both no-TL compile legs are controls. The corrected full native rerun is pending.
+Rerun `SV_WITH_TL=1 SV_UNITY_STEPS=EditMode bash eng/unity-columns-ci.sh` and `SV_WITH_TL=1 SV_UNITY_STEPS=EditMode bash eng/unity-ci.sh` with the same TL pin. Expect 175 passing adapter cases and 124 passing columns cases, including the recorded PoisonCard sample, both proof inventories, and all three `The_poison_mailbox_and_native_columns_replay_from_completed_ticks` cases. The accepted SV #205 receipts passed 172 adapter and 117 columns cases before these witness additions. Both no-TL compile legs are controls.
+
+At `c276d77c` with TL `9bb0f221`, [the adapter run](https://github.com/IAFahim/sv/actions/runs/52546574325/artifacts/18156185493) passed 175 of 175 and [the columns run](https://github.com/IAFahim/sv/actions/runs/52546574331/artifacts/18156036290) passed 124 of 124. The full XML confirms all three replay cases and the generated recorded PoisonCard case. Both builds without TL compiled. Both native benchmarks reported zero failures and 0 B measured allocations. The columns result matched its scalar twin. The test proves exact replay after joint restoration. The live mailbox still keeps the maximum.
