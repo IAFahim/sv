@@ -118,10 +118,9 @@ namespace Sv
             record->KillCount++;
         }
 
-        public int Expiring(out int* chunks) => ReadKills(RecordOf(current + 1u), out chunks);
-
-        static int ReadKills(EpochRecord* record, out int* chunks)
+        public int Expiring(out int* chunks)
         {
+            var record = NextRecord();
             if (record->Epoch == 0u)
             {
                 chunks = null;
@@ -132,48 +131,41 @@ namespace Sv
             return record->KillCount;
         }
 
-        internal int Expiring(out int* chunks, out bool replayed)
-        {
-            var next = current + 1u;
-            var index = (int)(next % (uint)length);
-            var count = ReadKills(ring + index, out chunks);
-            replayed = false;
-            if (count != 0 || retired == null)
-            {
-                return count;
-            }
+        internal EpochRecord* NextRecord() => RecordOf(current + 1u);
 
-            var record = retired + index;
-            if (record->Due != next)
+        internal bool HasRetiredExpiries => retired != null;
+
+        internal int ReplayedExpiries(EpochRecord* next, out int* chunks)
+        {
+            var record = retired + (next - ring);
+            if (record->Due != current + 1u)
             {
+                chunks = null;
                 return 0;
             }
 
             chunks = record->Chunks;
-            replayed = true;
             return record->Count;
         }
 
-        internal void RetainExpiry(int chunkCapacity)
+        internal int RetainExpiry(EpochRecord* record, int chunkCapacity, out int* chunks)
         {
             if (retired == null)
             {
                 retired = (RetiredExpiry*)Memory.AllocZeroed((nuint)length, (nuint)sizeof(RetiredExpiry));
             }
 
-            var next = current + 1u;
-            var index = (int)(next % (uint)length);
-            var record = ring + index;
-            var saved = retired + index;
-            saved->Due = next;
+            var saved = retired + (record - ring);
+            saved->Due = current + 1u;
             if (record->KillCapacity <= Math.Max(64, 2 * chunkCapacity))
             {
-                var chunks = saved->Chunks;
+                var reusable = saved->Chunks;
                 saved->Chunks = record->Kills;
-                record->Kills = chunks;
+                record->Kills = reusable;
                 (record->KillCapacity, saved->Capacity) = (saved->Capacity, record->KillCapacity);
                 saved->Count = record->KillCount;
-                return;
+                chunks = saved->Chunks;
+                return saved->Count;
             }
 
             var words = (chunkCapacity + 63) >> 6;
@@ -196,12 +188,16 @@ namespace Sv
                     saved->Chunks[saved->Count++] = chunk;
                 }
             }
+
+            chunks = saved->Chunks;
+            return saved->Count;
         }
 
-        public void Advance(long frame, in WorldView world, LanePool pool)
+        public void Advance(long frame, in WorldView world, LanePool pool) => Advance(frame, world, pool, NextRecord());
+
+        internal void Advance(long frame, in WorldView world, LanePool pool, EpochRecord* record)
         {
             var next = current + 1u;
-            var record = RecordOf(next);
             if (record->Epoch != 0u)
             {
                 for (var at = 0; at < record->Count; at++)
@@ -215,7 +211,7 @@ namespace Sv
             }
 
             current = next;
-            Open(next, frame);
+            Open(record, next, frame);
         }
 
         public void Rewind(uint epoch, in WorldView world, LanePool pool)
@@ -255,9 +251,10 @@ namespace Sv
 
         EpochRecord* RecordOf(uint epoch) => ring + (int)(epoch % (uint)length);
 
-        void Open(uint epoch, long frame)
+        void Open(uint epoch, long frame) => Open(RecordOf(epoch), epoch, frame);
+
+        static void Open(EpochRecord* record, uint epoch, long frame)
         {
-            var record = RecordOf(epoch);
             record->Epoch = epoch;
             record->Begin = frame;
             record->Count = 0;
