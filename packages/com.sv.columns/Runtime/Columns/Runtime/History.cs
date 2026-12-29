@@ -392,11 +392,19 @@ namespace Sv.Columns
                     Set(action.Slot, action.Lane, action.Value);
                     return action.Done(action.Slot, true);
                 case ColumnActionKind.Send:
-                    writers[0].Send(action.Slot, action.Channel, action.Amount, action.Hits);
-                    return action.Done(action.Slot, true);
                 case ColumnActionKind.SendFrom:
-                    writers[0].SendFrom(action.Source, action.Slot, action.Channel, action.Amount, action.Hits);
-                    return action.Done(action.Slot, true);
+                    var writer = writers[0];
+                    var before = writer.Count;
+                    if (action.Kind == ColumnActionKind.Send)
+                    {
+                        writer.Send(action.Slot, action.Channel, action.Amount, action.Hits);
+                    }
+                    else
+                    {
+                        writer.SendFrom(action.Source, action.Slot, action.Channel, action.Amount, action.Hits);
+                    }
+
+                    return action.Done(action.Slot, writer.Count != before);
                 default:
                     return action.Done(action.Slot, false);
             }
