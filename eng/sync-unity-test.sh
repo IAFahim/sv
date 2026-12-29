@@ -17,8 +17,8 @@ for package in engine columns; do
   dest="$stage/com.sv.$package"
   cp -R "$source" "$dest"
   sync="$root/eng/$package-sync.sh"
-  area=Runtime/Core
-  if [ "$package" = columns ]; then area=Runtime/Columns; fi
+  area=Sv.Engine.Core
+  if [ "$package" = columns ]; then area=Sv.Columns; fi
   touch "$dest/$area/Sv.gen.csproj" "$dest/$area/Sv.Analyzers.gen.props" "$dest/$area/.editor-sidecar"
   bash "$sync" check "$dest"
   : > "$dest/SHA256SUMS"

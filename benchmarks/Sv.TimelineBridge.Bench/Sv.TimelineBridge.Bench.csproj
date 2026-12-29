@@ -14,6 +14,6 @@
     <ProjectReference Include="$(TlRoot)/src/Tl.Core/Tl.Core.csproj" />
     <ProjectReference Include="$(TlRoot)/tools/Tl.Gen.Tlb/Tl.Gen.Tlb.csproj" />
     <Compile Include="$(BridgeSource)" Link="Glue.g.cs" />
-    <None Include="../../packages/com.sv.columns.entities/Tests/Glue/Pack~/arena-tl.json" Link="arena-tl.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../packages/com.sv.columns.entities/Sv.Columns.Entities.TestGlue/Pack~/arena-tl.json" Link="arena-tl.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

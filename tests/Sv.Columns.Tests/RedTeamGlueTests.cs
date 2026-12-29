@@ -25,7 +25,7 @@ public sealed class RedTeamGlueTests
         }
     }
 
-    static ColumnPack TestPack() => PackJson.Read(File.ReadAllText(Path.Combine(Root, EntitiesPackage, "Tests/Glue/Pack~/arena-tl.json")));
+    static ColumnPack TestPack() => PackJson.Read(File.ReadAllText(Path.Combine(Root, EntitiesPackage, "Sv.Columns.Entities.TestGlue/Pack~/arena-tl.json")));
 
     [Theory]
     [InlineData("", "\"\"")]

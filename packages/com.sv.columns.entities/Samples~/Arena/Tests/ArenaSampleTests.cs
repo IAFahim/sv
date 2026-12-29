@@ -13,7 +13,7 @@ namespace Sv.Columns.Entities.Samples.Arena.Tests
         [Test]
         public void BurstAttacksAndReadsMatchTheClassicWorld()
         {
-            var json = File.ReadAllText(Path.GetFullPath("Packages/com.sv.columns/Tests/Packs~/arena.json"));
+            var json = File.ReadAllText(Path.GetFullPath("Packages/com.sv.columns/Packs~/arena.json"));
             var blob = ColumnsPacks.Create(json);
             using var pack = PackJson.Read(json).Compile();
             using var mirror = new ColumnWorld(pack, 256);
@@ -97,7 +97,7 @@ namespace Sv.Columns.Entities.Samples.Arena.Tests
         [Test]
         public void TheHealthReadCopiesTheDeadEventLikeTheClassicWorld()
         {
-            var json = File.ReadAllText(Path.GetFullPath("Packages/com.sv.columns/Tests/Packs~/arena.json"));
+            var json = File.ReadAllText(Path.GetFullPath("Packages/com.sv.columns/Packs~/arena.json"));
             var blob = ColumnsPacks.Create(json);
             using var pack = PackJson.Read(json).Compile();
             using var mirror = new ColumnWorld(pack, 256);

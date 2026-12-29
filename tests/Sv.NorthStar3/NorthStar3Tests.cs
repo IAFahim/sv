@@ -292,7 +292,7 @@ namespace Sv.NorthStar3
 
         static void Check(string name, string journal)
         {
-            var file = Path.Combine(FindRoot(), "packages", "com.sv.unity.v4", "Tests", "Editor", "Twin", "northstar3", name + ".twin.txt");
+            var file = Path.Combine(FindRoot(), "packages", "com.sv.unity.v4", "Sv.Unity.V4.Tests", "Twin", "northstar3", name + ".twin.txt");
             if (Environment.GetEnvironmentVariable("SV_UPDATE_TWIN") == "1")
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);

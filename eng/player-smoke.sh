@@ -25,11 +25,11 @@ fi
 
 for pack in Reference Lego NorthStar3; do
   mkdir -p "$P/Assets/Smoke/Packs/$pack"
-  cp "$root/packages/com.sv.unity.v4/Tests/Packs/$pack"/*.g.cs "$P/Assets/Smoke/Packs/$pack/"
+  cp "$root/packages/com.sv.unity.v4/Sv.Unity.V4.TestPacks/$pack"/*.g.cs "$P/Assets/Smoke/Packs/$pack/"
 done
-(cd "$root/packages/com.sv.unity.v4/Tests/Editor/Twin" && find . -name "*.twin.txt" -exec cp --parents {} "$P/Assets/StreamingAssets/twin/" \;)
-cp "$root/packages/com.sv.unity.v4/Runtime/csc.rsp" "$P/Assets/Smoke/Packs/csc.rsp"
-cp "$root/packages/com.sv.unity.v4/Runtime/csc.rsp" "$P/Assets/Smoke/Runtime/csc.rsp"
+(cd "$root/packages/com.sv.unity.v4/Sv.Unity.V4.Tests/Twin" && find . -name "*.twin.txt" -exec cp --parents {} "$P/Assets/StreamingAssets/twin/" \;)
+cp "$root/packages/com.sv.unity.v4/Sv.Unity.V4/csc.rsp" "$P/Assets/Smoke/Packs/csc.rsp"
+cp "$root/packages/com.sv.unity.v4/Sv.Unity.V4/csc.rsp" "$P/Assets/Smoke/Runtime/csc.rsp"
 cp "$root/eng/player-smoke/SmokeRunner.cs" "$P/Assets/Smoke/Runtime/"
 cp "$root/eng/player-smoke/SmokeBuild.cs" "$P/Assets/Editor/"
 

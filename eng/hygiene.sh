@@ -38,7 +38,7 @@ scan "no fused multiply-add (AGENTS.md zero-FMA)" \
 scan "no ~ on a System.Runtime.Intrinsics vector (issues 0534, 0535: Burst turns it into all bits set)" \
   '~\s*\(?\s*Vector(64|128|256|512)?\s*[.<]'
 
-vendored="packages/com.sv.unity.v4/Tests/Tl/Generator/Tl.Gen.Plain.dll"
+vendored="packages/com.sv.unity.v4/Sv.Unity.V4.TlGenerator/Tl.Gen.Plain.dll"
 binaries=$(git ls-files -- ':(icase)*.dll' ':(icase)*.so' ':(icase)*.dylib' \
   ':(icase)*.exe' ':(icase)*.nupkg' ':(icase)*.pdb' ':(icase)*.a' ":(exclude,literal)$vendored")
 report "no prebuilt binaries besides $vendored (eng/tl-plain-sync.sh)" "$binaries"

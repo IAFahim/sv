@@ -18,30 +18,30 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
 engine_sources() {
-  (cd "$root/src/Sv.Core" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Runtime/Core/#')
-  (cd "$root/src/Sv.Host" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' -not -name 'HostPack.Plan.cs' -not -name 'ColumnRunner.cs' -not -name 'HostParams.cs' -not -name 'HostParamRows.cs' | sed 's#^\./##' | sort | sed 's#^#Runtime/Host/#')
-  (cd "$root/src/Sv.Rules" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Editor/Rules/#')
+  (cd "$root/src/Sv.Core" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Sv.Engine.Core/#')
+  (cd "$root/src/Sv.Host" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' -not -name 'HostPack.Plan.cs' -not -name 'ColumnRunner.cs' -not -name 'HostParams.cs' -not -name 'HostParamRows.cs' | sed 's#^\./##' | sort | sed 's#^#Sv.Engine.Host/#')
+  (cd "$root/src/Sv.Rules" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Sv.Engine.Rules/#')
 }
 
 engine_origin() {
   case "$1" in
-    Runtime/Core/*) echo "$root/src/Sv.Core/${1#Runtime/Core/}" ;;
-    Runtime/Host/*) echo "$root/src/Sv.Host/${1#Runtime/Host/}" ;;
-    Editor/Rules/*) echo "$root/src/Sv.Rules/${1#Editor/Rules/}" ;;
+    Sv.Engine.Core/*) echo "$root/src/Sv.Core/${1#Sv.Engine.Core/}" ;;
+    Sv.Engine.Host/*) echo "$root/src/Sv.Host/${1#Sv.Engine.Host/}" ;;
+    Sv.Engine.Rules/*) echo "$root/src/Sv.Rules/${1#Sv.Engine.Rules/}" ;;
   esac
 }
 
 columns_sources() {
-  (cd "$root/src/Sv.Columns" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Runtime/Columns/#')
-  echo "Tests/Editor/Canon/Canon.cs"
-  echo "Tests/Packs~/arena.json"
+  (cd "$root/src/Sv.Columns" && find . -name '*.cs' -not -path './bin/*' -not -path './obj/*' | sed 's#^\./##' | sort | sed 's#^#Sv.Columns/#')
+  echo "Sv.Columns.Unity.Tests/Canon/Canon.cs"
+  echo "Packs~/arena.json"
 }
 
 columns_origin() {
   case "$1" in
-    Runtime/Columns/*) echo "$root/src/Sv.Columns/${1#Runtime/Columns/}" ;;
-    Tests/Editor/Canon/*) echo "$root/tests/Sv.Columns.Tests/Canon/${1#Tests/Editor/Canon/}" ;;
-    Tests/Packs~/*) echo "$root/packs/columns/${1#Tests/Packs~/}" ;;
+    Sv.Columns/*) echo "$root/src/Sv.Columns/${1#Sv.Columns/}" ;;
+    Sv.Columns.Unity.Tests/Canon/*) echo "$root/tests/Sv.Columns.Tests/Canon/${1#Sv.Columns.Unity.Tests/Canon/}" ;;
+    Packs~/*) echo "$root/packs/columns/${1#Packs~/}" ;;
   esac
 }
 
@@ -67,10 +67,10 @@ JSON
 
 
 engine_settings() {
-  asmdef Sv.Engine.Core "" "" true > "$expected/Runtime/Core/Sv.Engine.Core.asmdef"
-  asmdef Sv.Engine.Host '"Sv.Engine.Core"' "" true > "$expected/Runtime/Host/Sv.Engine.Host.asmdef"
-  asmdef Sv.Engine.Rules '"Sv.Engine.Core"' '"Editor"' false > "$expected/Editor/Rules/Sv.Engine.Rules.asmdef"
-  for area in Runtime/Core Runtime/Host Editor/Rules; do
+  asmdef Sv.Engine.Core "" "" true > "$expected/Sv.Engine.Core/Sv.Engine.Core.asmdef"
+  asmdef Sv.Engine.Host '"Sv.Engine.Core"' "" true > "$expected/Sv.Engine.Host/Sv.Engine.Host.asmdef"
+  asmdef Sv.Engine.Rules '"Sv.Engine.Core"' '"Editor"' false > "$expected/Sv.Engine.Rules/Sv.Engine.Rules.asmdef"
+  for area in Sv.Engine.Core Sv.Engine.Host Sv.Engine.Rules; do
     printf '%s\n' '-nullable:enable' '-nowarn:UAL0010,UAL0013' > "$expected/$area/csc.rsp"
   done
   cat > "$expected/package.json" <<'JSON'
@@ -85,8 +85,8 @@ JSON
 }
 
 columns_settings() {
-  asmdef Sv.Columns "" "" true Sv.Columns > "$expected/Runtime/Columns/Sv.Columns.asmdef"
-  printf '%s\n' '-nullable:enable' '-nowarn:UAL0010,UAL0013' > "$expected/Runtime/Columns/csc.rsp"
+  asmdef Sv.Columns "" "" true Sv.Columns > "$expected/Sv.Columns/Sv.Columns.asmdef"
+  printf '%s\n' '-nullable:enable' '-nowarn:UAL0010,UAL0013' > "$expected/Sv.Columns/csc.rsp"
 }
 
 check_metadata() {
@@ -139,7 +139,7 @@ mirror() {
   done < "$stage/files"
   for area in "$@"; do
     [ -d "$dest/$area" ] || continue
-    find "$dest/$area" -type f \( -name '*.cs' -o -name '*.asmdef' -o -name '*.asmref' -o -name '*.rsp' -o -path '*/Tests/Packs~/*' \) > "$stage/present"
+    find "$dest/$area" -type f \( -name '*.cs' -o -name '*.asmdef' -o -name '*.asmref' -o -name '*.rsp' -o -path '*/Packs~/*' \) > "$stage/present"
     while IFS= read -r file; do
       [ -f "$expected/${file#"$dest/"}" ] && continue
       if [ "$mode" = check ]; then
@@ -172,10 +172,10 @@ sync_sample() {
 
 failed=0
 if [ "$target" = both ] || [ "$target" = engine ]; then
-  mirror engine "${3:-$root/packages/com.sv.engine}" Runtime Editor
+  mirror engine "${3:-$root/packages/com.sv.engine}" Sv.Engine.Core Sv.Engine.Host Sv.Engine.Rules
 fi
 if [ "$target" = both ] || [ "$target" = columns ]; then
-  mirror columns "${3:-$root/packages/com.sv.columns}" Runtime/Columns Tests/Editor/Canon Tests/Packs~
+  mirror columns "${3:-$root/packages/com.sv.columns}" Sv.Columns Sv.Columns.Unity.Tests/Canon Packs~
 fi
 if [ "$target" = both ]; then
   if [ "$mode" = check ]; then
