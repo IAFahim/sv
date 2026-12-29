@@ -13,7 +13,7 @@ fi
 
 git init --quiet
 source="Motion test.cs"
-vendored="packages/com.sv.unity.v4/Tests/Tl/Generator/Tl.Gen.Plain.dll"
+vendored="packages/com.sv.unity.v4/Sv.Unity.V4.TlGenerator/Tl.Gen.Plain.dll"
 mkdir -p "$(dirname "$vendored")"
 touch "$vendored" "$source"
 git add "$vendored" "$source"

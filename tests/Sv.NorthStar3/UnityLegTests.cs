@@ -22,9 +22,9 @@ namespace Sv.NorthStar3
             }
         }
 
-        static string UnityGlueFolder => Path.Combine(Root, "packages", "com.sv.unity.v4", "Tests", "Tl", "Glue");
+        static string UnityGlueFolder => Path.Combine(Root, "packages", "com.sv.unity.v4", "Sv.NorthStar3");
 
-        static string UnityEntitiesGlueFolder => Path.Combine(Root, "packages", "com.sv.unity.v4", "Tests", "TlEntities", "Glue");
+        static string UnityEntitiesGlueFolder => Path.Combine(Root, "packages", "com.sv.unity.v4", "Sv.NorthStar3.Entities");
 
         static bool Rewrite => Environment.GetEnvironmentVariable("SV_UPDATE_TWIN") == "1";
 

@@ -4,7 +4,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 source "$root/eng/tl-package.sh"
 checkout="${TL_UNITY_ROOT:-${TL_ROOT:-$root/../tl}}"
 relative=Tests/Plain/Generator/Tl.Gen.Plain.dll
-dll="$root/packages/com.sv.unity.v4/Tests/Tl/Generator/Tl.Gen.Plain.dll"
+dll="$root/packages/com.sv.unity.v4/Sv.Unity.V4.TlGenerator/Tl.Gen.Plain.dll"
 stamp="$root/eng/tl-plain.stamp"
 
 binary_sha256() {
