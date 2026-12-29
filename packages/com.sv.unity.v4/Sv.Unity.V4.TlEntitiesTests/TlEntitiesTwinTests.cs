@@ -8,6 +8,7 @@ using Sv.Kernels.NorthStar3;
 using Sv.Kernels.NorthStar3.Glue;
 using Sv.Unity.Timelines;
 using Tl.Generated;
+using Tl.Testing;
 using Tl.Unity;
 using Unity.Burst;
 using Unity.Collections;
@@ -19,6 +20,30 @@ using EcsWorld = Unity.Entities.World;
 
 namespace Sv.Unity.TlEntitiesTests
 {
+    static class NorthStarOutboxGoesBack
+    {
+        static void SeedOutboxes(Stage stage)
+        {
+            stage.Entities.AddComponentData(stage.Player, new BleedingOut { Value = 17 });
+            stage.Entities.AddComponentData(stage.Player, new PoisonOut { Value = 29 });
+            stage.Keep(buffer => buffer.Keep<BleedingOut>().Keep<PoisonOut>());
+        }
+
+        [GoesBack(typeof(BleedingClip), typeof(BleedingOut))]
+        static void Bleeding(Stage stage)
+        {
+            SeedOutboxes(stage);
+            stage.Play(new BleedingClip { Amount = 3 });
+        }
+
+        [GoesBack(typeof(PoisonClip), typeof(PoisonOut))]
+        static void Poison(Stage stage)
+        {
+            SeedOutboxes(stage);
+            stage.Play(new PoisonClip { Amount = 5 });
+        }
+    }
+
     public sealed class JournalFrame
     {
         public readonly List<int[]> Spawns = new List<int[]>();

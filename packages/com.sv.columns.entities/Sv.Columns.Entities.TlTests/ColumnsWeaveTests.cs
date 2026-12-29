@@ -8,6 +8,7 @@ using NUnit.Framework;
 using Sv.Columns.Entities.Timelines;
 using Sv.Columns.Entities.TlTests.Glue;
 using Tl.Generated;
+using Tl.Testing;
 using Tl.Unity;
 using Tl.Unity.Editor;
 using Unity.Burst;
@@ -20,6 +21,38 @@ using Object = UnityEngine.Object;
 
 namespace Sv.Columns.Entities.TlTests
 {
+    static class ColumnsOutboxGoesBack
+    {
+        static void SeedOutboxes(Stage stage)
+        {
+            stage.Entities.AddComponentData(stage.Player, new FireOut { Value = 17 });
+            stage.Entities.AddComponentData(stage.Player, new HealingOut { Value = 29 });
+            stage.Keep(buffer => buffer.Keep<FireOut>().Keep<HealingOut>());
+        }
+
+        [GoesBack(typeof(FireClip), typeof(FireOut))]
+        static void Fire(Stage stage)
+        {
+            SeedOutboxes(stage);
+            stage.Play(new FireClip { Amount = 3 });
+        }
+
+        [GoesBack(typeof(HealingClip), typeof(HealingOut))]
+        static void Healing(Stage stage)
+        {
+            SeedOutboxes(stage);
+            stage.Play(new HealingClip { Amount = 5 });
+        }
+
+        [GoesBack(typeof(PoisonCardClip), typeof(PoisonCard), Mode = GoesBackMode.Recorded)]
+        static void Poison(Stage stage)
+        {
+            stage.Entities.AddComponentData(stage.Player, new PoisonCard { Value = 2 });
+            stage.Keep(buffer => buffer.Keep<PoisonCard>());
+            stage.Play(new PoisonCardClip { Level = 3 });
+        }
+    }
+
     public sealed class ColumnsWeaveTests
     {
         const float FixedStep = 1f / 60f;
