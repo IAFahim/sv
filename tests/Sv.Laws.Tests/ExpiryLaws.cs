@@ -318,6 +318,166 @@ public sealed unsafe class ExpiryLaws
         }
     }
 
+    [Theory]
+    [InlineData(StoragePolicy.Shared, false)]
+    [InlineData(StoragePolicy.Shared, true)]
+    [InlineData(StoragePolicy.Dense, false)]
+    [InlineData(StoragePolicy.Dense, true)]
+    public void RewindingAnImportRetiresOnlyItsDiscardedLifetime(StoragePolicy policy, bool early)
+    {
+        using var world = IdentityWorld(policy);
+        using var source = IdentityWorld(policy);
+        var slot = world.Acquire(0);
+        var neighbor = world.Acquire(1);
+        Assert.NotEqual(Slot.Chunk(slot), Slot.Chunk(neighbor));
+        Assert.Equal(slot, source.Acquire(0));
+        Assert.True(world.Write(slot, 0, 13));
+        Assert.True(source.Write(slot, 0, 947));
+        world.EndFrame();
+        var before = world.Epoch;
+        var digest = world.Digest();
+        using var initial = early ? world.TrackSlots() : null;
+        var original = initial?.LifetimeOf(slot) ?? 0;
+
+        LoadIdentityImage(world, source, slot);
+        Assert.Equal(947, world.Read(slot, 0));
+        using var slots = world.TrackSlots();
+        var imported = slots.LifetimeOf(slot);
+        var outside = slots.LifetimeOf(neighbor);
+        Assert.NotEqual(0ul, imported);
+        if (early)
+            Assert.NotEqual(original, imported);
+
+        world.EndFrame();
+        Assert.True(world.Rewind(world.Epoch));
+        Assert.Equal(imported, slots.LifetimeOf(slot));
+        Assert.True(world.Rewind(before));
+        Assert.Equal(13, world.Read(slot, 0));
+        Assert.Equal(digest, world.Digest());
+        Assert.Equal(outside, slots.LifetimeOf(neighbor));
+        var restored = slots.LifetimeOf(slot);
+        Assert.NotEqual(0ul, restored);
+        Assert.NotEqual(imported, restored);
+        Assert.True(world.Rewind(before));
+        Assert.Equal(restored, slots.LifetimeOf(slot));
+    }
+
+    [Theory]
+    [InlineData(StoragePolicy.Shared)]
+    [InlineData(StoragePolicy.Dense)]
+    public void ImportIdentityEpochsRespectRewindBranchesAndExpiredRingEntries(StoragePolicy policy)
+    {
+        using var world = IdentityWorld(policy);
+        using var source = IdentityWorld(policy);
+        var a = world.Acquire(0);
+        var b = world.Acquire(1);
+        Assert.Equal(a, source.Acquire(0));
+        Assert.Equal(b, source.Acquire(1));
+        Assert.True(world.Write(a, 0, 101));
+        Assert.True(world.Write(b, 0, 202));
+        Assert.True(source.Write(a, 0, 301));
+        Assert.True(source.Write(b, 0, 402));
+        world.EndFrame();
+
+        using var slots = world.TrackSlots();
+        var first = world.Epoch;
+        var originalA = slots.LifetimeOf(a);
+        var originalB = slots.LifetimeOf(b);
+        LoadIdentityImage(world, source, a);
+        var a1 = slots.LifetimeOf(a);
+        Assert.NotEqual(originalA, a1);
+        Assert.Equal(originalB, slots.LifetimeOf(b));
+        LoadIdentityImage(world, source, a);
+        var a2 = slots.LifetimeOf(a);
+        Assert.NotEqual(a1, a2);
+
+        world.EndFrame();
+        var second = world.Epoch;
+        LoadIdentityImage(world, source, b);
+        var b2 = slots.LifetimeOf(b);
+        Assert.True(world.Rewind(second));
+        Assert.Equal(301, world.Read(a, 0));
+        Assert.Equal(202, world.Read(b, 0));
+        Assert.Equal(a2, slots.LifetimeOf(a));
+        Assert.NotEqual(b2, slots.LifetimeOf(b));
+        var b3 = slots.LifetimeOf(b);
+        Assert.True(world.Rewind(first));
+        Assert.Equal(101, world.Read(a, 0));
+        Assert.NotEqual(a2, slots.LifetimeOf(a));
+        Assert.Equal(b3, slots.LifetimeOf(b));
+
+        LoadIdentityImage(world, source, a);
+        var a4 = slots.LifetimeOf(a);
+        Assert.True(world.Rewind(first));
+        Assert.NotEqual(a4, slots.LifetimeOf(a));
+        var unchanged = slots.LifetimeOf(a);
+        byte bad = 0;
+        Assert.NotEqual(ChunkImageFault.None, world.LoadChunk(Slot.Chunk(a), &bad, 1));
+        Assert.True(world.Rewind(first));
+        Assert.Equal(unchanged, slots.LifetimeOf(a));
+
+        LoadIdentityImage(world, source, a);
+        var expired = slots.LifetimeOf(a);
+        for (var step = 0; step < 6; step++)
+            world.EndFrame();
+        Assert.False(world.Rewind(first));
+        Assert.Equal(expired, slots.LifetimeOf(a));
+        var latest = world.Epoch;
+        Assert.True(world.Rewind(latest));
+        Assert.Equal(expired, slots.LifetimeOf(a));
+
+        LoadIdentityImage(world, source, b);
+        var b4 = slots.LifetimeOf(b);
+        Assert.True(world.Rewind(latest));
+        Assert.NotEqual(b4, slots.LifetimeOf(b));
+        Assert.Equal(expired, slots.LifetimeOf(a));
+    }
+
+    [Theory]
+    [InlineData(StoragePolicy.Shared)]
+    [InlineData(StoragePolicy.Dense)]
+    public void ImportIdentitySurvivesAnObserverTurnoverUntilRewind(StoragePolicy policy)
+    {
+        using var world = IdentityWorld(policy);
+        using var source = IdentityWorld(policy);
+        var slot = world.Acquire(0);
+        Assert.Equal(slot, source.Acquire(0));
+        world.EndFrame();
+        using (world.TrackSlots())
+            LoadIdentityImage(world, source, slot);
+
+        using var slots = world.TrackSlots();
+        var imported = slots.LifetimeOf(slot);
+        Assert.True(world.Rewind(world.Epoch));
+        Assert.NotEqual(imported, slots.LifetimeOf(slot));
+        world.EndFrame();
+        var epoch = world.Epoch;
+        var surviving = slots.LifetimeOf(slot);
+        Assert.True(world.Release(slot));
+        Assert.True(world.Rewind(epoch));
+        Assert.Equal(surviving, slots.LifetimeOf(slot));
+    }
+
+    static World IdentityWorld(StoragePolicy policy)
+    {
+        var world = World.Create(new[] { LaneClass.Intrinsic }, 0, 128, policy, 4, 1);
+        Assert.Equal(0, world.AddTemplate(new uint[] { 0 }));
+        Assert.Equal(1, world.AddTemplate(new uint[] { 0 }));
+        return world;
+    }
+
+    static void LoadIdentityImage(World world, World source, int slot)
+    {
+        var bytes = new byte[ChunkImage.MaxBytes(world.Layout)];
+        fixed (byte* ptr = bytes)
+        {
+            var chunk = Slot.Chunk(slot);
+            var length = source.SaveChunk(chunk, ptr, bytes.Length);
+            Assert.True(length > 0);
+            Assert.Equal(ChunkImageFault.None, world.LoadChunk(chunk, ptr, length));
+        }
+    }
+
     static int FirstSlot(World world)
     {
         var unassigned = -1;
