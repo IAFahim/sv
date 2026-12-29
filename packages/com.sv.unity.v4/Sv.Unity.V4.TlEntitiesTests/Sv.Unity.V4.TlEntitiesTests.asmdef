@@ -6,6 +6,7 @@
         "UnityEditor.TestRunner",
         "Tl.Core",
         "Tl.Unity",
+        "Tl.Unity.Testing",
         "Tl.Unity.Tracks",
         "Tl.Unity.Tracks.Editor",
         "Unity.Timeline",

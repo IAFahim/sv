@@ -133,6 +133,20 @@ namespace Sv.Columns.Entities.TlTests
         }
     }
 
+    [DisableAutoCreation]
+    [UpdateInGroup(typeof(ColumnsSendGroup), OrderFirst = true)]
+    public partial class PoisonMailboxProbe : SystemBase
+    {
+        public Entity Unit;
+        public int Level;
+
+        protected override void OnUpdate()
+        {
+            EntityManager.CompleteAllTrackedJobs();
+            Level = EntityManager.GetComponentData<PoisonCard>(Unit).Value;
+        }
+    }
+
     public sealed class ColumnsTlSceneTests
     {
         const float FixedStep = 1f / 60f;
@@ -339,6 +353,261 @@ namespace Sv.Columns.Entities.TlTests
             {
                 world.EntityManager.CompleteAllTrackedJobs();
                 world.Dispose();
+            }
+        }
+
+        [TestCase(5, 3, true)]
+        [TestCase(7, 3, false)]
+        [TestCase(6, 2, true)]
+        public void The_poison_mailbox_and_native_columns_replay_from_completed_ticks(int checkpoint, int level, bool strongerFirst)
+        {
+            var straight = PoisonHistory(level, strongerFirst);
+            PoisonHistory(level, strongerFirst, straight, checkpoint);
+        }
+
+        sealed class PoisonFrame
+        {
+            public (int Frame, long Tick, ulong Digest, int Held, int Mailbox, int PoisonCursor, long Dropped) State;
+            public int[] Owner = null!;
+            public int[] Neighbor = null!;
+            public TimelineRequest[] Requests = null!;
+            public Playback[] Playbacks = null!;
+            public ColumnAction[] Actions = null!;
+            public ulong[] Records = null!;
+            public int BeforeConsume;
+        }
+
+        GameObject[] PoisonObjects(string json, int level, bool strongerFirst)
+        {
+            var roots = Objects(json);
+            var authoring = roots[0].GetComponent<ColumnsWorldAuthoring>();
+            authoring.History = 32;
+            var poison = (TimelineAsset)roots[1].GetComponent<TlAlsoPlays>().Timelines[0];
+            var original = (TlTrack)poison.GetRootTrack(0);
+            foreach (var clip in original.GetClips())
+            {
+                ((Sv_Columns_Entities_TlTests_Glue_PoisonCardClip_TlData)((TlClip)clip.asset).Data).Level = strongerFirst ? level : 2;
+            }
+            if (level > 2)
+            {
+                var track = poison.CreateTrack<TlTrack>(null, "second poison");
+                track.Template = new Sv_Columns_Entities_TlTests_Glue_PoisonCardClip_TlData();
+                var clip = track.CreateClip<TlClip>();
+                clip.start = 0.0;
+                clip.duration = SceneScript.ClipTicks / TicksPerSecond;
+                ((Sv_Columns_Entities_TlTests_Glue_PoisonCardClip_TlData)((TlClip)clip.asset).Data).Level = strongerFirst ? 2 : level;
+            }
+
+            var neighbor = new GameObject("uninvolved columns entity");
+            made.Add(neighbor);
+            var entity = neighbor.AddComponent<ColumnsEntityAuthoring>();
+            entity.World = authoring;
+            entity.Template = "dummy";
+            return new[] { roots[0], roots[1], neighbor };
+        }
+
+        PoisonFrame[] PoisonHistory(int level, bool strongerFirst, PoisonFrame[]? straight = null, int checkpoint = 0)
+        {
+            var json = Pack();
+            using var pack = PackJson.Read(json).Compile();
+            using var baked = new Baked(PoisonObjects(json, level, strongerFirst));
+            using var world = SceneWorld();
+            var manager = world.EntityManager;
+            manager.MoveEntitiesFrom(baked.World.EntityManager);
+            var config = Single<ColumnsWorldConfig>(manager);
+            var unit = Single<TlTimelineSet>(manager);
+            world.GetExistingSystemManaged<InitializationSystemGroup>().Update();
+            Assert.IsFalse(manager.IsComponentEnabled<TlUnregistered>(unit));
+            var burn = Find(manager, unit, "burn");
+            var mend = Find(manager, unit, "mend");
+            var poison = Find(manager, unit, "poison");
+            Assert.NotZero(burn);
+            Assert.NotZero(mend);
+            Assert.NotZero(poison);
+            TimelineRules.AddTo(ColumnsTimelines.Rules(manager, config), pack, name => Find(manager, unit, name));
+            world.GetExistingSystemManaged<SceneStartSystem>().Enabled = false;
+            world.GetExistingSystemManaged<SceneMirrorSystem>().Enabled = false;
+            var step = world.GetExistingSystemManaged<FixedStepSimulationSystemGroup>();
+            step.RateManager = null;
+            var probe = world.CreateSystemManaged<PoisonMailboxProbe>();
+            probe.Unit = unit;
+            var sends = world.GetExistingSystemManaged<ColumnsSendGroup>();
+            sends.AddSystemToUpdateList(probe);
+            sends.SortSystems();
+            Step(0);
+            var host = ColumnsStepSystem.HostOf(manager, Single<ColumnsHostHandle>(manager));
+            host.Complete();
+            var owner = manager.GetComponentData<ColumnsSlot>(unit).Value;
+            int neighbor;
+            using (var slots = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsSlot>()))
+            using (var rows = slots.ToComponentDataArray<ColumnsSlot>(Unity.Collections.Allocator.Temp))
+            {
+                Assert.AreEqual(2, rows.Length);
+                neighbor = rows[0].Value == owner ? rows[1].Value : rows[0].Value;
+            }
+            Assert.AreNotEqual(owner, neighbor);
+            using var dense = manager.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<TimelineDense>() },
+                Options = EntityQueryOptions.IncludeSystems,
+            });
+            var rewind = TlRewindBuffer.Create(manager, 32).Keep<PoisonCard>().Keep<ColumnsTimelineHeld>();
+            try
+            {
+                rewind.Record(manager);
+                var firstFrame = host.World.Frame;
+                var firstTick = rewind.Now;
+                var history = new PoisonFrame[SceneScript.Ticks];
+                history[0] = Read(false);
+                if (straight != null) Compare(straight[0], history[0], false);
+                for (var tick = 1; tick < history.Length; tick++)
+                {
+                    Tick(tick, firstFrame, firstTick);
+                    history[tick] = Read(true);
+                    CheckCard(history[tick], tick);
+                    if (straight != null) Compare(straight[tick], history[tick], true);
+                }
+
+                var requests = history[5].Requests;
+                Assert.IsTrue(Array.Exists(requests, request =>
+                    request.Op == global::Tl.RequestOp.Start && request.Timeline == poison));
+                Assert.AreNotEqual(0, history[5].State.Held);
+                var recovery = history[level == 3 ? 14 : 13];
+                Assert.IsTrue(Array.Exists(recovery.Requests, request =>
+                    request.Op == global::Tl.RequestOp.Stop && request.Timeline == poison));
+                Assert.AreEqual(0, recovery.State.Held);
+                if (BurstCompiler.IsEnabled)
+                {
+                    var cards = world.Unmanaged.GetUnsafeSystemRef<ColumnsCardSystem<PoisonCard>>(
+                        world.GetExistingSystem<ColumnsCardSystem<PoisonCard>>());
+                    Assert.AreEqual(1, cards.Probe);
+                    Assert.AreEqual(1L, cards.Set);
+                }
+                if (straight != null)
+                {
+                    Assert.AreNotEqual(history[checkpoint].State.Digest, host.World.Digest());
+                    rewind.Rewind(manager, firstTick + checkpoint);
+                    host.Rewind(firstFrame + checkpoint);
+                    Compare(straight[checkpoint], Read(false), false);
+                    Assert.AreEqual(0, host.PendingSets);
+                    for (var tick = checkpoint + 1; tick < history.Length; tick++)
+                    {
+                        Tick(tick, firstFrame, firstTick);
+                        var replayed = Read(true);
+                        CheckCard(replayed, tick);
+                        Compare(straight[tick], replayed, true);
+                    }
+                }
+
+                return history;
+            }
+            finally
+            {
+                rewind.Dispose(manager);
+            }
+
+            void Step(int tick)
+            {
+                if (tick == SceneScript.BurnTick || tick == SceneScript.MendTick)
+                {
+                    global::Tl.TlRequests.Start(manager.GetBuffer<TimelineRequest>(unit),
+                        tick == SceneScript.BurnTick ? burn : mend);
+                }
+                world.SetTime(new TimeData(tick / TicksPerSecond, FixedStep));
+                step.Update();
+                manager.CompleteAllTrackedJobs();
+            }
+
+            void Tick(int tick, int firstFrame, long firstTick)
+            {
+                Step(tick);
+                host.Complete();
+                rewind.Record(manager);
+                Assert.AreEqual(firstFrame + tick, host.World.Frame);
+                Assert.AreEqual(firstTick + tick, rewind.Now);
+                Assert.AreEqual(rewind.Now, rewind.Latest);
+            }
+
+            PoisonFrame Read(bool withInputs)
+            {
+                var live = host.World;
+                var view = live.View;
+                Assert.IsTrue(view.IsAlive(owner));
+                Assert.IsTrue(view.IsAlive(neighbor));
+                var playbacks = manager.GetBuffer<Playback>(unit, true);
+                var frame = new PoisonFrame
+                {
+                    State = (live.Frame, rewind.Now, live.Digest(),
+                        manager.GetComponentData<ColumnsTimelineHeld>(unit).Events,
+                        manager.GetComponentData<PoisonCard>(unit).Value,
+                        dense.GetSingleton<TimelineDense>().TickOf(playbacks, poison), live.Dropped),
+                    Owner = new int[view.Lanes],
+                    Neighbor = new int[view.Lanes],
+                    Requests = Copy(manager.GetBuffer<TimelineRequest>(unit, true)),
+                    Playbacks = Copy(playbacks),
+                    BeforeConsume = probe.Level,
+                };
+                for (var lane = 0; lane < view.Lanes; lane++)
+                {
+                    frame.Owner[lane] = live.Get(owner, lane);
+                    frame.Neighbor[lane] = live.Get(neighbor, lane);
+                }
+                if (withInputs)
+                {
+                    var inputs = host.Inputs(live.Frame - 1);
+                    frame.Actions = new ColumnAction[inputs.ActionCount];
+                    frame.Records = new ulong[inputs.RecordCount];
+                    for (var i = 0; i < frame.Actions.Length; i++) frame.Actions[i] = inputs.Action(i);
+                    for (var i = 0; i < frame.Records.Length; i++) frame.Records[i] = inputs.Record(i);
+                }
+                return frame;
+            }
+
+            void CheckCard(PoisonFrame frame, int tick)
+            {
+                const int poisonTick = SceneScript.BurnTick + SceneScript.ClipTicks;
+                var timer = pack.CardLane("poison");
+                var health = pack.Lane("Health");
+                var burns = Math.Max(0, Math.Min(SceneScript.ClipTicks, tick - SceneScript.BurnTick + 1));
+                var mends = Math.Max(0, Math.Min(SceneScript.MendTicks, tick - SceneScript.MendTick + 1));
+                var poisonSteps = Math.Max(0, Math.Min(level, tick - poisonTick + 1));
+                Assert.AreEqual(tick == poisonTick ? level : 0, frame.BeforeConsume, $"mailbox before tick {tick}");
+                Assert.AreEqual(0, frame.State.Mailbox, $"mailbox after tick {tick}");
+                Assert.AreEqual(poisonSteps == 0 ? 0 : level - poisonSteps, frame.Owner[timer], $"poison timer after tick {tick}");
+                Assert.AreEqual(100 - burns * SceneScript.BurnAmount - poisonSteps * 4 + mends * SceneScript.MendAmount,
+                    frame.Owner[health], $"health after tick {tick}");
+                Assert.AreEqual(100, frame.Neighbor[health]);
+                Assert.AreEqual(0, frame.Neighbor[timer]);
+                var sets = Array.FindAll(frame.Actions, action => action.Kind == ColumnActionKind.Set && action.Lane == timer);
+                Assert.AreEqual(tick == poisonTick ? 1 : 0, sets.Length, $"consumed card at tick {tick}");
+                if (sets.Length == 1)
+                {
+                    Assert.IsTrue(sets[0].Applied);
+                    Assert.AreEqual(owner, sets[0].Slot);
+                    Assert.AreEqual(level, sets[0].Value);
+                }
+            }
+        }
+
+        static T[] Copy<T>(DynamicBuffer<T> data) where T : unmanaged, IBufferElementData
+        {
+            var result = new T[data.Length];
+            for (var i = 0; i < data.Length; i++) result[i] = data[i];
+            return result;
+        }
+
+        static void Compare(PoisonFrame expected, PoisonFrame actual, bool withInputs)
+        {
+            Assert.AreEqual(expected.State, actual.State);
+            CollectionAssert.AreEqual(expected.Owner, actual.Owner);
+            CollectionAssert.AreEqual(expected.Neighbor, actual.Neighbor);
+            CollectionAssert.AreEqual(expected.Requests, actual.Requests);
+            CollectionAssert.AreEqual(expected.Playbacks, actual.Playbacks);
+            if (withInputs)
+            {
+                Assert.AreEqual(expected.BeforeConsume, actual.BeforeConsume);
+                CollectionAssert.AreEqual(expected.Actions, actual.Actions);
+                CollectionAssert.AreEqual(expected.Records, actual.Records);
             }
         }
 

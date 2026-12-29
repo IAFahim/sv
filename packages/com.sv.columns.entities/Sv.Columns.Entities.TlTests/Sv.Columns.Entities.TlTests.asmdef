@@ -12,6 +12,7 @@
         "Sv.Columns.Entities.TlTestGlue",
         "Tl.Core",
         "Tl.Unity",
+        "Tl.Unity.Testing",
         "Tl.Unity.Tracks",
         "Tl.Unity.Tracks.Editor",
         "Unity.Burst",
