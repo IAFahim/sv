@@ -1,5 +1,5 @@
-from=unity/com.tl.unity/Tests/Plain/Generator/Tl.Gen.Plain.dll
-sources=76c9380233288fc6cae3f00f9cec7e583b20217e
-Tl.Gen.Plain.dll=9568eb86acbb195d1f9c4fd43788a4b20a7b5a16
-sha256=64a152731a9d3788d21fb3de951ebdb25e8d84e19009b38b2f2f9f8e1790f946
-tl=d9b2c52e97ac45d7d1c84f7598b8df161cc3c9c8
+from=unity/com.tl.unity/Tl.Unity.Generate.Plain/Tl.Gen.Plain.dll
+sources=7620b97c92c5ec8714f80e74714f3a079e488716
+Tl.Gen.Plain.dll=6c5e5d43347834cd7014559f3641b8a9becfe2f0
+sha256=97cc6233558ab3088bf1d4614a8435ef8455611cf78f355c065e3073e8e0dcdc
+tl=fe0d4ab39226c10af20fc7c74e05b584195abafd
