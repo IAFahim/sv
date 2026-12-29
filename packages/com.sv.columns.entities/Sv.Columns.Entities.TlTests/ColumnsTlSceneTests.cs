@@ -522,6 +522,8 @@ namespace Sv.Columns.Entities.TlTests
             {
                 Step(tick);
                 host.Complete();
+                Assert.AreEqual(0, host.PendingSets, $"lane sets pending after tick {tick}");
+                Assert.AreEqual(0L, host.RefusedSets, $"lane sets refused through tick {tick}");
                 rewind.Record(manager);
                 Assert.AreEqual(firstFrame + tick, host.World.Frame);
                 Assert.AreEqual(firstTick + tick, rewind.Now);
@@ -582,9 +584,7 @@ namespace Sv.Columns.Entities.TlTests
                 Assert.AreEqual(tick == poisonTick ? 1 : 0, sets.Length, $"consumed card at tick {tick}");
                 if (sets.Length == 1)
                 {
-                    Assert.IsTrue(sets[0].Applied);
-                    Assert.AreEqual(owner, sets[0].Slot);
-                    Assert.AreEqual(level, sets[0].Value);
+                    Assert.AreEqual(ColumnAction.Set(owner, timer, level), sets[0], $"live card input at tick {tick}");
                 }
             }
         }
