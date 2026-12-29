@@ -25,6 +25,7 @@ namespace Sv
         long frame;
         ulong[][]? generations;
         ImportedExpiries? imported;
+        uint replayThrough;
         int observers;
 
         World(ReadOnlySpan<LaneClass> classes, int channels, int entityCapacity, StoragePolicy policy, int ringEpochs, int framesPerEpoch)
@@ -492,26 +493,59 @@ namespace Sv
         void Mark()
         {
             journal.Absorb(ref main);
-            var expired = journal.Expiring(out var chunks, out var replayed);
+            var record = journal.NextRecord();
+            if (record->KillCount != 0)
+            {
+                WakeLocalExpiries(record);
+            }
+
+            if (replayThrough != 0 || imported != null)
+            {
+                WakeAdditionalExpiries(record);
+            }
+
+            journal.Advance(frame, view, pool, record);
+            view.Epoch = journal.Current;
+        }
+
+        void WakeLocalExpiries(EpochRecord* record)
+        {
+            var count = journal.RetainExpiry(record, chunkCapacity, out var chunks);
+            for (var at = 0; at < count; at++)
+            {
+                WakeCursor(chunks[at]);
+            }
+        }
+
+        void WakeAdditionalExpiries(EpochRecord* record)
+        {
             var current = journal.Current;
             var next = current + 1u;
-            for (var at = 0; at < expired; at++)
+            if (replayThrough != 0)
             {
-                var chunk = chunks[at];
-                if (!replayed || NextExpiry(chunk, current) == next)
+                if (record->KillCount == 0)
                 {
-                    WakeCursor(chunk);
+                    var count = journal.ReplayedExpiries(record, out var chunks);
+                    for (var at = 0; at < count; at++)
+                    {
+                        var chunk = chunks[at];
+                        if (NextExpiry(chunk, current) == next)
+                        {
+                            WakeCursor(chunk);
+                        }
+                    }
+                }
+
+                if (next == replayThrough)
+                {
+                    replayThrough = 0;
                 }
             }
 
-            if (expired != 0 && !replayed)
+            if (imported != null && imported.HasDue(next))
             {
-                journal.RetainExpiry(chunkCapacity);
+                imported.Advance(this, next);
             }
-
-            imported?.Advance(this, next);
-            journal.Advance(frame, view, pool);
-            view.Epoch = journal.Current;
         }
 
         void WakeCursor(int chunk)
@@ -553,6 +587,10 @@ namespace Sv
             }
 
             journal.Absorb(ref main);
+            if (epoch < journal.Current && journal.HasRetiredExpiries)
+            {
+                replayThrough = Math.Max(replayThrough, journal.Current);
+            }
             journal.Rewind(epoch, view, pool);
             view.Epoch = journal.Current;
             frame = journal.BeginOf(epoch);
@@ -628,6 +666,8 @@ namespace Sv
                 positions = new int[chunks];
             }
 
+            public bool HasDue(uint epoch) => count != 0 && heap[0].Due <= epoch;
+
             public void Set(int chunk, uint due)
             {
                 var position = positions[chunk];
@@ -650,12 +690,13 @@ namespace Sv
 
             public void Advance(World world, uint epoch)
             {
-                while (count != 0 && heap[0].Due <= epoch)
+                do
                 {
                     var chunk = heap[0].Chunk;
                     world.WakeCursor(chunk);
                     Update(chunk, 1, world.NextExpiry(chunk, epoch));
                 }
+                while (HasDue(epoch));
             }
 
             public void Rebuild(World world, uint epoch)
