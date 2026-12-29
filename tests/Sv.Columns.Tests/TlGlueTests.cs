@@ -23,7 +23,7 @@ public sealed class TlGlueTests
 
     static string Repo(string path) => Path.Combine(Root, path);
 
-    static string TestPack() => File.ReadAllText(Repo(EntitiesPackage + "/Tests/Glue/Pack~/arena-tl.json"));
+    static string TestPack() => File.ReadAllText(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestGlue/Pack~/arena-tl.json"));
 
     static bool Rewrite => Environment.GetEnvironmentVariable("SV_UPDATE_GLUE") == "1";
 
@@ -54,15 +54,15 @@ public sealed class TlGlueTests
     [Fact]
     public void The_clock_test_cells_are_the_generated_entities_glue()
     {
-        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/Glue/GlueEntities.g.cs"), ColumnsGlue.EmitEntities(PackJson.Read(TestPack()), "Sv.Columns.Entities.Tests"));
+        RewriteOrCompare(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestGlue/GlueEntities.g.cs"), ColumnsGlue.EmitEntities(PackJson.Read(TestPack()), "Sv.Columns.Entities.Tests"));
     }
 
     [Fact]
     public void The_tl_test_glue_is_the_generated_tl_and_entities_glue()
     {
         var pack = PackJson.Read(TestPack());
-        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/TlGlue/Glue.g.cs"), ColumnsGlue.Emit(pack, "Sv.Columns.Entities.TlTests", true));
-        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/TlGlue/GlueEntities.g.cs"), ColumnsGlue.EmitEntities(pack, "Sv.Columns.Entities.TlTests"));
+        RewriteOrCompare(Repo(EntitiesPackage + "/Sv.Columns.Entities.TlTestGlue/Glue.g.cs"), ColumnsGlue.Emit(pack, "Sv.Columns.Entities.TlTests", true));
+        RewriteOrCompare(Repo(EntitiesPackage + "/Sv.Columns.Entities.TlTestGlue/GlueEntities.g.cs"), ColumnsGlue.EmitEntities(pack, "Sv.Columns.Entities.TlTests"));
     }
 
     [Fact]
@@ -120,10 +120,10 @@ public sealed class TlGlueTests
     [Fact]
     public void A_hud_becomes_one_struct_with_its_lanes_percents_and_the_pack_events()
     {
-        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json")));
+        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestHud/Pack~/arena-hud.json")));
         pack.Compile().Dispose();
         var entities = ColumnsGlue.EmitEntities(pack, "Sv.Columns.Entities.HudTests");
-        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/Hud/GlueEntities.g.cs"), entities);
+        RewriteOrCompare(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestHud/GlueEntities.g.cs"), entities);
         Assert.Contains("RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudSystem<global::Sv.Columns.Entities.HudTests.Glue.Hud>))", entities);
         Assert.Contains("[global::Unity.Properties.GeneratePropertyBag]", entities);
         Assert.Contains("public int Health;", entities);
@@ -146,7 +146,7 @@ public sealed class TlGlueTests
     [Fact]
     public void GeneratedHudSchemaIncludesFormulasAndRowsEvenWhenTheLanesMatch()
     {
-        var json = File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json"));
+        var json = File.ReadAllText(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestHud/Pack~/arena-hud.json"));
         var original = PackJson.Read(json);
         var changed = PackJson.Read(json);
         var hud = changed.Timelines.Hud;
@@ -196,7 +196,7 @@ public sealed class TlGlueTests
     [Fact]
     public void Hud_rows_become_a_buffer_of_the_hud_read_from_each_item_whose_owner_lane_holds_the_slot()
     {
-        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json")));
+        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestHud/Pack~/arena-hud.json")));
         pack.Compile().Dispose();
         var entities = ColumnsGlue.EmitEntities(pack, "Sv.Columns.Entities.HudTests");
         Assert.Contains("RegisterGenericSystemType(typeof(global::Sv.Columns.Entities.ColumnsHudRowsSystem<global::Sv.Columns.Entities.HudTests.Glue.BackpackRow>))", entities);
@@ -212,12 +212,12 @@ public sealed class TlGlueTests
     [Fact]
     public void With_the_assembly_name_the_glue_adds_a_weave_hud_screen_and_a_row_template_whose_data_source_types_ui_builder_lists()
     {
-        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Tests/Hud/Pack~/arena-hud.json")));
+        var pack = PackJson.Read(File.ReadAllText(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestHud/Pack~/arena-hud.json")));
         var files = ColumnsGlue.Files(pack, "Sv.Columns.Entities.HudTests", true, "Sv.Columns.Entities.TestHud");
         var screen = files.Find(file => file.Name == "WeaveHud.uxml")!.Text;
         var row = files.Find(file => file.Name == "BackpackRow.uxml")!.Text;
-        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/Hud/Pack~/WeaveHud.uxml"), screen);
-        RewriteOrCompare(Repo(EntitiesPackage + "/Tests/Hud/Pack~/BackpackRow.uxml"), row);
+        RewriteOrCompare(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestHud/Pack~/WeaveHud.uxml"), screen);
+        RewriteOrCompare(Repo(EntitiesPackage + "/Sv.Columns.Entities.TestHud/Pack~/BackpackRow.uxml"), row);
         Assert.Contains("<ui:VisualElement name=\"weave-hud\" data-source-type=\"Sv.Columns.Entities.HudTests.Glue.WeaveHud, Sv.Columns.Entities.TestHud\">", screen);
         Assert.Contains("<ui:VisualElement name=\"hand\" data-source-path=\"Hand\" />", screen);
         Assert.Contains("<ui:ListView name=\"backpack\" />", screen);

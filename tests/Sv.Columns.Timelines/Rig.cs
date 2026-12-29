@@ -57,7 +57,7 @@ namespace Sv.Columns.Timelines
             }
         }
 
-        public static string PackPath => Path.Combine(Root, "packages", "com.sv.columns.entities", "Tests", "Glue", "Pack~", "arena-tl.json");
+        public static string PackPath => Path.Combine(Root, "packages", "com.sv.columns.entities", "Sv.Columns.Entities.TestGlue", "Pack~", "arena-tl.json");
 
         public static string PackText() => packText ??= File.ReadAllText(PackPath);
 

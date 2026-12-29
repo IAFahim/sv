@@ -27,7 +27,7 @@ namespace TwinFixtures
             }
         }
 
-        static string TwinFolder => Path.Combine(Root, "packages", "com.sv.unity.v4", "Tests", "Editor", "Twin");
+        static string TwinFolder => Path.Combine(Root, "packages", "com.sv.unity.v4", "Sv.Unity.V4.Tests", "Twin");
 
         static readonly (string Pack, string Folder, string[] Scenarios)[] Sets =
         {

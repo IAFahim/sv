@@ -43,7 +43,7 @@ runtime += section(param, "    public enum ParamKind", "    public sealed class 
 runtime += "    internal static class ParamKernel\n    {\n"
 runtime += section(kernel, "        const long Micros =", "        public static void ResolveChunk")
 runtime += section(kernel, "        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n        public static int IntOf")
-write("Tl/SvParamRows.cs", "#nullable enable\n" + runtime)
+write("Sv.Unity.V4.Tl/SvParamRows.cs", "#nullable enable\n" + runtime)
 
 json_reader = body("PackJson.cs")
 column = body("ColumnPack.cs")
@@ -63,4 +63,4 @@ editor += section(param, "    public sealed class ParamRule", "        internal 
 editor += "    internal static class PackJson\n    {\n"
 editor += section(json_reader, "        public static TimelineGlue ReadTimelines", "        static RuleSpec? Rule(")
 editor += section(json_reader, "        static Cond? When(")
-write("TlEditor/SvTimelineCompiler.cs", (editor + "}\n").replace("public sealed class ", "internal sealed class ").replace("public static class ", "internal static class ").replace("public sealed unsafe class ", "internal sealed unsafe class "))
+write("Sv.Unity.V4.Tl.Editor/SvTimelineCompiler.cs", (editor + "}\n").replace("public sealed class ", "internal sealed class ").replace("public static class ", "internal static class ").replace("public sealed unsafe class ", "internal sealed unsafe class "))

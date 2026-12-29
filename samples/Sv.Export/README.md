@@ -7,7 +7,7 @@ Pass two export folders after `--` to replay your own copies of the examples.
 
 ## Hello
 
-Load the four [Hello](../../packages/com.sv.unity.v4/Tests/Editor/Hello) pack documents in **Window > sv > Pack Authoring**.
+Load the four [Hello](../../packages/com.sv.unity.v4/Sv.Unity.V4.Tests/Hello) pack documents in **Window > sv > Pack Authoring**.
 Use matching namespace and world Pack `Hello.Sv`, capacity 128. Assign two active
 Sv Slot Authoring objects called Player and Ally to that world, both template `hero`.
 Export the pack and selected world. The four documents keep the existing lane IDs,
@@ -21,10 +21,10 @@ adds a second frame with 25 Physical damage to Player and verifies Health 100 to
 
 ## Columns
 
-Assign [Arena/pack.json](../../packages/com.sv.columns.entities/Tests/Editor/Arena/pack.json) to Columns World Authoring with capacity 64.
+Assign [Arena/pack.json](../../packages/com.sv.columns.entities/Sv.Columns.Entities.Tests/Arena/pack.json) to Columns World Authoring with capacity 64.
 Add two Columns Entity Authoring objects called Player and Ally, each wired to this
 world with template `Hero`. Set Player's Health lane to 80. Use **Export Columns JSON**
-on the world component. [initial.json](../../packages/com.sv.columns.entities/Tests/Editor/Arena/initial.json) has schema 1, capacity
+on the world component. [initial.json](../../packages/com.sv.columns.entities/Sv.Columns.Entities.Tests/Arena/initial.json) has schema 1, capacity
 and an ordered entities array. Each entity has a name, template and a lanes array
 of lane names and signed integer values. An empty array keeps all template defaults.
 

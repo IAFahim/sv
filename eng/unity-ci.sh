@@ -69,7 +69,7 @@ cat > "$probe/Assets/SvBench/Editor/SvBench.Editor.asmdef" <<'JSON'
   "defineConstraints": ["UNITY_INCLUDE_TESTS"]
 }
 JSON
-cp "$root/packages/com.sv.unity.v4/Runtime/csc.rsp" "$probe/Assets/SvBench/Editor/csc.rsp"
+cp "$root/packages/com.sv.unity.v4/Sv.Unity.V4/csc.rsp" "$probe/Assets/SvBench/Editor/csc.rsp"
 state="$probe/sv-ci.state"
 if [ "$(cat "$state" 2>/dev/null)" != "$tl_commit done" ]; then
   echo "probe Library reset: the last run was '$(cat "$state" 2>/dev/null || echo unknown)', this one is '$tl_commit'"
