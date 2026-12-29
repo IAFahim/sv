@@ -190,6 +190,78 @@ public sealed unsafe class ExpiryLaws
     }
 
     [Theory]
+    [InlineData(StoragePolicy.Shared)]
+    [InlineData(StoragePolicy.Dense)]
+    public void CompactedLocalExpiriesReplayAfterAnImportCancelsOneChunk(StoragePolicy policy)
+    {
+        const int ring = 4;
+        const int releasedRowsPerChunk = 33;
+        using var world = World.Create(new[] { LaneClass.Stat }, 4, 3 * Slot.Rows, policy, ring, 2);
+        Assert.Equal(0, world.AddTemplate(new[] { (uint)DefaultStat }));
+        Fill(world, 0, 2 * Slot.Rows);
+        var fullImage = Save(world);
+        using var slots = world.TrackSlots();
+        var previousLifetime = slots.LifetimeOf(0);
+        Assert.NotEqual(0ul, previousLifetime);
+
+        for (var row = 0; row < releasedRowsPerChunk; row++)
+        {
+            Assert.True(world.Write(row, 0, 500 + row));
+            Assert.True(world.Release(row));
+            Assert.True(world.Release(Slot.Of(1, row)));
+        }
+
+        var dyingImage = Save(world);
+        var due = world.Epoch + ring;
+        var replayFrom = due - 1;
+        AdvanceTo(world, replayFrom);
+        Assert.Equal(2 * releasedRowsPerChunk, world.Journal.Expiring(out _));
+        ulong? originalDigest = null;
+        foreach (var cancelFirstChunk in new[] { false, true, false })
+        {
+            Assert.Equal(dyingImage, Save(world));
+            Assert.Equal(0ul, slots.LifetimeOf(0));
+            fixed (byte* bytes = fullImage)
+            {
+                Assert.Equal(ChunkImageFault.TooShort, world.LoadChunk(0, bytes, ChunkImage.HeaderBytes - 1));
+            }
+            Assert.Equal(dyingImage, Save(world));
+            if (cancelFirstChunk)
+            {
+                LoadImage(world, 0, fullImage);
+            }
+
+            Fill(world, 2 * Slot.Rows, Slot.Rows);
+            world.EndFrame();
+            Assert.Equal(replayFrom, world.Epoch);
+            var heldDigest = world.Digest();
+            Assert.Throws<InvalidOperationException>(() => world.Acquire(0));
+            Assert.Equal(heldDigest, world.Digest());
+            world.EndFrame();
+            Assert.Equal(due, world.Epoch);
+
+            for (var chunk = cancelFirstChunk ? 1 : 0; chunk < 2; chunk++)
+            {
+                for (var row = 0; row < releasedRowsPerChunk; row++)
+                {
+                    TakeExpired(world, Slot.Of(chunk, row));
+                }
+            }
+
+            if (!cancelFirstChunk)
+            {
+                var lifetime = slots.LifetimeOf(0);
+                Assert.True(lifetime > previousLifetime);
+                previousLifetime = lifetime;
+                var digest = world.Digest();
+                originalDigest ??= digest;
+                Assert.Equal(originalDigest.Value, digest);
+            }
+            Assert.True(world.Rewind(replayFrom));
+        }
+    }
+
+    [Theory]
     [InlineData(StoragePolicy.Shared, 2, 37)]
     [InlineData(StoragePolicy.Dense, 4, 41)]
     [InlineData(StoragePolicy.Shared, 7, 43)]
