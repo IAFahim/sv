@@ -132,4 +132,25 @@ public sealed unsafe class PackCheckTests
         twin.Step();
         Assert.Equal(0, twin.Get(slot, "bit"));
     }
+
+    [Theory]
+    [InlineData("H < 30% of and", "below(H, and, 30%)")]
+    [InlineData("H < 30% of and and Rage > 0", "all(below(H, and, 30%), gt(Rage, 0))")]
+    [InlineData("H < 30% of and Rage > 0", "all(below(H, of, 30%), gt(Rage, 0))")]
+    [InlineData("H < 30% of and and > 0", "all(below(H, of, 30%), gt(and, 0))")]
+    [InlineData("H < 30% of and and and > 0", "all(below(H, and, 30%), gt(and, 0))")]
+    [InlineData("H < 30% of and and < 40% of M", "all(below(H, of, 30%), below(and, M, 40%))")]
+    [InlineData("H < 30% and and Rage > 0", "all(below(H, and, 30%), gt(Rage, 0))")]
+    [InlineData("H < 30% of of", "below(H, of, 30%)")]
+    [InlineData("H < 30% of M", "below(H, M, 30%)")]
+    public void PercentageConditionsCanNameTheLaneAndWithoutChangingConjunctions(string text, string expected)
+    {
+        Assert.Equal(expected, CondText.Parse(text).ToString());
+    }
+
+    [Fact]
+    public void AnIncompletePercentageConjunctionStillRejects()
+    {
+        Assert.Throws<FormatException>(() => CondText.Parse("H < 30% of and and"));
+    }
 }
