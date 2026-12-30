@@ -2,12 +2,13 @@ name: determinism
 
 on:
   push:
-    branches: [main]
+    branches: [main, dot/sv229-serial-gate]
   pull_request:
   workflow_dispatch:
 
 jobs:
   cross-host:
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dot/sv229-serial-gate' }}
     strategy:
       fail-fast: false
       matrix:
@@ -71,3 +72,141 @@ jobs:
           diff -u --strip-trailing-cr samples/Sv.Columns.Hello/expected.txt columns-hello.txt
           dotnet run --no-build -c Release --project samples/Sv.ApiTour | grep -v '^last frame, microseconds per phase' > api-tour.txt
           diff -u --strip-trailing-cr samples/Sv.ApiTour/expected.txt api-tour.txt
+
+  sv229-serial-gate:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dot/sv229-serial-gate' }}
+    name: SV229 exact official serial gate and allocation/digest pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: IAFahim/sv
+          ref: 86be047000360a3f991ca4cded70140f727ae358
+          path: sv
+          persist-credentials: false
+
+      - uses: actions/checkout@v5
+        with:
+          repository: IAFahim/tl
+          ref: fb42b4e9394d131dad67713746e15cb743c6725f
+          path: tl
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.405
+
+      - name: Verify exact clean inputs and run the official serial gate
+        shell: bash
+        working-directory: sv
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sv229-official"
+          mkdir -p "$out"
+          export TL_ROOT="$GITHUB_WORKSPACE/tl"
+          unset TL_UNITY_ROOT SV_UPDATE_TWIN DOTNET_EnableAVX2 DOTNET_EnableHWIntrinsic COMPlus_EnableAVX2 COMPlus_EnableHWIntrinsic SV_BENCH_WORKERS SV_BENCH_PARTS
+          {
+            git log -1 --format='%H %T %P'
+            git -C "$TL_ROOT" log -1 --format='%H %T %P'
+            sha256sum eng/v3-verify.sh eng/tl-plain.stamp
+            dotnet --info
+            df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+            free -m
+            nproc
+            test "$(git rev-parse HEAD)" = 86be047000360a3f991ca4cded70140f727ae358
+            test "$(git rev-parse 'HEAD^{tree}')" = 15088a36b0a3a57ae08fcb5b04777a22ec503a2a
+            test "$(git -C "$TL_ROOT" rev-parse HEAD)" = fb42b4e9394d131dad67713746e15cb743c6725f
+            test "$(sed -n 's/^tl=//p' eng/tl-plain.stamp)" = fb42b4e9394d131dad67713746e15cb743c6725f
+            test "$(sha256sum eng/v3-verify.sh | cut -d' ' -f1)" = 5a6598dbeacd321ad7f2afaae07af5daf68fc9bad76db0b06030449efadda9cc
+            test "$(dotnet --version)" = 10.0.405
+            test -z "$(git status --porcelain)"
+            test -z "$(git -C "$TL_ROOT" status --porcelain)"
+            for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+              test "$(df -Pk "$path" | awk 'NR==2 {print $4}')" -ge 4194304
+            done
+            test "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -ge 8388608
+          } 2>&1 | tee "$out/preflight.log"
+          bash eng/v3-verify.sh 2>&1 | tee "$out/official.log"
+          grep -Fx 'v3-verify: all green' "$out/official.log"
+          grep -Fx 'hygiene: all green' "$out/official.log"
+          grep -Fx 'com.sv.engine: check (78 source and fixture files)' "$out/official.log"
+          grep -Fx 'com.sv.columns: check (27 source and fixture files)' "$out/official.log"
+          grep -Fx 'Tl.Gen.Plain.dll matches sources=6026779a4e20759b314ce067c5433ee8253ffcfe' "$out/official.log"
+          declare -A counts=(
+            [Sv.Laws.Tests]=1001 [Sv.Scenario.Tests]=83 [Sv.Diff.Tests]=66 [Sv.Lego.Tests]=120
+            [Sv.Host.Tests]=87 [Sv.Columns.Tests]=335 [Sv.Twin.Fixtures]=32
+            [Sv.NorthStar3]=24 [Sv.Columns.Timelines]=15 [Sv.Web.Tests]=6
+          )
+          assert_pass() {
+            local label="$1" expected="$2" line
+            test "$(grep -Fc "ok   $label: Passed!" "$out/official.log")" -eq 1
+            line=$(grep -F "ok   $label: Passed!" "$out/official.log")
+            grep -Eq "Failed:[[:space:]]+0, Passed:[[:space:]]+$expected, Skipped:[[:space:]]+0, Total:[[:space:]]+$expected([,[:space:]]|$)" <<< "$line"
+          }
+          for profile in default noavx2 scalar checked; do
+            for project in Sv.Laws.Tests Sv.Scenario.Tests Sv.Diff.Tests Sv.Lego.Tests Sv.Host.Tests Sv.Columns.Tests; do
+              assert_pass "$profile $project" "${counts[$project]}"
+            done
+          done
+          for project in Sv.Twin.Fixtures Sv.NorthStar3 Sv.Columns.Timelines Sv.Web.Tests; do
+            assert_pass "default $project" "${counts[$project]}"
+          done
+          test "$(grep -Ec '^ok   (default|noavx2|scalar|checked) Sv\.[^:]+: Passed!' "$out/official.log")" -eq 28
+          grep -Fx 'ok   samples/Sv.Hello prints samples/Sv.Hello/expected.txt' "$out/official.log"
+          grep -Fx 'ok   samples/Sv.Columns.Hello prints samples/Sv.Columns.Hello/expected.txt' "$out/official.log"
+          grep -Fx 'ok   samples/Sv.ApiTour prints samples/Sv.ApiTour/expected.txt (phase timings left out)' "$out/official.log"
+          grep -Fx 'ok   samples/Sv.Columns.Rollback prints samples/Sv.Columns.Rollback/expected.txt' "$out/official.log"
+          test -z "$(git status --porcelain)"
+          test -z "$(git -C "$TL_ROOT" status --porcelain)"
+
+      - name: Confirm Release builds and five exact .NET allocation/digest pins
+        shell: bash
+        working-directory: sv
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sv229-official"
+          export TL_ROOT="$GITHUB_WORKSPACE/tl"
+          unset TL_UNITY_ROOT SV_UPDATE_TWIN DOTNET_EnableAVX2 DOTNET_EnableHWIntrinsic COMPlus_EnableAVX2 COMPlus_EnableHWIntrinsic SV_BENCH_WORKERS SV_BENCH_PARTS
+          dotnet build sv.slnx -c Release -v q -warnaserror -p:NuGetAudit=false 2>&1 | tee "$out/solution-build.log"
+          dotnet build benchmarks/Sv.Bench -c Release -v q -warnaserror -p:NuGetAudit=false 2>&1 | tee "$out/bench-build.log"
+          declare -A pins=(
+            [a]=DAF3A1D9BD73BA10 [b]=6E7618BF0900D3F8 [c]=D3C714D46555B7CE
+            [d]=7413F619472566C4 [r]=9CFD52083A9DA3FB
+          )
+          for shape in a b c d r; do
+            {
+              date -u
+              df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+              free -m
+              for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+                test "$(df -Pk "$path" | awk 'NR==2 {print $4}')" -ge 4194304
+              done
+              test "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -ge 8388608
+            } 2>&1 | tee "$out/bench-$shape-preflight.log"
+            log="$out/bench-$shape.log"
+            dotnet benchmarks/Sv.Bench/bin/Release/net10.0/Sv.Bench.dll "v3-lego-$shape" --ms 1000 2>&1 | tee "$log"
+            grep -Eq "^v3-lego-$shape: world built in .* workers 11$" "$log"
+            grep -E "^v3-lego-$shape frames=50 .*alloc\(main\)=0B alloc\(all\)=[0-9]+B .*digest=${pins[$shape]}$" "$log"
+            grep -E "^[[:space:]]+pin[[:space:]]+digest after 50 frames ${pins[$shape]} equals the pin$" "$log"
+            grep -Fx 'all scenarios ok' "$log"
+          done
+          {
+            test "$(git rev-parse HEAD)" = 86be047000360a3f991ca4cded70140f727ae358
+            test "$(git rev-parse 'HEAD^{tree}')" = 15088a36b0a3a57ae08fcb5b04777a22ec503a2a
+            test "$(git -C "$TL_ROOT" rev-parse HEAD)" = fb42b4e9394d131dad67713746e15cb743c6725f
+            test -z "$(git status --porcelain)"
+            test -z "$(git -C "$TL_ROOT" status --porcelain)"
+            git log -1 --format='%H %T %P'
+            git -C "$TL_ROOT" log -1 --format='%H %T %P'
+            sha256sum eng/v3-verify.sh benchmarks/Sv.Bench/bin/Release/net10.0/Sv.Bench.dll
+          } 2>&1 | tee "$out/final-identity.log"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sv229-exact-official-gate
+          path: ${{ runner.temp }}/sv229-official
+          if-no-files-found: warn
