@@ -43,8 +43,16 @@ namespace Sv.Columns.Entities.Timelines
             }
 
             var table = manager.GetBuffer<ColumnsTimelineRule>(configs.GetSingletonEntity(), true);
-            if (table.Length == 0 || players.IsEmpty)
+            if (players.IsEmpty)
             {
+                return;
+            }
+
+            if (table.Length == 0)
+            {
+                states.CompleteDependency();
+                players.CompleteDependency();
+                RetireUnboundEvents(players, states.GetSingleton<ColumnsState>().View);
                 return;
             }
 
@@ -96,6 +104,54 @@ namespace Sv.Columns.Entities.Timelines
             }
 
             players.CopyFromComponentDataArray(held);
+        }
+
+        static void RetireUnboundEvents(EntityQuery players, ColumnView view)
+        {
+            using var held = players.ToComponentDataArray<ColumnsTimelineHeld>(Allocator.Temp);
+            var first = 0;
+            while (first < held.Length && held[first].Events == 0)
+            {
+                first++;
+            }
+
+            if (first == held.Length)
+            {
+                return;
+            }
+
+            using var slots = players.ToComponentDataArray<ColumnsSlot>(Allocator.Temp);
+            var changed = false;
+            for (var i = first; i < held.Length; i++)
+            {
+                var before = held[i].Events;
+                var slot = slots[i].Value;
+                if (before == 0 || !view.IsAlive(slot))
+                {
+                    continue;
+                }
+
+                var now = before;
+                for (var e = 0; e < 32; e++)
+                {
+                    var bit = 1 << e;
+                    if ((before & bit) != 0 && !view.Event(slot, e))
+                    {
+                        now &= ~bit;
+                    }
+                }
+
+                if (now != before)
+                {
+                    held[i] = new ColumnsTimelineHeld { Events = now };
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                players.CopyFromComponentDataArray(held);
+            }
         }
 
         static bool RepeatsEarlierRule(DynamicBuffer<ColumnsTimelineRule> table, int rule)
