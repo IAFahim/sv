@@ -167,7 +167,11 @@ namespace Sv.Columns
 
         internal uint NoSourceFlags { get; }
 
-        public RecordWriter Writer(int index) => writers[index];
+        public RecordWriter Writer(int index)
+        {
+            Live();
+            return writers[index];
+        }
 
         public long Dropped
         {

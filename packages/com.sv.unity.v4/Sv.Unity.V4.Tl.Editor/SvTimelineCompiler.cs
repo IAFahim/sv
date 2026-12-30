@@ -623,7 +623,9 @@ namespace Sv.Host.Weave
                 if (op == "<" && right.EndsWith("%", StringComparison.Ordinal))
                 {
                     var percent = Number(right.Substring(0, right.Length - 1), text);
-                    if (Word(words, at) == "of" && at + 1 < words.Count && words[at + 1] != "and")
+                    if (Word(words, at) == "of" && at + 1 < words.Count
+                        && (words[at + 1] != "and" || at + 2 == words.Count
+                            || (Word(words, at + 2) == "and" && !IsComparison(Word(words, at + 3)))))
                     {
                         at++;
                     }
