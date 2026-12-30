@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: IAFahim/sv
-          ref: b1689cfacd2f24efcce16666b9b3bb22c6f3fcaf
+          ref: 16095ae190825b29088b05c00cd498c4cbf79b24
           path: sv
           persist-credentials: false
 
@@ -121,8 +121,8 @@ jobs:
             df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
             free -m
             nproc
-            test "$(git rev-parse HEAD)" = b1689cfacd2f24efcce16666b9b3bb22c6f3fcaf
-            test "$(git rev-parse 'HEAD^{tree}')" = 82c72355890e1ce3d6de6e33514215f4ede82a3c
+            test "$(git rev-parse HEAD)" = 16095ae190825b29088b05c00cd498c4cbf79b24
+            test "$(git rev-parse 'HEAD^{tree}')" = da0268ecb8a23f4d53010cbf5ded3a8498df937c
             test "$(git -C "$TL_ROOT" rev-parse HEAD)" = fb42b4e9394d131dad67713746e15cb743c6725f
             test "$(sed -n 's/^tl=//p' eng/tl-plain.stamp)" = fb42b4e9394d131dad67713746e15cb743c6725f
             test "$(sha256sum eng/v3-verify.sh | cut -d' ' -f1)" = 5a6598dbeacd321ad7f2afaae07af5daf68fc9bad76db0b06030449efadda9cc
@@ -203,8 +203,8 @@ jobs:
             grep -Fx 'all scenarios ok' "$log"
           done
           {
-            test "$(git rev-parse HEAD)" = b1689cfacd2f24efcce16666b9b3bb22c6f3fcaf
-            test "$(git rev-parse 'HEAD^{tree}')" = 82c72355890e1ce3d6de6e33514215f4ede82a3c
+            test "$(git rev-parse HEAD)" = 16095ae190825b29088b05c00cd498c4cbf79b24
+            test "$(git rev-parse 'HEAD^{tree}')" = da0268ecb8a23f4d53010cbf5ded3a8498df937c
             test "$(git -C "$TL_ROOT" rev-parse HEAD)" = fb42b4e9394d131dad67713746e15cb743c6725f
             test -z "$(git status --porcelain)"
             test -z "$(git -C "$TL_ROOT" status --porcelain)"
