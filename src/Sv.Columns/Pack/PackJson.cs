@@ -739,6 +739,11 @@ namespace Sv.Columns
 
                     if (c != '\\')
                     {
+                        if (c < ' ')
+                        {
+                            Fail("unescaped control character in string");
+                        }
+
                         builder.Append(c);
                         continue;
                     }
@@ -773,13 +778,26 @@ namespace Sv.Columns
                             break;
                         case 'u':
                             var code = 0;
-                            if (at + 4 > text.Length || !int.TryParse(text.Substring(at, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                            for (var i = 0; i < 4; i++)
                             {
-                                Fail("bad \\u escape");
+                                if (at >= text.Length)
+                                {
+                                    Fail("bad \\u escape");
+                                }
+
+                                var hex = text[at++];
+                                var digit = hex >= '0' && hex <= '9' ? hex - '0'
+                                    : hex >= 'a' && hex <= 'f' ? hex - 'a' + 10
+                                    : hex >= 'A' && hex <= 'F' ? hex - 'A' + 10 : -1;
+                                if (digit < 0)
+                                {
+                                    Fail("bad \\u escape");
+                                }
+
+                                code = (code << 4) | digit;
                             }
 
                             builder.Append((char)code);
-                            at += 4;
                             break;
                         default:
                             Fail("bad escape '\\" + escape + "'");
@@ -831,7 +849,7 @@ namespace Sv.Columns
 
             void Space()
             {
-                while (at < text.Length && char.IsWhiteSpace(text[at]))
+                while (at < text.Length && text[at] is ' ' or '\t' or '\r' or '\n')
                 {
                     at++;
                 }
