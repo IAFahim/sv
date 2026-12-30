@@ -171,9 +171,9 @@ namespace Sv.Rules
             }
             else
             {
-                for (var cut = 0; cut < -shift; cut++)
+                for (var cut = 0; cut < -shift && digits.Length != 0; cut++)
                 {
-                    if (digits.Length == 0 || digits[digits.Length - 1] != '0')
+                    if (digits[digits.Length - 1] != '0')
                     {
                         return false;
                     }
