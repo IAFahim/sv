@@ -13,6 +13,9 @@ namespace Sv.Columns.Entities.Timelines
         EntityQuery players;
         EntityQuery newPlayers;
         BufferLookup<global::Tl.Unity.TimelineRequest> requests;
+        ComponentTypeHandle<ColumnsTimelineHeld> heldRO;
+        ComponentTypeHandle<ColumnsTimelineHeld> heldRW;
+        ComponentTypeHandle<ColumnsSlot> slotRO;
 
         public int Probe;
 
@@ -28,6 +31,9 @@ namespace Sv.Columns.Entities.Timelines
             players = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlot, global::Tl.Unity.TimelineRequest>().WithAllRW<ColumnsTimelineHeld>().Build(ref state);
             newPlayers = new EntityQueryBuilder(Allocator.Temp).WithAll<ColumnsSlot, global::Tl.Unity.TimelineRequest>().WithAbsent<ColumnsTimelineHeld>().Build(ref state);
             requests = state.GetBufferLookup<global::Tl.Unity.TimelineRequest>(false);
+            heldRO = state.GetComponentTypeHandle<ColumnsTimelineHeld>(true);
+            heldRW = state.GetComponentTypeHandle<ColumnsTimelineHeld>(false);
+            slotRO = state.GetComponentTypeHandle<ColumnsSlot>(true);
             state.RequireForUpdate(configs);
             state.RequireForUpdate(states);
         }
@@ -50,9 +56,7 @@ namespace Sv.Columns.Entities.Timelines
 
             if (table.Length == 0)
             {
-                states.CompleteDependency();
-                players.CompleteDependency();
-                RetireUnboundEvents(players, states.GetSingleton<ColumnsState>().View);
+                RetireUnboundEvents(ref state);
                 return;
             }
 
@@ -106,29 +110,45 @@ namespace Sv.Columns.Entities.Timelines
             players.CopyFromComponentDataArray(held);
         }
 
-        static void RetireUnboundEvents(EntityQuery players, ColumnView view)
+        void RetireUnboundEvents(ref SystemState state)
         {
-            var held = players.ToComponentDataArray<ColumnsTimelineHeld>(Allocator.Temp);
-            try
+            var manager = state.EntityManager;
+            manager.CompleteDependencyBeforeRO<ColumnsTimelineHeld>();
+            heldRO.Update(ref state);
+            using var chunks = players.ToArchetypeChunkArray(Allocator.Temp);
+            ColumnView view = default;
+            bool haveView = false;
+            bool canWrite = false;
+            for (var c = 0; c < chunks.Length; c++)
             {
-                var first = 0;
-                while (first < held.Length && held[first].Events == 0)
-                {
-                    first++;
-                }
-
-                if (first == held.Length)
-                {
-                    return;
-                }
-
-                using var slots = players.ToComponentDataArray<ColumnsSlot>(Allocator.Temp);
-                var changed = false;
-                for (var i = first; i < held.Length; i++)
+                var chunk = chunks[c];
+                var held = chunk.GetNativeArray(ref heldRO);
+                NativeArray<ColumnsSlot> slots = default;
+                bool chunkWrites = false;
+                for (var i = 0; i < held.Length; i++)
                 {
                     var before = held[i].Events;
+                    if (before == 0)
+                    {
+                        continue;
+                    }
+
+                    if (!haveView)
+                    {
+                        states.CompleteDependency();
+                        manager.CompleteDependencyBeforeRO<ColumnsSlot>();
+                        slotRO.Update(ref state);
+                        view = states.GetSingleton<ColumnsState>().View;
+                        haveView = true;
+                    }
+
+                    if (!slots.IsCreated)
+                    {
+                        slots = chunk.GetNativeArray(ref slotRO);
+                    }
+
                     var slot = slots[i].Value;
-                    if (before == 0 || !view.IsAlive(slot))
+                    if (!view.IsAlive(slot))
                     {
                         continue;
                     }
@@ -143,21 +163,27 @@ namespace Sv.Columns.Entities.Timelines
                         }
                     }
 
-                    if (now != before)
+                    if (now == before)
                     {
-                        held[i] = new ColumnsTimelineHeld { Events = now };
-                        changed = true;
+                        continue;
                     }
-                }
 
-                if (changed)
-                {
-                    players.CopyFromComponentDataArray(held);
+                    if (!canWrite)
+                    {
+                        manager.CompleteDependencyBeforeRW<ColumnsTimelineHeld>();
+                        heldRO.Update(ref state);
+                        heldRW.Update(ref state);
+                        canWrite = true;
+                    }
+
+                    if (!chunkWrites)
+                    {
+                        held = chunk.GetNativeArray(ref heldRW);
+                        chunkWrites = true;
+                    }
+
+                    held[i] = new ColumnsTimelineHeld { Events = now };
                 }
-            }
-            finally
-            {
-                held.Dispose();
             }
         }
 
