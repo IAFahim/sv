@@ -71,7 +71,7 @@ def check_cancel():
         raise RuntimeError(f"workflow cancelled (signal {CANCEL_SIGNAL})")
 
 HELPERS = ("Unity.Licensing.Client", "VBCSCompiler", "UnityAutoQuitter")
-COMPETING = re.compile(r"^(Unity$|UnityAutoQuitte|UnityShaderComp|bee_backend|dotnet$|testhost|VBCSCompiler|MSBuild)", re.I)
+COMPETING = re.compile(r"^(Unity$|Unity Main Thre|UnityAutoQuitte|UnityShaderComp|bee_backend|dotnet$|testhost|VBCSCompiler|MSBuild)", re.I)
 
 def proc_row(pid):
     try:
@@ -146,33 +146,49 @@ def path_in(path, root):
         return False
 
 class OwnSession:
-    def __init__(self, proc, executable, unity, root, scratch, evidence, label):
+    IDENTITY = ("pid", "pgid", "sid", "start", "comm", "uid", "exe", "exe_dev", "exe_ino")
+    ROOT_STABLE = ("pid", "pgid", "sid", "start", "uid", "exe", "exe_dev", "exe_ino")
+
+    def __init__(self, proc, executable, unity, unity_identity, root, scratch, evidence, label):
         self.proc = proc
         self.gid = proc.pid
         self.expected_executable = Path(shutil.which(str(executable)) or str(executable)).resolve()
         self.unity = Path(unity).resolve()
+        self.unity_identity = unity_identity
         self.unity_root = self.unity.parent
         self.root = root
         self.scratch = scratch
         self.evidence = evidence
         self.label = label
         self.observed = {}
+        self.sessions = {}
+        self.session_fds = {}
         self.root_identity = None
         self.initial_issue = None
         self.proc.poll()
         first = proc_row(proc.pid) if self.proc.returncode is None else None
         if first is not None:
+            fd = None
             try:
-                ident = proc_identity(first)
-                if ident is not None:
-                    need(ident["sid"] == ident["pgid"] == self.gid and ident["pid"] == self.gid and
-                         Path(ident["exe"]).resolve() == self.expected_executable,
-                         "spawn is not the expected same-session own executable")
-                    self.root_identity = ident
-                    self.observed[ident["pid"]] = ident["start"]
-                    self.record("spawn", ident)
+                fd, ident = self.open_verified(first)
+                need(ident["sid"] == ident["pgid"] == self.gid and ident["pid"] == self.gid and
+                     Path(ident["exe"]).resolve() == self.expected_executable,
+                     "spawn is not the expected same-session own executable")
+                if self.expected_executable == self.unity:
+                    need(self.exact_editor(ident), "direct Editor executable identity changed")
+                self.root_identity = ident
+                self.sessions[self.gid] = ident
+                self.session_fds[self.gid] = fd
+                fd = None
+                self.observed[ident["pid"]] = (ident["start"], ident["sid"], ident["pgid"])
+                self.record("spawn", ident)
+            except ProcessLookupError:
+                pass
             except Exception as e:
                 self.initial_issue = str(e)
+            finally:
+                if fd is not None:
+                    os.close(fd)
         if self.root_identity is None and self.proc.poll() is not None:
             self.record("spawn-exited-before-inspection", {"expected_pid_and_session": self.gid,
                                                            "returncode": self.proc.returncode})
@@ -183,45 +199,213 @@ class OwnSession:
             f.write(json.dumps({"label": self.label, "action": action, "time_utc": time.time(),
                                 "detail": data}, sort_keys=True) + "\n")
 
-    def scan(self):
-        table = process_table()
+    def close(self):
+        for fd in self.session_fds.values():
+            os.close(fd)
+        self.session_fds.clear()
+
+    def exact_editor(self, ident):
+        return ((Path(ident["exe"]).resolve(), ident["exe_dev"], ident["exe_ino"]) ==
+                self.unity_identity)
+
+    def same_recorded_root(self, old, now):
+        stable = all(now[k] == old[k] for k in self.ROOT_STABLE)
+        unity_names = ("Unity", "Unity Main Thre", "Unity Main Thread")
+        comm_ok = now["comm"] == old["comm"] or (self.exact_editor(old) and self.exact_editor(now) and
+                   old["comm"] in unity_names and now["comm"] in unity_names)
+        return stable and comm_ok
+
+    def recorded_root_now(self, row):
+        old = self.sessions[row["pid"]]
+        now = proc_identity(row)
+        if now is None:
+            raise ProcessLookupError("recorded root exited")
+        need(self.same_recorded_root(old, now), "recorded session root changed executable/UID/start/comm")
+        now = self.repeat_verified(self.session_fds[row["pid"]], now)
+        need(self.same_recorded_root(old, now), "recorded root lost retained PIDFD identity")
+        return now
+
+    def repeat_verified(self, fd, old):
+        now = proc_identity(old)
+        if now is None:
+            raise ProcessLookupError("recorded process exited")
+        need(all(now[k] == old[k] for k in self.IDENTITY) and now["state"] != "Z",
+             "PIDFD process identity changed or zombie")
+        signal.pidfd_send_signal(fd, 0, None, 0)
+        latest = proc_identity(now)
+        if latest is None:
+            raise ProcessLookupError("recorded process exited after PIDFD check")
+        need(all(latest[k] == now[k] for k in self.IDENTITY) and latest["state"] != "Z",
+             "PIDFD process identity changed after live check")
+        return latest
+
+    def open_verified(self, row):
+        before = proc_identity(row)
+        if before is None or before["state"] == "Z":
+            raise ProcessLookupError("process not live for verification")
+        fd = os.pidfd_open(before["pid"], 0)
+        try:
+            return fd, self.repeat_verified(fd, before)
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def members(self, table):
+        known_ids = set(self.sessions) | {self.gid}
         candidates = {pid: row for pid, row in table.items()
-                      if row["pgid"] == self.gid or row["sid"] == self.gid}
-        issues = []
-        if self.initial_issue:
-            issues.append(self.initial_issue)
+                      if row["pgid"] in known_ids or row["sid"] in known_ids}
+        own, issues = {}, []
+        invalid_sessions = set()
+        live_sessions = set()
+        for sid, leader in self.sessions.items():
+            current = table.get(sid)
+            if current is None or current["state"] == "Z":
+                continue
+            try:
+                self.recorded_root_now(current)
+                live_sessions.add(sid)
+            except ProcessLookupError:
+                latest = proc_row(sid)
+                if latest is not None and latest["state"] != "Z":
+                    invalid_sessions.add(sid)
+                    issues.append(f"recorded root live but unverifiable: {sid}")
+            except Exception as e:
+                invalid_sessions.add(sid)
+                issues.append(f"recorded root identity changed: {sid}: {e}")
+                self.record("refuse-recorded-root", current)
         if self.root_identity is None and candidates:
             issues.append("own session leader identity was never observed")
-        own = {}
         for pid, row in candidates.items():
             uid = proc_uid(pid)
             if uid is None:
                 table.pop(pid, None)
                 continue
-            if (row["pgid"] != self.gid or row["sid"] != self.gid or
-                self.root_identity is None or row["start"] < self.root_identity["start"] or
-                (pid == self.gid and row["start"] != self.root_identity["start"]) or
-                len(uid) < 2 or uid[0] != os.geteuid() or uid[1] != os.geteuid()):
+            leader = self.sessions.get(row["sid"])
+            previous = self.observed.get(pid)
+            observed_exact = previous == (row["start"], row["sid"], row["pgid"])
+            moved = previous is not None and previous[0] == row["start"] and previous[1:] != (row["sid"], row["pgid"])
+            adopted_leader = leader is not None and pid == leader["pid"] and row["start"] == leader["start"]
+            if (leader is None or row["sid"] in invalid_sessions or
+                (row["sid"] not in live_sessions and not observed_exact) or
+                row["pgid"] != row["sid"] or row["start"] < leader["start"] or
+                (pid == row["sid"] and not adopted_leader) or
+                (moved and not adopted_leader) or len(uid) < 2 or uid[0] != os.geteuid() or uid[1] != os.geteuid()):
                 issues.append(f"unverified same-session process {pid}:{row['comm']}")
                 self.record("unverified-member", {**row, "uid": list(uid)})
                 continue
-            self.observed[pid] = row["start"]
             own[pid] = row
-        for pid, start in self.observed.items():
-            row = table.get(pid)
-            if row and row["start"] == start and (row["sid"] != self.gid or row["pgid"] != self.gid):
-                issues.append(f"observed descendant escaped session: {pid}:{row['comm']}")
-                self.record("escaped-observed", row)
-        parents = set(own)
-        # Follow only presently observed own-session ancestry; never signal escaped descendants.
-        if self.root_identity is not None:
-            leader = table.get(self.gid)
-            if leader is not None and leader["start"] == self.root_identity["start"]:
-                parents.add(self.gid)
+        return own, issues
+
+    def adopt_editor(self, row, own):
+        need(self.root_identity is not None and row["pid"] == row["sid"] == row["pgid"] and
+             row["pid"] not in self.sessions and row["start"] >= self.root_identity["start"],
+             "not a novel own-descended Editor session root")
+        chain = []
+        parent = own.get(row["ppid"])
+        visited = {row["pid"]}
+        # Require a still-live PPID chain in already verified own membership
+        # all the way to a previously recorded session leader.
+        while parent is not None:
+            need(parent["pid"] not in visited and parent["state"] != "Z", "invalid live parent chain")
+            visited.add(parent["pid"])
+            chain.append(parent)
+            leader = self.sessions.get(parent["pid"])
+            if leader is not None and leader["start"] == parent["start"] and parent["pid"] == parent["sid"] == parent["pgid"]:
+                break
+            parent = own.get(parent["ppid"])
+        need(chain and chain[-1]["pid"] in self.sessions and
+             self.sessions[chain[-1]["pid"]]["start"] == chain[-1]["start"] and
+             row["start"] >= chain[0]["start"], "new Editor has no live recorded parent-session chain")
+        temporary = []
+        child_fd = None
+        try:
+            verified_parents = []
+            for ancestor in chain:
+                if ancestor["pid"] in self.session_fds and ancestor["pid"] == ancestor["sid"]:
+                    fd = self.session_fds[ancestor["pid"]]
+                    ident = self.recorded_root_now(ancestor)
+                    need(ident["start"] == ancestor["start"], "recorded parent leader start changed")
+                else:
+                    fd, ident = self.open_verified(ancestor)
+                    temporary.append(fd)
+                need(ident["sid"] == ident["pgid"] == ancestor["sid"] and
+                     ident["start"] == ancestor["start"], "parent identity left its owned session")
+                verified_parents.append((fd, ident))
+            child_fd, child = self.open_verified(row)
+            need(self.exact_editor(child), "new session child is not the exact approved Unity executable")
+            # Repeat all parent/child PIDFD and identity checks; verify current
+            # PPID links from child through every live parent to the registered root.
+            verified_parents = [(fd, self.repeat_verified(fd, ident)) for fd, ident in verified_parents]
+            child = self.repeat_verified(child_fd, child)
+            need(self.exact_editor(child) and child["pid"] == child["sid"] == child["pgid"] and
+                 child["start"] >= verified_parents[0][1]["start"] and child["ppid"] == verified_parents[0][1]["pid"],
+                 "child PPID/Editor identity changed during registration")
+            for (_, a), (_, b) in zip(verified_parents, verified_parents[1:]):
+                need(a["ppid"] == b["pid"] and a["start"] >= b["start"], "parent chain changed during registration")
+            root = verified_parents[-1][1]
+            need(root["pid"] in self.sessions and self.same_recorded_root(self.sessions[root["pid"]], root),
+                 "parent-chain root changed")
+            # Final live parent and child checks directly before recording.
+            verified_parents = [(fd, self.repeat_verified(fd, ident)) for fd, ident in verified_parents]
+            immediate = verified_parents[0][1]
+            for (_, a), (_, b) in zip(verified_parents, verified_parents[1:]):
+                need(a["ppid"] == b["pid"], "final live parent chain changed")
+            need(self.same_recorded_root(self.sessions[verified_parents[-1][1]["pid"]], verified_parents[-1][1]),
+                 "final recorded root identity changed")
+            child = self.repeat_verified(child_fd, child)
+            need(child["ppid"] == immediate["pid"] and child["start"] >= immediate["start"] and
+                 self.exact_editor(child), "direct child relation lost before registration")
+            self.record("register-owned-editor-session", {"child": child, "parent_chain":
+                        [immediate] + [x[1] for x in verified_parents[1:]], "retained_pidfd": True})
+            self.sessions[child["pid"]] = child
+            self.session_fds[child["pid"]] = child_fd
+            child_fd = None
+            self.observed[child["pid"]] = (child["start"], child["sid"], child["pgid"])
+            return True
+        finally:
+            if child_fd is not None:
+                os.close(child_fd)
+            for fd in temporary:
+                os.close(fd)
+
+    def scan(self):
+        table = process_table()
+        failures = {}
+        issues = [self.initial_issue] if self.initial_issue else []
+        # Only exact Unity Editor session roots can be registered, and only
+        # while the already recorded own parent chain is still observed alive.
+        while True:
+            own, member_issues = self.members(table)
+            added = False
+            for pid, row in list(table.items()):
+                if pid in own or row["state"] == "Z" or row["ppid"] not in own or pid in failures:
+                    continue
+                if row["pid"] == row["sid"] == row["pgid"] and pid not in self.sessions:
+                    try:
+                        added |= self.adopt_editor(row, own)
+                    except Exception as e:
+                        still = proc_row(pid)
+                        if still is None or still["start"] != row["start"]:
+                            table.pop(pid, None)
+                            continue
+                        failures[pid] = str(e)
+                        self.record("refuse-new-session", {**row, "error": str(e)})
+            if not added:
+                break
+            table = process_table()
+        own, member_issues = self.members(table)
+        issues.extend(member_issues)
         for pid, row in table.items():
-            if row["ppid"] in parents and pid not in own and row["state"] != "Z":
-                issues.append(f"direct child outside verified group: {pid}:{row['comm']}")
-                self.record("escaped-child", row)
+            seen = self.observed.get(pid)
+            current = (row["start"], row["sid"], row["pgid"])
+            if seen is not None and row["start"] == seen[0] and current != seen and pid not in own:
+                issues.append(f"observed descendant escaped owned sessions: {pid}:{row['comm']}")
+                self.record("escaped-observed", row)
+            if row["ppid"] in own and pid not in own and row["state"] != "Z":
+                issues.append(f"direct child outside verified owned sessions: {pid}:{row['comm']}")
+                self.record("escaped-child", {**row, "registration_error": failures.get(pid)})
+        for pid, row in own.items():
+            self.observed[pid] = (row["start"], row["sid"], row["pgid"])
         return own, issues, table
 
     def external_quiet(self, out, root, periodic):
@@ -239,7 +423,7 @@ class OwnSession:
                 observed = sum(max(0, ticks - prior.get(key, 0)) for key, ticks in current.items())
                 observed_fraction = observed / (total - prior_total)
         self.previous_cpu = (total, current)
-        info.update(label=self.label, own_session=self.gid, own_processes=len(own),
+        info.update(label=self.label, own_session=self.gid, registered_sessions=sorted(self.sessions), own_processes=len(own),
                     competing=competing, observed_external_cpu_fraction=observed_fraction,
                     periodic=periodic, time_utc=time.time())
         with (out / "quiet.jsonl").open("a", encoding="utf-8") as f:
@@ -266,10 +450,10 @@ class OwnSession:
         exe = Path(ident["exe"]).resolve()
         name = exe.name
         if ident["pid"] == self.gid and self.root_identity and ident["start"] == self.root_identity["start"]:
-            return exe == self.expected_executable or exe == self.unity
+            return exe == self.expected_executable or self.exact_editor(ident)
         if self.helper(ident):
             return True
-        if exe == self.unity and comm_is(ident["comm"], "Unity"):
+        if self.exact_editor(ident):
             return True
         for tool in ("bash", "python3"):
             exact = shutil.which(tool)
@@ -308,26 +492,41 @@ class OwnSession:
 
     def signal_one(self, ident, sig, abort):
         pid = ident["pid"]
+        leader = self.sessions.get(ident["sid"])
+        need(leader is not None and ident["pgid"] == ident["sid"] and ident["start"] >= leader["start"],
+             "signal candidate has no recorded owned session")
+        retained = pid == leader["pid"] and ident["start"] == leader["start"]
+        fd = None
         try:
-            fd = os.pidfd_open(pid, 0)
-        except ProcessLookupError:
-            return
-        try:
-            now = proc_identity(ident)
-            if now is None:
-                return
-            keys = ("pid", "pgid", "sid", "start", "comm", "uid", "exe", "exe_dev", "exe_ino")
-            need(all(now[k] == ident[k] for k in keys) and now["pgid"] == now["sid"] == self.gid and
-                 self.root_identity is not None and now["start"] >= self.root_identity["start"],
-                 "PIDFD target lost exact own process identity")
+            if retained:
+                fd = self.session_fds[pid]
+                now = self.recorded_root_now(ident)
+                need(self.same_recorded_root(leader, now), "signal root executable changed")
+            else:
+                current_leader = proc_row(leader["pid"])
+                if current_leader is not None and current_leader["state"] != "Z":
+                    self.recorded_root_now(current_leader)
+                else:
+                    need(self.observed.get(pid) == (ident["start"], ident["sid"], ident["pgid"]),
+                         "dead session leader cannot authenticate an unobserved numeric member")
+                fd, now = self.open_verified(ident)
+            need(all(now[k] == ident[k] for k in self.IDENTITY) and now["sid"] == now["pgid"] == leader["sid"] and
+                 now["start"] >= leader["start"], "PIDFD target lost exact recorded own session identity")
             need(self.abort_member(now) if abort else self.helper(now), "PIDFD target not eligible")
-            self.record("signal-before", {**now, "signal": sig.name, "abort": abort})
+            self.record("signal-before", {**now, "signal": sig.name, "abort": abort,
+                                           "recorded_session_root": leader["pid"], "retained_pidfd": retained})
             try:
                 signal.pidfd_send_signal(fd, sig, None, 0)
+                self.record("signal-sent", {**now, "signal": sig.name, "abort": abort})
+                return True
             except ProcessLookupError:
                 self.record("exited-before-signal", now)
+                return False
+        except ProcessLookupError:
+            return False
         finally:
-            os.close(fd)
+            if fd is not None and not retained:
+                os.close(fd)
 
     def cleanup(self, abort, grace):
         self.proc.poll()
@@ -354,8 +553,13 @@ class OwnSession:
             return sorted(permitted, key=lambda x: self.helper(x))
         if not abort:
             need(not unknown, "; ".join(unknown))
+        term_sent = set()
+        def signal_key(ident):
+            return (ident["pid"], ident["start"], ident["sid"], ident["pgid"], ident["comm"],
+                    tuple(ident["uid"]), ident["exe"], ident["exe_dev"], ident["exe_ino"])
         for ident in exclude_shared(candidates, external_competing):
-            self.signal_one(ident, signal.SIGTERM, abort)
+            if self.signal_one(ident, signal.SIGTERM, abort):
+                term_sent.add(signal_key(ident))
         end = time.monotonic() + grace
         while time.monotonic() < end:
             self.proc.poll()
@@ -373,7 +577,11 @@ class OwnSession:
             need(not scan_issues and not more_unknown and not external_competing,
                  "identity/quiet check changed; no further normal helper signals")
         for ident in exclude_shared(candidates, external_competing):
-            self.signal_one(ident, signal.SIGKILL, abort)
+            if signal_key(ident) in term_sent:
+                self.signal_one(ident, signal.SIGKILL, abort)
+            else:
+                self.record("late-residual-term-only", ident)
+                self.signal_one(ident, signal.SIGTERM, abort)
         end = time.monotonic() + 2
         while time.monotonic() < end:
             self.proc.poll()
@@ -678,6 +886,7 @@ class Gate:
         self.sources = {x: self.root / x for x in ("stock", "snapshot", "direct")}
         self.probes = {x: self.scratch / ("probe-" + x) for x in ("stock-red", "stock", "snapshot", "direct")}
         self.unity = Path("/home/i/Unity/Hub/Editor/7000.0.0b2/Editor/Unity")
+        self.unity_identity = None
         self.deadline = time.monotonic() + 300 * 60
         self.completed = []
         self.host = None
@@ -709,34 +918,42 @@ class Gate:
         with log.open("wb") as f:
             proc = subprocess.Popen([str(x) for x in args], cwd=cwd, env=env,
                                     stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
-            session = OwnSession(proc, args[0], self.unity, self.root, self.scratch,
+            session = OwnSession(proc, args[0], self.unity, self.unity_identity, self.root, self.scratch,
                                  self.out / "process-ownership.jsonl", log.parent.name + "/" + log.name)
             limit = time.monotonic() + timeout
             next_monitor = time.monotonic()
             try:
-                while True:
+                try:
+                    while True:
+                        check_cancel()
+                        code = proc.poll()
+                        if code is not None:
+                            break
+                        remaining = limit - time.monotonic()
+                        if remaining <= 0:
+                            log.with_suffix(".timeout").write_text(f"{timeout} seconds\n")
+                            raise RuntimeError(f"bounded own session timeout: {log.name}")
+                        # Observe new descendant sessions at the one-second wait cadence,
+                        # even while parent is still live; full reserve/quiet every ten.
+                        if time.monotonic() >= next_monitor:
+                            session.external_quiet(self.out, self.root, periodic=True)
+                            next_monitor = time.monotonic() + 10
+                        else:
+                            _, issues, _ = session.scan()
+                            need(not issues, "; ".join(issues))
+                        try:
+                            code = proc.wait(timeout=min(1, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            pass
                     check_cancel()
-                    code = proc.poll()
-                    if code is not None:
-                        break
-                    remaining = limit - time.monotonic()
-                    if remaining <= 0:
-                        log.with_suffix(".timeout").write_text(f"{timeout} seconds\n")
-                        raise RuntimeError(f"bounded own session timeout: {log.name}")
-                    if time.monotonic() >= next_monitor:
-                        session.external_quiet(self.out, self.root, periodic=True)
-                        next_monitor = time.monotonic() + 10
-                    try:
-                        code = proc.wait(timeout=min(1, remaining))
-                        break
-                    except subprocess.TimeoutExpired:
-                        pass
+                except BaseException:
+                    session.cleanup(abort=True, grace=3 if CANCEL_SIGNAL is not None else 30)
+                    raise
+                session.cleanup(abort=False, grace=5)
                 check_cancel()
-            except BaseException:
-                session.cleanup(abort=True, grace=3 if CANCEL_SIGNAL is not None else 30)
-                raise
-            session.cleanup(abort=False, grace=5)
-            check_cancel()
+            finally:
+                session.close()
         log.with_suffix(log.suffix + ".exit").write_text(str(code) + "\n")
         return code
 
@@ -755,11 +972,18 @@ class Gate:
             os.close(fd)
         need(len(os.sched_getaffinity(0)) == 32, "not the verified processor count")
         need(self.unity.is_file() and os.access(self.unity, os.X_OK), "exact b2 executable unavailable")
+        editor_sha = sha(self.unity)
+        need(editor_sha == "ba421d3d57c0ab685058cada8675e8685f3a678f76e29df07f1fee0bd101b4d0",
+             "actual previously verified b2 executable SHA changed")
+        editor_st = self.unity.stat()
+        self.unity_identity = (self.unity.resolve(), editor_st.st_dev, editor_st.st_ino)
         need(self.root.is_dir() and self.scratch.is_dir() and self.out.is_dir(), "missing owned roots")
         write_json(self.out / "preflight.json", {
             "runner": os.environ["RUNNER_NAME"], "os": os.environ["RUNNER_OS"],
             "arch": os.environ["RUNNER_ARCH"], "hook_route": "matches prior administrator hooks",
-            "unity_binary_sha256": sha(self.unity), "processors": len(os.sched_getaffinity(0)),
+            "unity_binary_sha256": editor_sha, "unity_real_path": str(self.unity_identity[0]),
+            "unity_executable_dev": self.unity_identity[1], "unity_executable_inode": self.unity_identity[2],
+            "processors": len(os.sched_getaffinity(0)),
             "resources": capacities(self.out, self.root, initial=True)})
         quiet(self.out, self.root, "preflight-version")
         version = self.out / "unity-version.txt"

@@ -18,10 +18,10 @@ jobs:
       github.actor == 'IAFahim' &&
       github.triggering_actor == 'IAFahim' &&
       github.event.sender.login == 'IAFahim' &&
-      github.event.created == true &&
+      github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.before == 'd0e4834c327d9b166fa2584a8a1ae344869d63bf' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -58,7 +58,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_RUN }}/controller
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Exact accepted stock
         uses: actions/checkout@v4
@@ -103,12 +103,20 @@ jobs:
           set -euo pipefail
           ctrl="$GITHUB_WORKSPACE/$SV_COST_RUN/controller"
           [ "$(git -C "$ctrl" rev-parse HEAD)" = "$GITHUB_SHA" ]
-          [ "$(git -C "$ctrl" rev-parse HEAD^)" = aeb0fbf5e0e18fbae7230a4aaf49833138dcdd1c ]
+          [ "$(git -C "$ctrl" show -s --format=%P HEAD)" = d0e4834c327d9b166fa2584a8a1ae344869d63bf ]
+          [ "$(git -C "$ctrl" rev-parse HEAD^)" = d0e4834c327d9b166fa2584a8a1ae344869d63bf ]
+          [ "$(git -C "$ctrl" rev-parse HEAD^1^{tree})" = 3b1b131be4d6f5978d8ca0eeb2de40a6f0a6d42b ]
+          [ "$(git -C "$ctrl" show -s --format=%P HEAD^)" = aeb0fbf5e0e18fbae7230a4aaf49833138dcdd1c ]
+          [ "$(git -C "$ctrl" rev-parse HEAD~2)" = aeb0fbf5e0e18fbae7230a4aaf49833138dcdd1c ]
+          [ "$(git -C "$ctrl" rev-parse HEAD~2^{tree})" = 81d4d3dcf0c1390a1dbf73f7a408372f73af070f ]
           [ -z "$(git --no-optional-locks -C "$ctrl" status --porcelain --untracked-files=all)" ]
-          actual="$(git -C "$ctrl" diff --name-status HEAD^ HEAD | LC_ALL=C sort)"
+          repair="$(git -C "$ctrl" diff --name-status HEAD^ HEAD | LC_ALL=C sort)"
+          expected_repair="$(printf 'M\t%s\n' .github/workflows/sv223-native-request-cost.yml eng/sv223-validation/validate.py | LC_ALL=C sort)"
+          [ "$repair" = "$expected_repair" ]
+          actual="$(git -C "$ctrl" diff --name-status HEAD~2 HEAD | LC_ALL=C sort)"
           expected="$(printf 'A\t%s\n' .github/workflows/sv223-native-request-cost.yml eng/sv223-validation/ColumnsTimelineStartTests.cs eng/sv223-validation/validate.py | LC_ALL=C sort)"
           [ "$actual" = "$expected" ]
-          printf '%s  %s\n' 6660590e3315c9f9aa795d8b6947bd789d4c8fffd24fe3989a7d9bd754721335 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' 827ad572ccff765e0381729e1fc3b9cc2b0b3a1a7daa7c23c8a09c0ac47fbdaf "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 73e9d41e6cc5cb399b1b8fc8781bad6c0e599fa87e45825c4b62fb4b519e95bd "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 "$ctrl/eng/sv223-validation/validate.py"
       - name: Upload only owned raw evidence
