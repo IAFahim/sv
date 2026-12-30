@@ -1135,44 +1135,98 @@ namespace Sv.Rules
             return found == null ? -1 : found.Id;
         }
 
+        static bool TryChainRow(JsonValue row, out int chainId, out string chainName)
+        {
+            chainId = 0;
+            chainName = string.Empty;
+            if (row.Kind != JsonKind.Object || string.CompareOrdinal(row.Find("layer")?.Text ?? string.Empty, "chain") != 0)
+            {
+                return false;
+            }
+
+            var id = row.Find("id");
+            var name = row.Find("name");
+            if (id == null || name == null || !id.TryInt(out chainId))
+            {
+                return false;
+            }
+
+            chainName = name.Text;
+            return true;
+        }
+
         void ScanChains(JsonValue[] rows)
         {
+            var ordered = true;
+            var previous = int.MinValue;
             for (var r = 0; r < rows.Length; r++)
             {
-                var row = rows[r];
-                if (row.Kind != JsonKind.Object || string.CompareOrdinal(row.Find("layer")?.Text ?? string.Empty, "chain") != 0)
+                if (!TryChainRow(rows[r], out var chainId, out var chainName))
                 {
                     continue;
                 }
 
-                var id = row.Find("id");
-                var name = row.Find("name");
-                if (id == null || name == null || !id.TryInt(out var chainId))
-                {
-                    continue;
-                }
-
+                ordered &= chainId >= previous;
+                previous = chainId;
                 chainIds.Add(chainId);
-                chainNames.Add(name.Text);
-                var tagRows = row.Find("tags");
-                if (tagRows == null)
+                chainNames.Add(chainName);
+            }
+
+            if (chainIds.Count == 0)
+            {
+                return;
+            }
+
+            if (ordered)
+            {
+                for (var r = 0; r < rows.Length; r++)
                 {
-                    continue;
+                    if (TryChainRow(rows[r], out _, out _))
+                    {
+                        ScanTags(rows[r]);
+                    }
                 }
 
-                for (var t = 0; t < tagRows.Items.Length; t++)
-                {
-                    var tag = tagRows.Items[t].Text;
-                    var known = false;
-                    for (var k = 0; k < tags.Count; k++)
-                    {
-                        known |= string.CompareOrdinal(tags[k], tag) == 0;
-                    }
+                return;
+            }
 
-                    if (!known && tag.Length > 0)
-                    {
-                        tags.Add(tag);
-                    }
+            var order = new long[chainIds.Count];
+            var at = 0;
+            for (var r = 0; r < rows.Length; r++)
+            {
+                if (TryChainRow(rows[r], out var chainId, out _))
+                {
+                    order[at++] = ((long)chainId << 32) | (uint)r;
+                }
+            }
+
+            Array.Sort(order);
+            for (var i = 0; i < order.Length; i++)
+            {
+                ScanTags(rows[unchecked((int)order[i])]);
+            }
+        }
+
+        void ScanTags(JsonValue row)
+        {
+            var tagRows = row.Find("tags");
+            if (tagRows == null)
+            {
+                return;
+            }
+
+            for (var t = 0; t < tagRows.Items.Length; t++)
+            {
+                var tag = tagRows.Items[t].Text;
+                var known = false;
+                for (var k = 0; k < tags.Count; k++)
+                {
+                    known |= string.CompareOrdinal(tags[k], tag) == 0;
+                }
+
+                if (!known && tag.Length > 0)
+                {
+                    tags.Add(tag);
                 }
             }
         }
