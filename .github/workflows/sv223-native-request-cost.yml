@@ -1,0 +1,120 @@
+name: SV223 paired native cost evidence (validation only)
+on:
+  push:
+    branches: [dot/sv223-native-request-cost]
+permissions:
+  contents: read
+concurrency:
+  group: sv223-native-request-cost-validation
+  cancel-in-progress: false
+jobs:
+  request-cost:
+    name: Exact b2 stock red and paired cost (not a merge gate)
+    if: >-
+      github.repository == 'IAFahim/sv' &&
+      github.repository_id == '1393621634' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/dot/sv223-native-request-cost' &&
+      github.actor == 'IAFahim' &&
+      github.triggering_actor == 'IAFahim' &&
+      github.event.sender.login == 'IAFahim' &&
+      github.event.created == true &&
+      github.event.forced == false &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == 1
+    runs-on: [self-hosted, unity]
+    timeout-minutes: 360
+    env:
+      SV_COST_RUN: sv223-cost-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Verify approved route and initialize unique owned paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SV_COST_RUN" =~ ^sv223-cost-[0-9]+-1$ ]]
+          [[ "$GITHUB_ACTOR" == IAFahim && "$GITHUB_TRIGGERING_ACTOR" == IAFahim ]]
+          [[ "$GITHUB_REPOSITORY" == IAFahim/sv && "$GITHUB_REF" == refs/heads/dot/sv223-native-request-cost ]]
+          root="$GITHUB_WORKSPACE/$SV_COST_RUN"
+          scratch="$RUNNER_TEMP/$SV_COST_RUN"
+          for p in "$root" "$scratch"; do
+            [ ! -e "$p" ] && [ ! -L "$p" ] || { echo "unexpected preexisting validation path"; exit 1; }
+          done
+          mkdir "$root" "$scratch"
+          mkdir "$scratch/out"
+          {
+            printf 'runner=%s os=%s arch=%s\n' "$RUNNER_NAME" "$RUNNER_OS" "$RUNNER_ARCH"
+            printf 'actor=%s ref=%s event=%s attempt=%s\n' "$GITHUB_ACTOR" "$GITHUB_REF" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ATTEMPT"
+            [[ "$RUNNER_NAME" == sv-unity-local-linux && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+            [ "${ACTIONS_RUNNER_HOOK_JOB_STARTED:-}" = /home/i/actions-runners/hooks/job-started.sh ] || { echo "approved start hook route unavailable"; exit 1; }
+            [ "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" = /home/i/actions-runners/hooks/job-completed.sh ] || { echo "approved end hook route unavailable"; exit 1; }
+            echo 'Existing administrator hooks selected; no lock files or runner configuration read or changed.'
+            test -x /home/i/Unity/Hub/Editor/7000.0.0b2/Editor/Unity
+            python3 -c 'import sys,shutil,os,signal; assert sys.version_info >= (3,9); fd=os.pidfd_open(os.getpid(),0); signal.pidfd_send_signal(fd,0,None,0); os.close(fd); free=min(shutil.disk_usage(p).free for p in sys.argv[1:]); print("pre_checkout_free_bytes="+str(free)); assert free >= 20*1024**3; print(sys.version.split()[0])' "$root" "$scratch"
+          } 2>&1 | tee "$scratch/out/route.log"
+      - name: Exact owner validation controller
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: ${{ env.SV_COST_RUN }}/controller
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact accepted stock
+        uses: actions/checkout@v4
+        with:
+          ref: aeb0fbf5e0e18fbae7230a4aaf49833138dcdd1c
+          path: ${{ env.SV_COST_RUN }}/stock
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Exact accepted snapshot base
+        uses: actions/checkout@v4
+        with:
+          ref: aeb0fbf5e0e18fbae7230a4aaf49833138dcdd1c
+          path: ${{ env.SV_COST_RUN }}/snapshot
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Exact direct candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 16095ae190825b29088b05c00cd498c4cbf79b24
+          path: ${{ env.SV_COST_RUN }}/direct
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Exact historical product source (do not execute)
+        uses: actions/checkout@v4
+        with:
+          ref: 33062ba17548706b5fc3271ad8a469fe6796c4c4
+          path: ${{ env.SV_COST_RUN }}/history
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Exact pinned TL dependency
+        uses: actions/checkout@v4
+        with:
+          repository: IAFahim/tl
+          ref: fb42b4e9394d131dad67713746e15cb743c6725f
+          path: ${{ env.SV_COST_RUN }}/tl
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify controller and execute the complete bounded evidence plan
+        shell: bash
+        timeout-minutes: 315
+        run: |
+          set -euo pipefail
+          ctrl="$GITHUB_WORKSPACE/$SV_COST_RUN/controller"
+          [ "$(git -C "$ctrl" rev-parse HEAD)" = "$GITHUB_SHA" ]
+          [ "$(git -C "$ctrl" rev-parse HEAD^)" = aeb0fbf5e0e18fbae7230a4aaf49833138dcdd1c ]
+          [ -z "$(git --no-optional-locks -C "$ctrl" status --porcelain --untracked-files=all)" ]
+          actual="$(git -C "$ctrl" diff --name-status HEAD^ HEAD | LC_ALL=C sort)"
+          expected="$(printf 'A\t%s\n' .github/workflows/sv223-native-request-cost.yml eng/sv223-validation/ColumnsTimelineStartTests.cs eng/sv223-validation/validate.py | LC_ALL=C sort)"
+          [ "$actual" = "$expected" ]
+          printf '%s  %s\n' 6660590e3315c9f9aa795d8b6947bd789d4c8fffd24fe3989a7d9bd754721335 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' 73e9d41e6cc5cb399b1b8fc8781bad6c0e599fa87e45825c4b62fb4b519e95bd "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
+          PYTHONDONTWRITEBYTECODE=1 python3 "$ctrl/eng/sv223-validation/validate.py"
+      - name: Upload only owned raw evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sv223-native-request-cost-evidence
+          path: ${{ runner.temp }}/${{ env.SV_COST_RUN }}/out
+          if-no-files-found: error
