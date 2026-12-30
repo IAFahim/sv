@@ -56,18 +56,28 @@ jobs:
         env:
           SV_WITH_TL: "1"
           SV_UNITY_OUT: ${{ github.workspace }}/artifacts/sv-columns-unity
-          SV_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          SV_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           pair=0
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            if ! [[ "$SV_PR_BASE" =~ ^[a-f0-9]{40}$ ]] ||
-                [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ] ||
-                [ "$(git rev-parse HEAD^1)" != "$SV_PR_BASE" ]; then
-              echo "SV Columns: checkout is not the expected PR merge against $SV_PR_BASE" >&2
+            if ! [[ "$SV_PR_HEAD" =~ ^[a-f0-9]{40}$ ]] ||
+                [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+              echo "SV Columns: checkout is not the expected PR merge" >&2
               exit 1
             fi
-            if git diff --quiet "$SV_PR_BASE" HEAD -- eng/unity-columns-ci.sh eng/unity-columns/SvColumnsMenuProbe.cs .github/workflows/unity-columns.yml; then
+            parents="$(git show -s --format=%P HEAD)"
+            read -r -a merge_parents <<< "$parents"
+            if [ "${#merge_parents[@]}" -ne 2 ] || [ "${merge_parents[1]}" != "$SV_PR_HEAD" ]; then
+              echo "SV Columns: checkout is not a two-parent merge of the expected PR head $SV_PR_HEAD" >&2
+              exit 1
+            fi
+            base="${merge_parents[0]}"
+            if ! git cat-file -e "$base^{commit}" || ! git cat-file -e "${merge_parents[1]}^{commit}"; then
+              echo "SV Columns: missing exact PR merge parent" >&2
+              exit 1
+            fi
+            if git diff --quiet "$base" HEAD -- eng/unity-columns-ci.sh eng/unity-columns/SvColumnsMenuProbe.cs .github/workflows/unity-columns.yml; then
               :
             else
               code=$?

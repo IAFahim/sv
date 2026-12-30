@@ -38,12 +38,155 @@ fi
 echo "unity $unity ($version), probe $probe, steps: $steps"
 bash "$root/tools/sync-unity.sh" --check || exit 1
 if pgrep -af 'Unity' | grep -F -- "-projectPath $probe" >/dev/null; then echo "an Editor already has $probe open" >&2; exit 1; fi
+menu_helper() {
+  python3 - "$probe" "$root/eng/unity-columns/SvColumnsMenuProbe.cs" "$1" <<'PY_MENU'
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+
+probe, source = map(Path, sys.argv[1:3])
+action = sys.argv[3]
+assets = probe / "Assets"
+folder = assets / "SvColumnsMenuProbe"
+editor = folder / "Editor"
+helper = editor / "SvColumnsMenuProbe.cs"
+stamp = probe / ".sv-columns-menu-probe.sha256"
+
+def fail(message):
+    raise SystemExit("Sv Columns: " + message)
+
+def path_mode(path):
+    try:
+        return path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+
+def directory(path, required=False):
+    mode = path_mode(path)
+    if mode is None:
+        if required:
+            fail("missing menu probe directory " + str(path))
+        return False
+    if not stat.S_ISDIR(mode):
+        fail("unexpected menu probe directory " + str(path))
+    return True
+
+def regular_bytes(path, required=False):
+    mode = path_mode(path)
+    if mode is None:
+        if required:
+            fail("missing menu probe file " + str(path))
+        return None
+    if not stat.S_ISREG(mode):
+        fail("unexpected menu probe file " + str(path))
+    return path.read_bytes()
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+def installed():
+    for path in (probe, assets, folder, editor):
+        if not directory(path):
+            return None
+    return regular_bytes(helper)
+
+def receipt():
+    if not directory(probe):
+        return None, None
+    data = regular_bytes(stamp)
+    if data is None:
+        return None, None
+    if re.fullmatch(rb"[0-9a-f]{64}\n", data):
+        return data, (data[:-1].decode("ascii"),)
+    match = re.fullmatch(rb"(-|[0-9a-f]{64}) ([0-9a-f]{64})\n", data)
+    if match is None or match[1] == match[2]:
+        fail("invalid menu probe receipt " + str(stamp))
+    return data, tuple(part.decode("ascii") for part in match.groups())
+
+def atomic_write(path, data):
+    fd, temp = tempfile.mkstemp(prefix=".sv-columns-menu-probe-", dir=probe)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+        os.replace(temp, path)
+    finally:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+
+def replace_exact(path, before, after):
+    if regular_bytes(path) != before:
+        fail("changed menu probe file at " + str(path))
+    atomic_write(path, after)
+    if regular_bytes(path) != after:
+        fail("installed menu probe file differs at " + str(path))
+
+wanted = regular_bytes(source, required=True)
+desired = digest(wanted)
+
+def checked_installation():
+    current = installed()
+    recorded, owned = receipt()
+    if current is not None:
+        if owned is None:
+            if current != wanted:
+                fail("unexpected TL menu probe helper at " + str(helper))
+        elif digest(current) not in owned:
+            fail("unexpected TL menu probe helper at " + str(helper))
+    return current, recorded, owned
+
+if action == "precheck":
+    checked_installation()
+elif action == "prepare":
+    directory(probe, required=True)
+    directory(assets, required=True)
+    current, recorded, _ = checked_installation()
+    if current == wanted:
+        marker = desired + "\n"
+    else:
+        previous = "-" if current is None else digest(current)
+        if previous == desired:
+            fail("unexpected TL menu probe helper at " + str(helper))
+        marker = previous + " " + desired + "\n"
+    marker = marker.encode("ascii")
+    if recorded != marker:
+        replace_exact(stamp, recorded, marker)
+elif action == "install":
+    directory(probe, required=True)
+    directory(assets, required=True)
+    recorded, owned = receipt()
+    if owned is None or owned[-1] != desired:
+        fail("menu probe receipt does not match tracked helper")
+    if installed() is not None:
+        fail("menu probe helper remains after scratch cleanup")
+    folder.mkdir(exist_ok=True)
+    directory(folder, required=True)
+    editor.mkdir(exist_ok=True)
+    directory(editor, required=True)
+    if installed() is not None:
+        fail("unexpected TL menu probe helper at " + str(helper))
+    replace_exact(helper, None, wanted)
+    if installed() != wanted:
+        fail("installed menu probe helper differs from tracked bytes")
+    stable = (desired + "\n").encode("ascii")
+    if recorded != stable:
+        replace_exact(stamp, recorded, stable)
+else:
+    fail("unknown menu probe helper action")
+PY_MENU
+}
 mkdir -p "$out"
 if [ "$menu_required" = 1 ]; then
   rm -f "$out/menu-generated.log" "$out/menu-ready.log" || exit 1
   for step in $steps; do
     case "$step" in EditMode|PlayMode) rm -f "$out/$step.xml" "$out/$step.log" || exit 1 ;; esac
   done
+  menu_helper precheck || exit 1
 fi
 if [ ! -f "$probe/ProjectSettings/ProjectVersion.txt" ]; then
   rm -rf "$probe"
@@ -66,6 +209,9 @@ ${tl_dependency}
   "testables": ["com.sv.columns", "com.sv.columns.entities"]
 }
 JSON
+if [ "$menu_required" = 1 ]; then
+  menu_helper prepare || exit 1
+fi
 find "$probe/Assets" -mindepth 1 -maxdepth 1 -name 'Sv*' -exec rm -rf {} +
 cp -r "$root/packages/com.sv.columns.entities/Samples~/Arena" "$probe/Assets/SvColumnsArena"
 mkdir -p "$probe/Assets/SvColumnsBench/Editor"
@@ -81,13 +227,7 @@ cat > "$probe/Assets/SvColumnsBench/Editor/SvColumnsBench.Editor.asmdef" <<'JSON
 JSON
 printf '%s\n' '-nullable:enable' > "$probe/Assets/SvColumnsBench/Editor/csc.rsp"
 if [ "$menu_required" = 1 ]; then
-  helper="$probe/Assets/SvColumnsMenuProbe/Editor/SvColumnsMenuProbe.cs"
-  mkdir -p "$(dirname "$helper")" || exit 1
-  if [ -e "$helper" ]; then
-    cmp -s "$root/eng/unity-columns/SvColumnsMenuProbe.cs" "$helper" || { echo "unexpected TL menu probe helper at $helper" >&2; exit 1; }
-  else
-    cp "$root/eng/unity-columns/SvColumnsMenuProbe.cs" "$helper" || exit 1
-  fi
+  menu_helper install || exit 1
 fi
 state="$probe/sv-ci.state"
 if [ "$(cat "$state" 2>/dev/null)" != "$tl_commit done" ]; then
