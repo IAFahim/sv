@@ -1574,6 +1574,11 @@ namespace Sv.Host.Weave
                     at++;
                 }
 
+                if (Peek('0') && at + 1 < text.Length && text[at + 1] >= '0' && text[at + 1] <= '9')
+                {
+                    Fail("numbers in JSON cannot have leading zeroes");
+                }
+
                 while (at < text.Length && text[at] >= '0' && text[at] <= '9')
                 {
                     at++;
