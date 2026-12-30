@@ -29,10 +29,22 @@ out="${SV_UNITY_OUT:-$root/artifacts/sv-columns-unity}"
 steps="${SV_UNITY_STEPS:-compile EditMode bench}"
 source "$root/eng/tl-package.sh"
 configure_tl_probe columns || exit 1
+menu_required=0
+if [ -n "$tl_dependency" ]; then
+  for step in $steps; do
+    case "$step" in EditMode|PlayMode) menu_required=1 ;; esac
+  done
+fi
 echo "unity $unity ($version), probe $probe, steps: $steps"
 bash "$root/tools/sync-unity.sh" --check || exit 1
 if pgrep -af 'Unity' | grep -F -- "-projectPath $probe" >/dev/null; then echo "an Editor already has $probe open" >&2; exit 1; fi
 mkdir -p "$out"
+if [ "$menu_required" = 1 ]; then
+  rm -f "$out/menu-generated.log" "$out/menu-ready.log" || exit 1
+  for step in $steps; do
+    case "$step" in EditMode|PlayMode) rm -f "$out/$step.xml" "$out/$step.log" || exit 1 ;; esac
+  done
+fi
 if [ ! -f "$probe/ProjectSettings/ProjectVersion.txt" ]; then
   rm -rf "$probe"
   "$unity" -batchmode -nographics -quit -createProject "$probe" -logFile "$out/create.log" || { echo "project creation failed: $out/create.log" >&2; exit 1; }
@@ -68,6 +80,15 @@ cat > "$probe/Assets/SvColumnsBench/Editor/SvColumnsBench.Editor.asmdef" <<'JSON
 }
 JSON
 printf '%s\n' '-nullable:enable' > "$probe/Assets/SvColumnsBench/Editor/csc.rsp"
+if [ "$menu_required" = 1 ]; then
+  helper="$probe/Assets/SvColumnsMenuProbe/Editor/SvColumnsMenuProbe.cs"
+  mkdir -p "$(dirname "$helper")" || exit 1
+  if [ -e "$helper" ]; then
+    cmp -s "$root/eng/unity-columns/SvColumnsMenuProbe.cs" "$helper" || { echo "unexpected TL menu probe helper at $helper" >&2; exit 1; }
+  else
+    cp "$root/eng/unity-columns/SvColumnsMenuProbe.cs" "$helper" || exit 1
+  fi
+fi
 state="$probe/sv-ci.state"
 if [ "$(cat "$state" 2>/dev/null)" != "$tl_commit done" ]; then
   echo "probe Library reset: the last run was '$(cat "$state" 2>/dev/null || echo unknown)', this one is '$tl_commit'"
@@ -75,6 +96,18 @@ if [ "$(cat "$state" 2>/dev/null)" != "$tl_commit done" ]; then
 fi
 echo "$tl_commit running" > "$state"
 status=0
+menu_ready=0
+menu_probe() {
+  local method="$1" phase="$2" log="$out/menu-$2.log" code
+  "$unity" -batchmode -nographics -quit -projectPath "$probe" -executeMethod "SvColumnsMenuProbe.$method" -logFile "$log"
+  code=$?
+  if [ "$code" -ne 0 ] || [ ! -s "$log" ] || grep -q 'error CS' "$log" || grep -iqE 'error BC[0-9]+' "$log" ||
+      ! grep -qE "SV-MENU-PROBE $phase count=[1-9][0-9]*" "$log"; then
+    echo "Sv Columns TL menu $phase preflight failed: $log" >&2
+    return 1
+  fi
+  grep -E "SV-MENU-PROBE $phase count=[1-9][0-9]*" "$log"
+}
 counts() { echo "errorCS=$(grep -c 'error CS' "$1" 2>/dev/null) warningCS=$(grep -c 'warning CS' "$1" 2>/dev/null) errorBC=$(grep -c 'error BC' "$1" 2>/dev/null)"; }
 burst_gate() {
   if [ "$(grep -c 'error BC' "$1" 2>/dev/null)" -ne 0 ]; then
@@ -102,6 +135,11 @@ for step in $steps; do
       fi
       ;;
     EditMode|PlayMode)
+      if [ "$menu_required" = 1 ] && [ "$menu_ready" = 0 ]; then
+        menu_probe Generate generated || exit 1
+        menu_probe RequireReady ready || exit 1
+        menu_ready=1
+      fi
       xml="$out/$step.xml"; log="$out/$step.log"; rm -f "$xml"
       "$unity" -batchmode -nographics -projectPath "$probe" -runTests -testPlatform "$step" -testResults "$xml" -logFile "$log"
       code=$?
