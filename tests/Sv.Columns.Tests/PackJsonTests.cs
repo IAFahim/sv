@@ -111,4 +111,29 @@ public sealed class PackJsonTests
         Assert.Contains("duplicate key 'k7'", error.Message);
         Assert.True(clock.Elapsed.TotalSeconds < 10, "parsing took " + clock.Elapsed);
     }
+
+    [Theory]
+    [InlineData("01")]
+    [InlineData("-01")]
+    [InlineData("00")]
+    [InlineData("-00")]
+    public void LeadingZeroIntegersAreBrokenJson(string number)
+    {
+        var error = Assert.Throws<PackException>(() => PackJson.Read($$"""{"lanes":[{"name":"A","default":{{number}}}],"channels":["D"],"templates":[{"name":"u"}]}"""));
+        Assert.Contains("json line", error.Message);
+        Assert.Contains("leading zeroes", error.Message);
+    }
+
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("-0", 0)]
+    [InlineData("10", 10)]
+    [InlineData("-10", -10)]
+    [InlineData("2147483647", int.MaxValue)]
+    [InlineData("-2147483648", int.MinValue)]
+    public void OrdinaryJsonIntegersKeepTheirValues(string number, int expected)
+    {
+        var pack = PackJson.Read($$"""{"lanes":[{"name":"A","default":{{number}}}],"channels":["D"],"templates":[{"name":"u"}]}""");
+        Assert.Equal(expected, Assert.Single(pack.Lanes).Default);
+    }
 }
