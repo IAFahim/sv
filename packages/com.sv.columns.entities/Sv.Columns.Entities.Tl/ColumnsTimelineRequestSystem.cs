@@ -108,49 +108,56 @@ namespace Sv.Columns.Entities.Timelines
 
         static void RetireUnboundEvents(EntityQuery players, ColumnView view)
         {
-            using var held = players.ToComponentDataArray<ColumnsTimelineHeld>(Allocator.Temp);
-            var first = 0;
-            while (first < held.Length && held[first].Events == 0)
+            var held = players.ToComponentDataArray<ColumnsTimelineHeld>(Allocator.Temp);
+            try
             {
-                first++;
-            }
-
-            if (first == held.Length)
-            {
-                return;
-            }
-
-            using var slots = players.ToComponentDataArray<ColumnsSlot>(Allocator.Temp);
-            var changed = false;
-            for (var i = first; i < held.Length; i++)
-            {
-                var before = held[i].Events;
-                var slot = slots[i].Value;
-                if (before == 0 || !view.IsAlive(slot))
+                var first = 0;
+                while (first < held.Length && held[first].Events == 0)
                 {
-                    continue;
+                    first++;
                 }
 
-                var now = before;
-                for (var e = 0; e < 32; e++)
+                if (first == held.Length)
                 {
-                    var bit = 1 << e;
-                    if ((before & bit) != 0 && !view.Event(slot, e))
+                    return;
+                }
+
+                using var slots = players.ToComponentDataArray<ColumnsSlot>(Allocator.Temp);
+                var changed = false;
+                for (var i = first; i < held.Length; i++)
+                {
+                    var before = held[i].Events;
+                    var slot = slots[i].Value;
+                    if (before == 0 || !view.IsAlive(slot))
                     {
-                        now &= ~bit;
+                        continue;
+                    }
+
+                    var now = before;
+                    for (var e = 0; e < 32; e++)
+                    {
+                        var bit = 1 << e;
+                        if ((before & bit) != 0 && !view.Event(slot, e))
+                        {
+                            now &= ~bit;
+                        }
+                    }
+
+                    if (now != before)
+                    {
+                        held[i] = new ColumnsTimelineHeld { Events = now };
+                        changed = true;
                     }
                 }
 
-                if (now != before)
+                if (changed)
                 {
-                    held[i] = new ColumnsTimelineHeld { Events = now };
-                    changed = true;
+                    players.CopyFromComponentDataArray(held);
                 }
             }
-
-            if (changed)
+            finally
             {
-                players.CopyFromComponentDataArray(held);
+                held.Dispose();
             }
         }
 
