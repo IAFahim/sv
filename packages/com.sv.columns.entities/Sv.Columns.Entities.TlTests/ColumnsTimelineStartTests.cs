@@ -315,7 +315,7 @@ namespace Sv.Columns.Entities.TlTests
             Assert.That(host.ResolveRanBurst, Is.True, "the actual resolve job ran managed");
         }
 
-        static ColumnsBurstHost RebindTick(World world, SystemHandle step, SystemHandle requests, ColumnsBurstHost expected = null)
+        static ColumnsBurstHost RebindTick(World world, SystemHandle step, SystemHandle requests, ColumnsBurstHost? expected = null)
         {
             int before = expected?.World.Frame ?? 0;
             step.Update(world.Unmanaged);
