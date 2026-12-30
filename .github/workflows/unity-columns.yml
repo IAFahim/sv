@@ -43,6 +43,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Compile without com.tl.unity
         env:
           SV_WITH_TL: "0"
@@ -50,10 +52,61 @@ jobs:
           SV_UNITY_OUT: ${{ github.workspace }}/artifacts/sv-columns-unity
         run: bash eng/unity-columns-ci.sh
       - name: Unity steps (newest installed Unity 7 editor, own probe project)
+        shell: bash
         env:
           SV_WITH_TL: "1"
           SV_UNITY_OUT: ${{ github.workspace }}/artifacts/sv-columns-unity
-        run: bash eng/unity-columns-ci.sh
+          SV_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          pair=0
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if ! [[ "$SV_PR_BASE" =~ ^[a-f0-9]{40}$ ]] ||
+                [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ] ||
+                [ "$(git rev-parse HEAD^1)" != "$SV_PR_BASE" ]; then
+              echo "SV Columns: checkout is not the expected PR merge against $SV_PR_BASE" >&2
+              exit 1
+            fi
+            if git diff --quiet "$SV_PR_BASE" HEAD -- eng/unity-columns-ci.sh eng/unity-columns/SvColumnsMenuProbe.cs .github/workflows/unity-columns.yml; then
+              :
+            else
+              code=$?
+              if [ "$code" -ne 1 ]; then
+                echo "SV Columns: cannot inspect PR diff (exit $code)" >&2
+                exit "$code"
+              fi
+              pair=1
+            fi
+          fi
+          if [ "$pair" = 0 ]; then
+            bash eng/unity-columns-ci.sh
+            exit 0
+          fi
+          probe="$RUNNER_TEMP/sv-columns-menu-probe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cold="$SV_UNITY_OUT/cold"
+          warm="$SV_UNITY_OUT/warm"
+          for path in "$probe" "$cold" "$warm"; do
+            if [ -e "$path" ] || [ -L "$path" ]; then
+              echo "SV Columns: fresh path already exists: $path" >&2
+              exit 1
+            fi
+          done
+          pin="$(sed -n -e 's/^tl=//p' -e 's/^tl\.unity=//p' eng/tl-plain.stamp)"
+          [[ "$pin" =~ ^[a-f0-9]{40}$ ]] || { echo "SV Columns: invalid TL pin" >&2; exit 1; }
+          mkdir -p "$cold" "$warm"
+          env -u TL_ROOT -u TL_UNITY_ROOT SV_COLUMNS_PROBE="$probe" SV_UNITY_OUT="$cold" SV_UNITY_STEPS="compile EditMode" bash eng/unity-columns-ci.sh 2>&1 | tee "$cold/harness.log"
+          if [ ! -s "$cold/harness.log" ] || [ ! -s "$cold/create.log" ] || [ ! -f "$probe/ProjectSettings/ProjectVersion.txt" ] ||
+              [ ! -d "$probe/Library" ] || [ "$(cat "$probe/sv-ci.state")" != "$pin done" ]; then
+            echo "SV Columns: cold probe did not create and finish the pinned project" >&2
+            exit 1
+          fi
+          env -u TL_ROOT -u TL_UNITY_ROOT SV_COLUMNS_PROBE="$probe" SV_UNITY_OUT="$warm" SV_UNITY_STEPS="compile EditMode bench" bash eng/unity-columns-ci.sh 2>&1 | tee "$warm/harness.log"
+          if [ ! -s "$warm/harness.log" ] || [ -e "$warm/create.log" ] || [ -L "$warm/create.log" ] ||
+              grep -q 'probe Library reset' "$warm/harness.log" || [ ! -f "$probe/ProjectSettings/ProjectVersion.txt" ] ||
+              [ ! -d "$probe/Library" ] || [ "$(cat "$probe/sv-ci.state")" != "$pin done" ]; then
+            echo "SV Columns: warm probe did not retain the completed cold project" >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
