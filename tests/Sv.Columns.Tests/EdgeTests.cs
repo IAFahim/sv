@@ -193,6 +193,31 @@ public sealed class EdgeTests
         Assert.Throws<ObjectDisposedException>(() => new ColumnWorld(pack, 64));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RetiredWorldOrPackCannotReturnAFreshWriter(bool disposePack)
+    {
+        using var pack = Small().Compile();
+        using var world = new ColumnWorld(pack, 64);
+        using var neighborPack = Small().Compile();
+        using var neighbor = new ColumnWorld(neighborPack, 64);
+        var writer = world.Writer(0);
+        Assert.Same(writer, world.Writer(0));
+        var other = neighbor.Writer(0);
+        var neighborSlot = neighbor.Spawn(0);
+
+        if (disposePack) pack.Dispose();
+        else world.Dispose();
+
+        Assert.Same(other, neighbor.Writer(0));
+        other.Send(neighborSlot, 0, 7);
+        neighbor.Step();
+        Assert.Equal(93, neighbor.Get(neighborSlot, neighborPack.Lane("Health")));
+        var exception = Assert.Throws<ObjectDisposedException>(() => world.Writer(0));
+        Assert.Equal(disposePack ? nameof(CompiledPack) : nameof(ColumnWorld), exception.ObjectName);
+    }
+
     [Fact]
     public void NothingChangesTheWorldBetweenBeginFrameAndEndFrame()
     {
