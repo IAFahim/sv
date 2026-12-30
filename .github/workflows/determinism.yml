@@ -109,10 +109,15 @@ jobs:
           export TL_ROOT="$GITHUB_WORKSPACE/tl"
           unset TL_UNITY_ROOT SV_UPDATE_TWIN DOTNET_EnableAVX2 DOTNET_EnableHWIntrinsic COMPlus_EnableAVX2 COMPlus_EnableHWIntrinsic SV_BENCH_WORKERS SV_BENCH_PARTS
           {
+            test ! -e "$GITHUB_WORKSPACE/global.json"
+            test ! -L "$GITHUB_WORKSPACE/global.json"
+            printf '%s\n' '{"sdk":{"version":"10.0.405","rollForward":"disable","allowPrerelease":false}}' > "$GITHUB_WORKSPACE/global.json"
+            cat "$GITHUB_WORKSPACE/global.json"
             git log -1 --format='%H %T %P'
             git -C "$TL_ROOT" log -1 --format='%H %T %P'
-            sha256sum eng/v3-verify.sh eng/tl-plain.stamp
+            sha256sum eng/v3-verify.sh eng/tl-plain.stamp "$GITHUB_WORKSPACE/global.json"
             dotnet --info
+            printf 'Resolved SDK SV=%s TL=%s\n' "$(dotnet --version)" "$(cd "$TL_ROOT" && dotnet --version)"
             df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
             free -m
             nproc
@@ -122,6 +127,7 @@ jobs:
             test "$(sed -n 's/^tl=//p' eng/tl-plain.stamp)" = fb42b4e9394d131dad67713746e15cb743c6725f
             test "$(sha256sum eng/v3-verify.sh | cut -d' ' -f1)" = 5a6598dbeacd321ad7f2afaae07af5daf68fc9bad76db0b06030449efadda9cc
             test "$(dotnet --version)" = 10.0.405
+            test "$(cd "$TL_ROOT" && dotnet --version)" = 10.0.405
             test -z "$(git status --porcelain)"
             test -z "$(git -C "$TL_ROOT" status --porcelain)"
             for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
@@ -170,6 +176,9 @@ jobs:
           out="$RUNNER_TEMP/sv229-official"
           export TL_ROOT="$GITHUB_WORKSPACE/tl"
           unset TL_UNITY_ROOT SV_UPDATE_TWIN DOTNET_EnableAVX2 DOTNET_EnableHWIntrinsic COMPlus_EnableAVX2 COMPlus_EnableHWIntrinsic SV_BENCH_WORKERS SV_BENCH_PARTS
+          test "$(cat "$GITHUB_WORKSPACE/global.json")" = '{"sdk":{"version":"10.0.405","rollForward":"disable","allowPrerelease":false}}'
+          test "$(dotnet --version)" = 10.0.405
+          test "$(cd "$TL_ROOT" && dotnet --version)" = 10.0.405
           dotnet build sv.slnx -c Release -v q -warnaserror -p:NuGetAudit=false 2>&1 | tee "$out/solution-build.log"
           dotnet build benchmarks/Sv.Bench -c Release -v q -warnaserror -p:NuGetAudit=false 2>&1 | tee "$out/bench-build.log"
           declare -A pins=(
@@ -201,7 +210,10 @@ jobs:
             test -z "$(git -C "$TL_ROOT" status --porcelain)"
             git log -1 --format='%H %T %P'
             git -C "$TL_ROOT" log -1 --format='%H %T %P'
-            sha256sum eng/v3-verify.sh benchmarks/Sv.Bench/bin/Release/net10.0/Sv.Bench.dll
+            test "$(cat "$GITHUB_WORKSPACE/global.json")" = '{"sdk":{"version":"10.0.405","rollForward":"disable","allowPrerelease":false}}'
+            test "$(dotnet --version)" = 10.0.405
+            test "$(cd "$TL_ROOT" && dotnet --version)" = 10.0.405
+            sha256sum eng/v3-verify.sh benchmarks/Sv.Bench/bin/Release/net10.0/Sv.Bench.dll "$GITHUB_WORKSPACE/global.json"
           } 2>&1 | tee "$out/final-identity.log"
 
       - uses: actions/upload-artifact@v4
