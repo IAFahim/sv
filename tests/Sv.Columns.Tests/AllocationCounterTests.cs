@@ -44,13 +44,14 @@ public sealed class AllocationCounterTests
         try
         {
             var end = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
-            while (Stopwatch.GetTimestamp() < end)
+            do
             {
                 GC.KeepAlive(new byte[100]);
                 var bytes = Measure(200000);
                 moved += bytes == 0 ? 0 : 1;
                 worst = Math.Max(worst, bytes);
             }
+            while (Stopwatch.GetTimestamp() < end);
         }
         finally
         {
