@@ -838,14 +838,77 @@ namespace Sv.Columns.Entities.TlTests
             return occupancy;
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct RequestCostTimespec
+        {
+            public long Seconds;
+            public long Nanoseconds;
+            public RequestCostTimespec(long seconds, long nanoseconds) { Seconds = seconds; Nanoseconds = nanoseconds; }
+        }
+
+        [System.Runtime.InteropServices.DllImport("libc.so.6", EntryPoint = "clock_gettime", ExactSpelling = true,
+            CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
+        static extern int RequestCostGetTime(int clock, ref RequestCostTimespec value);
+
+        [System.Runtime.InteropServices.DllImport("libc.so.6", EntryPoint = "clock_getres", ExactSpelling = true,
+            CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
+        static extern int RequestCostGetResolution(int clock, ref RequestCostTimespec value);
+
+        const int RequestCostProcessClock = 2;
+        const int RequestCostThreadClock = 3;
+
+        static long RequestCostClock(int clock, bool resolution = false)
+        {
+            var stamp = new RequestCostTimespec(0, 0);
+            int result = resolution ? RequestCostGetResolution(clock, ref stamp) : RequestCostGetTime(clock, ref stamp);
+            if (result != 0 || stamp.Seconds < 0 || stamp.Nanoseconds < 0 || stamp.Nanoseconds >= 1_000_000_000)
+                throw new InvalidOperationException("Native CPU clock unavailable or invalid");
+            return checked(stamp.Seconds * 1_000_000_000L + stamp.Nanoseconds);
+        }
+
+        static string RequestCostAssemblySha(Type type)
+        {
+            using var file = System.IO.File.OpenRead(type.Assembly.Location);
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            return BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+        }
+
         [UnityTest]
         public System.Collections.IEnumerator PrivateMatchedRequestCost()
+        {
+            string variant = Environment.GetEnvironmentVariable("SV_REQUEST_COST_VARIANT") ?? "";
+            Assert.That(variant == "stock" || variant == "snapshot" || variant == "direct", Is.True);
+            Assert.That(Environment.GetEnvironmentVariable("SV_REQUEST_COST_CASE"), Is.EqualTo("representative"));
+            Assert.That(Environment.GetEnvironmentVariable("SV_REQUEST_COST_MODE"), Is.EqualTo("timing"));
+            Assert.That(System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux), Is.True);
+            Assert.That(System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture,
+                Is.EqualTo(System.Runtime.InteropServices.Architecture.X64));
+            Assert.That(IntPtr.Size, Is.EqualTo(8));
+            Assert.That(System.Runtime.InteropServices.Marshal.SizeOf<RequestCostTimespec>(), Is.EqualTo(16));
+            string[] cases = variant == "stock"
+                ? new[] { "bound96", "zero3", "zero96", "active96" }
+                : new[] { "bound96", "zero3", "zero96", "active96", "mixed6-forward", "mixed6-reverse",
+                    "mixed9-forward", "mixed9-reverse", "mixed396-forward", "mixed396-reverse" };
+            foreach (string scenario in cases)
+            {
+                var run = PrivateMatchedRequestCostCase(scenario);
+                try
+                {
+                    while (run.MoveNext()) yield return run.Current;
+                }
+                finally
+                {
+                    (run as IDisposable)?.Dispose();
+                }
+            }
+        }
+
+        System.Collections.IEnumerator PrivateMatchedRequestCostCase(string scenario)
         {
             const int warm = 64;
             const int window = 32;
             const int cycles = warm + 3 * window;
             string variant = Environment.GetEnvironmentVariable("SV_REQUEST_COST_VARIANT") ?? "";
-            string scenario = Environment.GetEnvironmentVariable("SV_REQUEST_COST_CASE") ?? "";
             string mode = Environment.GetEnvironmentVariable("SV_REQUEST_COST_MODE") ?? "";
             Assert.That(variant == "stock" || variant == "snapshot" || variant == "direct", Is.True);
             Assert.That(mode == "timing" || mode == "profile", Is.True);
@@ -875,6 +938,15 @@ namespace Sv.Columns.Entities.TlTests
             var allocated = new long[phases.Length, cycles];
             var beforeTicks = new long[phases.Length, cycles];
             var afterTicks = new long[phases.Length, cycles];
+            var threadBeforeNs = new long[phases.Length, cycles];
+            var threadAfterNs = new long[phases.Length, cycles];
+            var processBeforeNs = new long[phases.Length, cycles];
+            var processAfterNs = new long[phases.Length, cycles];
+            int requestThread = Environment.CurrentManagedThreadId;
+            long threadResolutionNs = RequestCostClock(RequestCostThreadClock, true);
+            long processResolutionNs = RequestCostClock(RequestCostProcessClock, true);
+            Assert.That(threadResolutionNs, Is.GreaterThan(0));
+            Assert.That(processResolutionNs, Is.GreaterThan(0));
             var actualDigests = new string[phases.Length];
             using var burst = new RebindBurstScope();
             var source = PackJson.Read(NormalRebindJson);
@@ -959,7 +1031,7 @@ namespace Sv.Columns.Entities.TlTests
             int slotSize = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.SizeOf<ColumnsSlot>();
             int heldSize = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.SizeOf<ColumnsTimelineHeld>();
             int entitySize = Unity.Collections.LowLevel.Unsafe.UnsafeUtility.SizeOf<Entity>();
-            TestContext.WriteLine(FormattableString.Invariant($"SV-REQUEST-COST SETUP variant={variant} case={scenario} mode={mode} actors={n} chunks={occupancy.Length} occupancy={string.Join(",", occupancy)} descriptorSize={descriptorSize} heldSize={heldSize} slotSize={slotSize} entitySize={entitySize} frequency={System.Diagnostics.Stopwatch.Frequency} jobWorkers={Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount} processors={SystemInfo.processorCount} unity={Application.unityVersion} runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.Replace(' ', '_')} cpu={SystemInfo.processorType.Replace(' ', '_')} tl=fb42b4e9394d131dad67713746e15cb743c6725f"));
+            TestContext.WriteLine(FormattableString.Invariant($"SV-REQUEST-COST SETUP variant={variant} case={scenario} mode={mode} actors={n} chunks={occupancy.Length} occupancy={string.Join(",", occupancy)} descriptorSize={descriptorSize} heldSize={heldSize} slotSize={slotSize} entitySize={entitySize} frequency={System.Diagnostics.Stopwatch.Frequency} jobWorkers={Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount} processors={SystemInfo.processorCount} unity={Application.unityVersion} runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.Replace(' ', '_')} cpu={SystemInfo.processorType.Replace(' ', '_')} threadId={requestThread} threadResolutionNs={threadResolutionNs} processResolutionNs={processResolutionNs} productSha={RequestCostAssemblySha(typeof(ColumnsTimelineRequestSystem))} fixtureSha={RequestCostAssemblySha(typeof(ColumnsTimelineStartTests))} tl=fb42b4e9394d131dad67713746e15cb743c6725f"));
             yield return null;
 
             void Change(int i, bool value, bool bound, ushort timeline)
@@ -990,12 +1062,20 @@ namespace Sv.Columns.Entities.TlTests
                 manager.CompleteAllTrackedJobs();
                 RequireRebindHostBurst(host);
                 ResetRebindProbe(world, requests);
+                Assert.That(Environment.CurrentManagedThreadId, Is.EqualTo(requestThread));
+                long cpuProcessBefore = RequestCostClock(RequestCostProcessClock);
+                long cpuThreadBefore = RequestCostClock(RequestCostThreadClock);
                 long memoryBefore = GC.GetAllocatedBytesForCurrentThread();
                 long timeBefore = System.Diagnostics.Stopwatch.GetTimestamp();
                 requests.Update(world.Unmanaged);
                 manager.CompleteAllTrackedJobs();
                 long timeAfter = System.Diagnostics.Stopwatch.GetTimestamp();
                 long memoryAfter = GC.GetAllocatedBytesForCurrentThread();
+                long cpuThreadAfter = RequestCostClock(RequestCostThreadClock);
+                long cpuProcessAfter = RequestCostClock(RequestCostProcessClock);
+                Assert.That(Environment.CurrentManagedThreadId, Is.EqualTo(requestThread));
+                Assert.That(cpuThreadAfter, Is.GreaterThanOrEqualTo(cpuThreadBefore));
+                Assert.That(cpuProcessAfter, Is.GreaterThanOrEqualTo(cpuProcessBefore));
                 long used = memoryAfter - memoryBefore;
                 RequireRebindBurst(world, requests);
                 Assert.That(RebindHostEntity(manager), Is.EqualTo(hostEntity));
@@ -1034,6 +1114,10 @@ namespace Sv.Columns.Entities.TlTests
                     allocated[phase, cycle] = used;
                     beforeTicks[phase, cycle] = timeBefore;
                     afterTicks[phase, cycle] = timeAfter;
+                    threadBeforeNs[phase, cycle] = cpuThreadBefore;
+                    threadAfterNs[phase, cycle] = cpuThreadAfter;
+                    processBeforeNs[phase, cycle] = cpuProcessBefore;
+                    processAfterNs[phase, cycle] = cpuProcessAfter;
                     if (cycle >= warm)
                     {
                         if (used != 0)
@@ -1159,7 +1243,7 @@ namespace Sv.Columns.Entities.TlTests
                 var measuredTicks = new long[cycles - warm];
                 for (int c = 0; c < cycles; c++)
                 {
-                    TestContext.WriteLine(FormattableString.Invariant($"SV-REQUEST-COST SAMPLE variant={variant} case={scenario} mode={mode} phase={phases[p]} cycle={c} warm={(c < warm ? 1 : 0)} window={(c < warm ? -1 : (c - warm) / window)} beforeTicks={beforeTicks[p, c]} afterTicks={afterTicks[p, c]} ticks={elapsed[p, c]} managed={allocated[p, c]} digest={actualDigests[p]}"));
+                    TestContext.WriteLine(FormattableString.Invariant($"SV-REQUEST-COST SAMPLE variant={variant} case={scenario} mode={mode} phase={phases[p]} cycle={c} warm={(c < warm ? 1 : 0)} window={(c < warm ? -1 : (c - warm) / window)} beforeTicks={beforeTicks[p, c]} afterTicks={afterTicks[p, c]} ticks={elapsed[p, c]} managed={allocated[p, c]} threadBeforeNs={threadBeforeNs[p, c]} threadAfterNs={threadAfterNs[p, c]} threadCpuNs={threadAfterNs[p, c] - threadBeforeNs[p, c]} processBeforeNs={processBeforeNs[p, c]} processAfterNs={processAfterNs[p, c]} processCpuNs={processAfterNs[p, c] - processBeforeNs[p, c]} digest={actualDigests[p]}"));
                     if (c >= warm)
                     {
                         total += allocated[p, c];
