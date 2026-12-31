@@ -1716,8 +1716,10 @@ PHASES = (
     ("19-timing-stock-b", "stock", "timing"),
     ("20-seal", None, "seal"),
 )
-PARENT = "7b3338cb609633ef0c957887c0d95616bc78d7ee"
-PARENT_TREE = "de536bf067dd0ae00feae8fdf003b0560d8bb179"
+PARENT = "964bf0aad3232428ac32db7bd1fb626f74535aa0"
+PARENT_TREE = "b90a80c34931e357f22a05987a95edb0be2c1f91"
+FOURTH = "7b3338cb609633ef0c957887c0d95616bc78d7ee"
+FOURTH_TREE = "de536bf067dd0ae00feae8fdf003b0560d8bb179"
 THIRD = "6876f7b4b128e25d999f7ace35d2af58f201a3b1"
 THIRD_TREE = "501ca08d475f12214e8d64051ba48925a0dad9f6"
 SECOND = "3c1f5adfd8bbd8c4e6d927987d1ec7669ec4f229"
@@ -1764,14 +1766,14 @@ def controller():
     head = owner_context()
     ctrl = Path(os.environ["GITHUB_WORKSPACE"]) / ("sv223-input-" + os.environ["GITHUB_RUN_ID"] + "-1") / "controller"
     tree = require_checkout(ctrl, head)
-    for rev, prior, prior_tree in (("HEAD", PARENT, PARENT_TREE), ("HEAD^", THIRD, THIRD_TREE),
-                                  ("HEAD~2", SECOND, SECOND_TREE), ("HEAD~3", FIRST, FIRST_TREE),
-                                  ("HEAD~4", BASE, BASE_TREE)):
+    for rev, prior, prior_tree in (("HEAD", PARENT, PARENT_TREE), ("HEAD^", FOURTH, FOURTH_TREE),
+                                  ("HEAD~2", THIRD, THIRD_TREE), ("HEAD~3", SECOND, SECOND_TREE),
+                                  ("HEAD~4", FIRST, FIRST_TREE), ("HEAD~5", BASE, BASE_TREE)):
         need(git(ctrl, "show", "-s", "--format=%P", rev).strip() == prior and
              git(ctrl, "rev-parse", rev + "^1^{tree}").strip() == prior_tree,
              "controller exact accepted/failed ancestry mismatch")
     immediate = sorted(git(ctrl, "diff", "--name-status", "HEAD^", "HEAD").splitlines())
-    overall = sorted(git(ctrl, "diff", "--name-status", "HEAD~5", "HEAD").splitlines())
+    overall = sorted(git(ctrl, "diff", "--name-status", "HEAD~6", "HEAD").splitlines())
     need(immediate == sorted("M\t" + p for p in (WORKFLOW,VALIDATOR)) and
          overall == sorted("A\t" + p for p in ACTIONS), "unexpected validation paths")
     need(blob(ctrl, ctrl / OVERLAY_PATH) == OVERLAY and sha(ctrl / OVERLAY_PATH) == OVERLAY_SHA,
@@ -2474,7 +2476,7 @@ class CrossJob:
                             _, issues, _ = session.scan()
                             need(not issues, "; ".join(issues))
                         try:
-                            code = proc.wait(timeout=min(1, remaining))
+                            code = proc.wait(timeout=min(0.05 if self.kind in ("create", "compile", "generate", "ready") else 1, remaining))
                             break
                         except subprocess.TimeoutExpired:
                             pass

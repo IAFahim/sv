@@ -24,7 +24,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -42,7 +42,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify controller literal
@@ -52,7 +52,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
       - name: Verify actual workflow run metadata
         id: guard
@@ -79,7 +79,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -127,7 +127,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Exact pinned stock input
@@ -179,7 +179,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -205,7 +205,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -253,7 +253,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -264,7 +264,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -290,7 +290,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -338,7 +338,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -349,7 +349,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -375,7 +375,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -423,7 +423,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -434,7 +434,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -460,7 +460,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -508,7 +508,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -519,7 +519,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -545,7 +545,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -593,7 +593,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -604,7 +604,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -630,7 +630,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -678,7 +678,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -689,7 +689,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -715,7 +715,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -763,7 +763,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -774,7 +774,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -800,7 +800,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -848,7 +848,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -859,7 +859,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -885,7 +885,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -933,7 +933,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -944,7 +944,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -970,7 +970,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1018,7 +1018,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1029,7 +1029,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1055,7 +1055,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1103,7 +1103,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1114,7 +1114,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1140,7 +1140,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1188,7 +1188,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1199,7 +1199,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1225,7 +1225,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1273,7 +1273,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1284,7 +1284,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1310,7 +1310,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1358,7 +1358,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1369,7 +1369,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1395,7 +1395,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1443,7 +1443,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1454,7 +1454,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1480,7 +1480,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1528,7 +1528,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1539,7 +1539,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1565,7 +1565,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1613,7 +1613,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1624,7 +1624,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
@@ -1650,7 +1650,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false &&
-      github.event.before == '7b3338cb609633ef0c957887c0d95616bc78d7ee' &&
+      github.event.before == '964bf0aad3232428ac32db7bd1fb626f74535aa0' &&
       github.event.after == github.sha &&
       github.run_attempt == 1
     runs-on: [self-hosted, unity]
@@ -1698,7 +1698,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ${{ env.SV_COST_INPUT }}/controller
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           set-safe-directory: false
       - name: Verify predecessor, execute one phase and preserve receipt
@@ -1709,7 +1709,7 @@ jobs:
           ctrl="$GITHUB_WORKSPACE/$SV_COST_INPUT/controller"
           [ -d "$ctrl" ] && [ ! -L "$ctrl" ]
           [ "$(realpath -- "$ctrl")" = "$ctrl" ]
-          printf '%s  %s\n' f956de9985244b508eb7e639a1dbfa4b199e4cc71110259c549f1e112ac22cd8 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
+          printf '%s  %s\n' ac71389656401aff29cc0bca453043304ad6e3c30c7963330c925529e43d6609 "$ctrl/eng/sv223-validation/validate.py" | sha256sum -c -
           printf '%s  %s\n' 78f334ca08e386023a373f8fb05bdc51e3a55eaf27c9ffea8563d6954108d0c9 "$ctrl/eng/sv223-validation/ColumnsTimelineStartTests.cs" | sha256sum -c -
           PYTHONDONTWRITEBYTECODE=1 python3 -B "$ctrl/eng/sv223-validation/validate.py" "$SV_COST_PHASE"
       - name: Upload owned raw evidence
