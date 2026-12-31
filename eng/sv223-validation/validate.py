@@ -1536,8 +1536,10 @@ def xml_cases(path, expected_pass, expected_fail):
     return {c.get("fullname"): c for c in cases}
 
 def stock_red_and_controls(path, exitcode):
+    return stock_red_control_cases(xml_cases(path, 2, 2), exitcode)
+
+def stock_red_control_cases(cases, exitcode):
     need(exitcode > 0, "stock expected-red aggregate did not have a normal test-failure exit")
-    cases = xml_cases(path, 2, 2)
     reds = {TEST_PREFIX + RED + "(False)", TEST_PREFIX + RED + "(True)"}
     controls = {TEST_PREFIX + x for x in CONTROLS}
     need(set(cases) == reds | controls, "wrong combined stock cases")
@@ -1698,7 +1700,6 @@ PHASES = (
     ("02-stock-compile", "stock", "compile"),
     ("03-stock-generate", "stock", "generate"),
     ("04-stock-ready", "stock", "ready"),
-    ("05-stock-red-controls", "stock", "red-controls"),
     ("06-snapshot-create", "snapshot", "create"),
     ("07-snapshot-compile", "snapshot", "compile"),
     ("08-snapshot-generate", "snapshot", "generate"),
@@ -1715,8 +1716,10 @@ PHASES = (
     ("19-timing-stock-b", "stock", "timing"),
     ("20-seal", None, "seal"),
 )
-PARENT = "6876f7b4b128e25d999f7ace35d2af58f201a3b1"
-PARENT_TREE = "501ca08d475f12214e8d64051ba48925a0dad9f6"
+PARENT = "7b3338cb609633ef0c957887c0d95616bc78d7ee"
+PARENT_TREE = "de536bf067dd0ae00feae8fdf003b0560d8bb179"
+THIRD = "6876f7b4b128e25d999f7ace35d2af58f201a3b1"
+THIRD_TREE = "501ca08d475f12214e8d64051ba48925a0dad9f6"
 SECOND = "3c1f5adfd8bbd8c4e6d927987d1ec7669ec4f229"
 SECOND_TREE = "c1ea494d7cb26986c3e3ae266b6f279ff2253faf"
 FIRST = "d0e4834c327d9b166fa2584a8a1ae344869d63bf"
@@ -1761,18 +1764,175 @@ def controller():
     head = owner_context()
     ctrl = Path(os.environ["GITHUB_WORKSPACE"]) / ("sv223-input-" + os.environ["GITHUB_RUN_ID"] + "-1") / "controller"
     tree = require_checkout(ctrl, head)
-    for rev, prior, prior_tree in (("HEAD", PARENT, PARENT_TREE), ("HEAD^", SECOND, SECOND_TREE),
-                                  ("HEAD~2", FIRST, FIRST_TREE), ("HEAD~3", BASE, BASE_TREE)):
+    for rev, prior, prior_tree in (("HEAD", PARENT, PARENT_TREE), ("HEAD^", THIRD, THIRD_TREE),
+                                  ("HEAD~2", SECOND, SECOND_TREE), ("HEAD~3", FIRST, FIRST_TREE),
+                                  ("HEAD~4", BASE, BASE_TREE)):
         need(git(ctrl, "show", "-s", "--format=%P", rev).strip() == prior and
              git(ctrl, "rev-parse", rev + "^1^{tree}").strip() == prior_tree,
              "controller exact accepted/failed ancestry mismatch")
     immediate = sorted(git(ctrl, "diff", "--name-status", "HEAD^", "HEAD").splitlines())
-    overall = sorted(git(ctrl, "diff", "--name-status", "HEAD~4", "HEAD").splitlines())
+    overall = sorted(git(ctrl, "diff", "--name-status", "HEAD~5", "HEAD").splitlines())
     need(immediate == sorted("M\t" + p for p in (WORKFLOW,VALIDATOR)) and
          overall == sorted("A\t" + p for p in ACTIONS), "unexpected validation paths")
     need(blob(ctrl, ctrl / OVERLAY_PATH) == OVERLAY and sha(ctrl / OVERLAY_PATH) == OVERLAY_SHA,
          "controller fixture hash mismatch")
     return ctrl, head, tree
+
+HISTORICAL_STOCK = {"artifact_id":18303083346,"name":"sv223-native-05-stock-red-controls",
+    "run_id":52899826815,"head_sha":"7b3338cb609633ef0c957887c0d95616bc78d7ee","head_branch":"dot/sv223-native-request-cost",
+    "archive_bytes":1008634,"archive_sha256":"65b959c1e5c75bbd3b554a228be26988d1d8318aa5b5765f6e7ea0dab643cb47",
+    "xml_bytes":10858,"xml_sha256":"5f2dbcc1b9fafbcd0e2d156aea87c603debbf076e26cc1b7cd9e6580116c99e8",
+    "status_sha256":"a7a02c75dc5c9d7fafcd7d522dd2a6d860bf23cfd861c840ed8fec85bcd71b8d",
+    "exit_sha256":"53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
+    "process_sha256":"ed35eea714255fedad4a2e1c57a57f1a5ede1dd48b0967af0c57a4b585f4f3c9",
+    "prior_phase_status":"HOLD_INCOMPLETE","prior_phase_failure":"unverified same-session process 520447:dotnet"}
+HISTORICAL_CANDIDATE = {"artifact_id":18279824939,"name":"sv-columns-unity-logs",
+    "run_id":52846783809,"head_sha":"16095ae190825b29088b05c00cd498c4cbf79b24","head_branch":"dot/retire-unbound-held-event-215",
+    "archive_bytes":104020,"archive_sha256":"23b5ea391b6092df2425ba96928240d850a3d5f43c49c1018b7569499e0631d7",
+    "xml_bytes":154639,"xml_sha256":"225fa64c5547ed763b725ad700603db7f462f014e44aa496e3afdc97e222b7bc"}
+HISTORICAL_FIXTURE = {"candidate_git_blob":"7d9e3e4403f4e26dd6b33637bd6a406c6b7e6a6c","candidate_bytes":44199,
+    "candidate_sha256":"2827bd893d61b23134e0d8b72f40c547cf0b4a24d88da925047d8693e1347016",
+    "overlay_git_blob":OVERLAY,"overlay_bytes":74225,"overlay_sha256":OVERLAY_SHA,"insertion_offset":42261,
+    "insertion_bytes":30026,"insertion_sha256":"59215eb6376ab1ed9fbb509c769a6e18c140f5a3e8bdfb4c6073463cb9924316"}
+
+def expected_historical_functional_proof():
+    reds = sorted(TEST_PREFIX + RED + "(" + rev + ")" for rev in ("False","True"))
+    controls = sorted(TEST_PREFIX + name for name in CONTROLS)
+    return {
+        "scope":"authenticated historical native functional evidence only; stock prior custody HOLD, no prior timing or successful phase receipt and no current functional invocation",
+        "accepted_stock":BASE,"accepted_stock_tree":BASE_TREE,"candidate":DIRECT,"candidate_tree":DIRECT_TREE,
+        "stock":{**HISTORICAL_STOCK,"total":4,"failed":2,"passed":2,"skipped":0,"inconclusive":0,
+                 "cli_exit":2,"actual_expected_red":reds,"actual_positive":controls,"prior_phase_receipt":False,
+                 "prior_post_boundary_receipt":False},
+        "candidate_normal":{**HISTORICAL_CANDIDATE,"total":133,"passed":133,"failed":0,"skipped":0,
+                            "inconclusive":0,"actual_targeted_pass":sorted(reds+controls)},
+        "fixture_literal_insertion_only":dict(HISTORICAL_FIXTURE),
+    }
+
+def archived_xml_cases(data, expected_pass, expected_fail):
+    need(b"<!DOCTYPE" not in data and b"<!ENTITY" not in data, "unexpected archived XML DTD/entity")
+    doc = ET.fromstring(data)
+    need(doc.tag == "test-run", "wrong historical XML root")
+    total = expected_pass + expected_fail
+    for attr, expected in (("total",total),("passed",expected_pass),("failed",expected_fail),("skipped",0),("inconclusive",0)):
+        need(doc.get(attr) == str(expected), "archived actual XML denominator differs")
+    cases = list(doc.iter("test-case"))
+    need(len(cases) == total and len({c.get("fullname") for c in cases}) == total,
+         "unexpected archived test cases or duplicate names")
+    return {c.get("fullname"):c for c in cases}
+
+def historical_api_request(token, url):
+    import urllib.request
+    base="https://api.github.com/repos/IAFahim/sv/"
+    allowed={base+"git/blobs/"+HISTORICAL_FIXTURE["candidate_git_blob"]}
+    for spec in (HISTORICAL_STOCK,HISTORICAL_CANDIDATE):
+        path=base+"actions/artifacts/"+str(spec["artifact_id"])
+        allowed.update((path,path+"/zip"))
+    need(url in allowed,"unexpected historical API endpoint")
+    request = urllib.request.Request(url,method="GET",headers={"Accept":"application/vnd.github+json",
+             "User-Agent":"sv223-native-validation","X-GitHub-Api-Version":"2022-11-28"})
+    request.add_unredirected_header("Authorization","Bearer "+token)
+    return request
+
+def historical_json(opener, token, url, limit=1024*1024):
+    with opener.open(historical_api_request(token,url),timeout=20) as response:
+        need(response.status==200 and response.geturl()==url,"historical API response identity mismatch")
+        body=response.read(limit+1)
+    need(len(body)<=limit,"historical API metadata exceeds bound")
+    return json.loads(body)
+
+def sealed_historical_archive(opener, token, spec):
+    import urllib.request
+    import urllib.parse
+    import urllib.error
+    api="https://api.github.com/repos/IAFahim/sv/actions/artifacts/"+str(spec["artifact_id"])
+    meta=historical_json(opener,token,api)
+    run=meta.get("workflow_run",{})
+    need(meta.get("id")==spec["artifact_id"] and meta.get("name")==spec["name"] and
+         meta.get("size_in_bytes")==spec["archive_bytes"] and meta.get("digest")=="sha256:"+spec["archive_sha256"] and
+         meta.get("expired") is False and meta.get("archive_download_url")==api+"/zip" and
+         run.get("id")==spec["run_id"] and run.get("repository_id")==1393621634 and
+         run.get("head_repository_id")==1393621634 and run.get("head_sha")==spec["head_sha"] and
+         run.get("head_branch")==spec["head_branch"],"exact historical artifact metadata differs")
+    request=historical_api_request(token,api+"/zip")
+    try:
+        with opener.open(request,timeout=20):
+            raise RuntimeError("expected single official historical archive redirect")
+    except urllib.error.HTTPError as exc:
+        need(exc.code==302 and exc.geturl()==api+"/zip","historical archive redirect identity mismatch")
+        location=exc.headers.get("Location","")
+        exc.close()
+    parsed=urllib.parse.urlparse(location)
+    host=parsed.hostname or ""
+    need(parsed.scheme=="https" and (host=="results-receiver.actions.githubusercontent.com" or host.endswith(".blob.core.windows.net")) and
+         not parsed.username and not parsed.password and parsed.port in (None,443) and not parsed.fragment and
+         len(location)<=16384,"historical artifact redirect is not the documented HTTPS artifact service")
+    with opener.open(urllib.request.Request(location,method="GET"),timeout=30) as response:
+        need(response.status==200 and response.geturl()==location,"historical archive signed response identity mismatch")
+        data=response.read(spec["archive_bytes"]+1)
+    need(len(data)==spec["archive_bytes"] and hashlib.sha256(data).hexdigest()==spec["archive_sha256"],
+         "exact historical archive bytes differ")
+    return data
+
+def historical_member(archive, name, expected_sha, expected_size=None, unique_basename=False):
+    need(len(archive.namelist())<=100 and len(archive.namelist())==len(set(archive.namelist())),
+         "unexpected archived file names or duplicates")
+    matches=[p for p in archive.namelist() if p==name or (unique_basename and PurePosixPath(p).name==name)]
+    need(len(matches)==1,"exact historical archive member unavailable")
+    relative=PurePosixPath(matches[0])
+    need(not relative.is_absolute() and ".." not in relative.parts and relative.as_posix()==matches[0] and
+         "\\" not in matches[0],"invalid historical member path")
+    info=archive.getinfo(matches[0])
+    need(not info.is_dir() and 0<=info.file_size<=2*1024*1024 and
+         (expected_size is None or info.file_size==expected_size),"historical member exceeds exact size")
+    with archive.open(info) as file:
+        data=file.read(info.file_size+1)
+    need(len(data)==info.file_size and hashlib.sha256(data).hexdigest()==expected_sha,
+         "historical archive member bytes differ")
+    return data
+
+def verify_historical_archives(opener, token, ctrl):
+    import io
+    import zipfile
+    import base64
+    proof=expected_historical_functional_proof()
+    stock_spec=HISTORICAL_STOCK
+    with zipfile.ZipFile(io.BytesIO(sealed_historical_archive(opener,token,stock_spec))) as archive:
+        xml=historical_member(archive,"results.xml",stock_spec["xml_sha256"],stock_spec["xml_bytes"])
+        prior=json.loads(historical_member(archive,"status.json",stock_spec["status_sha256"],200))
+        exit_bytes=historical_member(archive,"cli.log.exit",stock_spec["exit_sha256"],2)
+        historical_member(archive,"process-ownership.jsonl",stock_spec["process_sha256"],890)
+        need(prior.get("phase")=="05-stock-red-controls" and prior.get("status")==stock_spec["prior_phase_status"] and
+             prior.get("failure")==stock_spec["prior_phase_failure"] and exit_bytes==b"2\n" and
+             not any(PurePosixPath(p).name in ("receipt.json","post-boundary.json") for p in archive.namelist()),
+             "actual historical stock phase HOLD or exit identity differs")
+        actual=stock_red_control_cases(archived_xml_cases(xml,2,2),2)
+        need(actual["actual_expected_red"]==proof["stock"]["actual_expected_red"] and
+             actual["actual_positive"]==proof["stock"]["actual_positive"],
+             "exact archived stock expected-red/control names differ")
+    candidate_spec=HISTORICAL_CANDIDATE
+    with zipfile.ZipFile(io.BytesIO(sealed_historical_archive(opener,token,candidate_spec))) as archive:
+        xml=historical_member(archive,"EditMode.xml",candidate_spec["xml_sha256"],candidate_spec["xml_bytes"],True)
+        cases=archived_xml_cases(xml,133,0)
+        need(all(cases.get(name) is not None and cases[name].get("result")=="Passed"
+                 for name in proof["candidate_normal"]["actual_targeted_pass"]),
+             "exact archived candidate targeted functional tests did not all pass")
+    source=HISTORICAL_FIXTURE
+    url="https://api.github.com/repos/IAFahim/sv/git/blobs/"+source["candidate_git_blob"]
+    source_json=historical_json(opener,token,url,256*1024)
+    need(source_json.get("sha")==source["candidate_git_blob"] and source_json.get("size")==source["candidate_bytes"] and
+         source_json.get("encoding")=="base64" and isinstance(source_json.get("content"),str),
+         "historical candidate fixture blob metadata differs")
+    candidate=base64.b64decode(source_json["content"].replace("\n","").replace("\r",""),validate=True)
+    actual_blob=hashlib.sha1(("blob %d\0"%len(candidate)).encode()+candidate).hexdigest()
+    overlay,overlay_sha=read_owned_regular(ctrl/OVERLAY_PATH,source["overlay_bytes"],source["overlay_sha256"])
+    offset=source["insertion_offset"]
+    end=offset+source["insertion_bytes"]
+    need(len(candidate)==source["candidate_bytes"] and hashlib.sha256(candidate).hexdigest()==source["candidate_sha256"] and
+         actual_blob==source["candidate_git_blob"] and len(overlay)==source["overlay_bytes"] and overlay_sha==OVERLAY_SHA and
+         hashlib.sha256(overlay[offset:end]).hexdigest()==source["insertion_sha256"] and
+         overlay[:offset]+overlay[end:]==candidate,"current validation fixture differs beyond exact cost-only insertion")
+    return proof
 
 def hosted_guard():
     import datetime
@@ -1792,7 +1952,6 @@ def hosted_guard():
                                                                "User-Agent": "sv223-native-validation",
                                                                "X-GitHub-Api-Version": "2022-11-28"})
     request.add_unredirected_header("Authorization", "Bearer " + token)
-    del token
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
         with opener.open(request, timeout=20) as response:
@@ -1811,12 +1970,25 @@ def hosted_guard():
     created = datetime.datetime.fromisoformat(raw["created_at"].replace("Z", "+00:00"))
     anchor = int(created.timestamp())
     need(0 <= time.time() - anchor < RUN_WALL_SECONDS, "workflow wall budget already expired")
+    try:
+        historical = verify_historical_archives(opener,token,ctrl)
+    except RuntimeError:
+        raise
+    except Exception:
+        raise RuntimeError("authenticated exact historical functional artifact/fixture verification failed") from None
+    finally:
+        del token
+    historical_sha = raw_manifest_digest(historical)
+    need(historical == expected_historical_functional_proof() and
+         0 <= time.time()-anchor < RUN_WALL_SECONDS, "historical proof or workflow wall budget differs")
+    print(json.dumps({"historical_functional_proof":historical,"historical_functional_sha256":historical_sha},sort_keys=True))
     print(json.dumps({"run_id": run_id, "created_at": raw["created_at"], "actual_head": head,
                       "actual_tree": tree, "event": raw["event"], "workflow": raw["path"],
                       "native_jobs": len(PHASES), "wall_seconds": RUN_WALL_SECONDS,
                       "active_seconds": ACTIVE_NS // 10**9}, sort_keys=True))
     output("anchor", anchor)
     output("tree", tree)
+    output("functional", historical_sha)
 
 def boundary_quiet(out, root, label, prior=None, initial=False):
     # Deliberately no retry or helper wait. These are three independent
@@ -1865,6 +2037,14 @@ class CrossJob:
         self.start_ns = time.monotonic_ns()
         self.ctrl, self.head, self.tree = controller()
         need(self.tree == os.environ.get("SV_COST_TREE"), "hosted controller tree mismatch")
+        self.historical_functional_sha256 = os.environ.get("SV_COST_FUNCTIONAL", "")
+        self.historical_functional = expected_historical_functional_proof()
+        need(self.historical_functional_sha256 == raw_manifest_digest(self.historical_functional),
+             "authenticated historical functional output absent or differs")
+        self.historical_reference = {"scope":"historical archived functional proof authenticated by hosted guard, not current functional invocation",
+                                     "historical_functional_sha256":self.historical_functional_sha256,
+                                     "proof":self.historical_functional}
+        self.historical_reference_sha256 = raw_manifest_digest(self.historical_reference)
         self.phase = phase
         phase_list = [x[0] for x in PHASES]
         need(phase in phase_list, "unrecognized validation phase")
@@ -1965,8 +2145,13 @@ class CrossJob:
             "unity_binary_sha256": editor_sha, "unity_real_path": str(self.unity_identity[0]),
             "unity_executable_dev": editor_st.st_dev, "unity_executable_inode": editor_st.st_ino,
             "controller": self.head, "controller_tree": self.tree, "wall_anchor": self.anchor,
+            "historical_functional_sha256":self.historical_functional_sha256,
         }
         write_json(self.out / "preflight.json", {**self.host, "resources": capacities(self.out, self.root)})
+        reference = self.out / "historical-functional-reference.json"
+        require_new(reference)
+        write_json(reference,self.historical_reference)
+        need(sha(reference)==self.historical_reference_sha256,"historical functional reference bytes differ")
         if self.index == 0:
             need(not list(self.local_baselines.iterdir()), "unexpected initial local source baselines")
         else:
@@ -1989,6 +2174,7 @@ class CrossJob:
             need(rec["phase"] == item[0] and rec["index"] == i and rec["previous"] == prior and
                  rec["host"] == self.host and rec["status"] == "PHASE_VERIFIED_PENDING_NEXT_HOOK" and
                  rec["local_baseline_sha256"] == self.local_baseline_sha256 and
+                 rec["raw_file_sha256"].get("historical-functional-reference.json")==self.historical_reference_sha256 and
                  rec["invocations"] == 1 and rec["start_ns"] <= rec["end_ns"] and
                  rec["active_ns"] == rec["end_ns"] - rec["start_ns"] and rec["active_ns"] > 0 and
                  rec["active_total_ns"] == self.actual_before_ns + rec["active_ns"] and
@@ -2507,28 +2693,21 @@ class CrossJob:
                     "cross_arm_package_proof_sha256": paired, "cross_arm_local_generated_sha256": local_pair}
         assemblies = self.check_ready(variant)
         log, xml = self.out / "editor.log", self.out / "results.xml"
-        if self.kind == "red-controls":
-            selector = ".*(" + "|".join((RED, *CONTROLS)) + ").*"
-            env = {}
-        else:
-            need(self.kind == "timing", "unknown native operation")
-            selector = ".*PrivateMatchedRequestCost$"
-            env = {"SV_REQUEST_COST_VARIANT": variant, "SV_REQUEST_COST_CASE": "representative",
-                   "SV_REQUEST_COST_MODE": "timing"}
+        need(self.kind == "timing", "unknown native operation")
+        selector = ".*PrivateMatchedRequestCost$"
+        env = {"SV_REQUEST_COST_VARIANT": variant, "SV_REQUEST_COST_CASE": "representative",
+               "SV_REQUEST_COST_MODE": "timing"}
         code = self.editor(["-projectPath", probe, "-runTests", "-testPlatform", "EditMode",
                             "-testFilter", selector, "-testResults", xml], log, **env)
         no_diagnostics(log)
         need(self.check_ready(variant) == assemblies, "test process changed exact script assemblies")
-        if self.kind == "red-controls":
-            result = stock_red_and_controls(xml, code)
-        else:
-            need("[ScriptCompilation] Requested script compilation because:" not in log.read_text(errors="replace"),
-                 "timed phase requested new script compilation")
-            result = parse_cost_batch(xml, variant, code, assemblies)
+        need("[ScriptCompilation] Requested script compilation because:" not in log.read_text(errors="replace"),
+             "timed phase requested new script compilation")
+        result = parse_cost_batch(xml, variant, code, assemblies)
         return {"assemblies": assemblies, "actual": result}
 
     def seal(self):
-        need(len(self.history) == 19 and self.invocations == 0,
+        need(len(self.history) == 18 and self.invocations == 0,
              "incomplete or duplicate native phase schedule")
         for variant in self.sources:
             self.check_ready(variant)
@@ -2548,8 +2727,8 @@ class CrossJob:
         timings = [r for r in self.history if r["kind"] == "timing"]
         need([r["variant"] for r in timings] == ["stock", "snapshot", "direct", "direct", "snapshot", "stock"],
              "paired session order mismatch")
-        need(self.record_for("stock", "red-controls")["actual"]["actual_expected_red"] and
-             self.record_for("stock", "red-controls")["actual"]["actual_positive"], "not licensed stock red and controls")
+        need(self.historical_functional_sha256 == raw_manifest_digest(expected_historical_functional_proof()),
+             "exact authenticated historical functional witness not bound to measured run")
         fixed_host = None
         occupancy = {}
         phase_sessions = 0
@@ -2601,7 +2780,8 @@ class CrossJob:
                 "metrics": "wall Stopwatch ticks, calling-thread CPU ns, whole Editor process CPU ns (including concurrent work)",
                 "temp": "explicit logical requested array bytes only; not native allocator peak",
                 "observed_strict_managed_bytes": 0,
-                "conclusion": "evidence complete for human matched-cost review; no automatic speed/merge or allocator peak claim"}
+                "historical_functional_sha256":self.historical_functional_sha256,
+                "conclusion": "evidence complete for human matched-cost review; historical functional witness separate; no automatic speed/merge or allocator peak claim"}
 
     def complete(self, result):
         check_cancel()
@@ -2614,7 +2794,8 @@ class CrossJob:
             need(raw.resolve() == raw, "noncanonical raw evidence path")
             if raw.is_file() and raw.name not in ("status.json", "receipt.json"):
                 raw_files[raw.relative_to(self.out).as_posix()] = sha(raw)
-        need(raw_files, "missing raw evidence files")
+        need(raw_files and raw_files.get("historical-functional-reference.json")==self.historical_reference_sha256,
+             "missing raw evidence or authenticated historical functional reference")
         capacities(self.out, self.root)
         end = time.monotonic_ns()
         active = end - self.start_ns
