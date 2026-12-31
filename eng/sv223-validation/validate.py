@@ -1089,9 +1089,61 @@ def safe_local_rel(relative):
 def owned_local_dir(path):
     return path.is_dir() and path.resolve() == path and path.stat().st_uid == os.geteuid()
 
+def read_local_regular(root, relative, limit, expected=None, expected_size=None, expected_mode=None):
+    check_cancel()
+    need(safe_local_rel(relative) and owned_local_dir(root), "invalid owned local source path")
+    parts = PurePosixPath(relative).parts
+    base = root.lstat()
+    need(stat.S_ISDIR(base.st_mode) and base.st_uid == os.geteuid(), "invalid local source root")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    def ident(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    try:
+        opened = os.fstat(fd)
+        need((opened.st_dev, opened.st_ino, opened.st_uid) == (base.st_dev, base.st_ino, base.st_uid),
+             "local source root identity changed")
+        for name in parts[:-1]:
+            before = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            need(stat.S_ISDIR(before.st_mode) and before.st_uid == os.geteuid() and before.st_dev == base.st_dev,
+                 "linked, foreign or different-device local source directory")
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                after = os.fstat(child)
+                live = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                need((before.st_dev, before.st_ino, before.st_uid, before.st_mode) ==
+                     (after.st_dev, after.st_ino, after.st_uid, after.st_mode) ==
+                     (live.st_dev, live.st_ino, live.st_uid, live.st_mode),
+                     "local source ancestor identity changed")
+            except BaseException:
+                os.close(child)
+                raise
+            os.close(fd)
+            fd = child
+        name = parts[-1]
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        mode = stat.S_IMODE(st.st_mode)
+        need(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_dev == base.st_dev and
+             st.st_nlink == 1 and 0 <= st.st_size <= limit and
+             (expected_size is None or st.st_size == expected_size) and
+             (expected_mode is None or mode == expected_mode), "invalid local source regular file, size or mode")
+        value = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        with os.fdopen(value, "rb") as handle:
+            need(ident(os.fstat(handle.fileno())) == ident(st), "local source identity changed before read")
+            data = handle.read(limit+1)
+            need(len(data) == st.st_size and ident(os.fstat(handle.fileno())) == ident(st),
+                 "local source identity changed during read")
+        need(ident(os.stat(name, dir_fd=fd, follow_symlinks=False)) == ident(st),
+             "local source identity changed after read")
+        digest = hashlib.sha256(data).hexdigest()
+        need(expected is None or digest == expected, "current local source hash differs from receipt")
+        return data, digest, mode
+    finally:
+        os.close(fd)
+
 def local_inventory(repo, relative, expected_count):
     report = {"package_path": relative, "expected_tracked_files": expected_count,
-              "tracked_paths": [], "untracked_paths": [],
+              "tracked_paths": [], "tracked_index": {}, "untracked_paths": [],
               "directories": [], "files": {}, "missing_tracked_paths": [], "extra_paths": [],
               "blocked": [], "sensitive_or_invalid_paths_rejected": 0, "bytes_hashed": 0}
     root = repo / relative
@@ -1099,8 +1151,9 @@ def local_inventory(repo, relative, expected_count):
         report["blocked"].append({"reason": "missing or noncanonical local package root"})
         return report
 
+    root_device = root.lstat().st_dev
     try:
-        values = git(repo, "ls-files", "-z", "--cached", "--", relative).split("\0")
+        values = git(repo, "ls-files", "-z", "--stage", "--cached", "--", relative).split("\0")
         values = [value for value in values if value]
     except (OSError, subprocess.SubprocessError, UnicodeError):
         report["blocked"].append({"reason": "could not obtain tracked index inventory"})
@@ -1110,16 +1163,24 @@ def local_inventory(repo, relative, expected_count):
         return report
     tracked = set()
     for value in values:
-        if not value.startswith(relative + "/"):
+        parts = value.split("\t", 1)
+        if len(parts) != 2 or not parts[1].startswith(relative + "/"):
             report["sensitive_or_invalid_paths_rejected"] += 1
             continue
-        rel = value[len(relative)+1:]
+        header, full = parts
+        rel = full[len(relative)+1:]
         if not safe_local_rel(rel):
             report["sensitive_or_invalid_paths_rejected"] += 1
             continue
+        header_match = re.fullmatch(r"(100644|100755) ([a-f0-9]{40}) 0", header)
+        if header_match is None:
+            report["blocked"].append({"relative": rel, "reason": "unsupported index mode or stage"})
+            continue
         if rel in tracked:
             report["blocked"].append({"relative": rel, "reason": "duplicate inventory path"})
+            continue
         tracked.add(rel)
+        report["tracked_index"][rel] = {"mode": header_match[1], "blob": header_match[2]}
     report["tracked_paths"] = sorted(tracked)
     expected_dirs = {p.as_posix() for rel in tracked for p in PurePosixPath(rel).parents if p.as_posix() != "."}
     if len(tracked) != expected_count:
@@ -1143,7 +1204,7 @@ def local_inventory(repo, relative, expected_count):
             try:
                 info = os.fstat(fd)
                 live = base.lstat()
-                if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or
+                if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_dev != root_device or
                     (info.st_dev, info.st_ino) != (live.st_dev, live.st_ino) or base.resolve() != base):
                     report["blocked"].append({"reason": "local directory identity changed before listing"})
                     continue
@@ -1167,8 +1228,8 @@ def local_inventory(repo, relative, expected_count):
                             report["blocked"].append({"relative": rel, "reason": "local entry disappeared or is unreadable"})
                             continue
                         if stat.S_ISDIR(st.st_mode):
-                            if not owned_local_dir(path):
-                                report["blocked"].append({"relative": rel, "reason": "linked or nonowned directory"})
+                            if st.st_dev != root_device or not owned_local_dir(path):
+                                report["blocked"].append({"relative": rel, "reason": "linked, foreign or different-device directory"})
                                 continue
                             if len(actual_dirs) >= LOCAL_MAX_DIRS:
                                 report["blocked"].append({"reason": "local directory bound exceeded"})
@@ -1193,9 +1254,12 @@ def local_inventory(repo, relative, expected_count):
                                 report["blocked"].append({"relative": rel, "reason": "bounded local source bytes exceeded"})
                                 report["files"][rel] = {"classification": kind, "sha256": None}
                                 continue
-                            data, digest = read_owned_regular(path, LOCAL_MAX_FILE)
+                            data, digest, mode = read_local_regular(root, rel, LOCAL_MAX_FILE)
+                            if kind == "tracked":
+                                need(bool(mode & 0o111) == (report["tracked_index"][rel]["mode"] == "100755"),
+                                     "tracked executable mode differs from index")
                             total += len(data)
-                            report["files"][rel] = {"classification": kind, "bytes": len(data), "sha256": digest}
+                            report["files"][rel] = {"classification": kind, "bytes": len(data), "sha256": digest, "mode": mode}
                         except (OSError, RuntimeError):
                             check_cancel()
                             report["files"][rel] = {"classification": kind, "sha256": None}
@@ -1222,7 +1286,10 @@ def local_inventory_diff(before, after):
         changed = {p: {"before": a[p], "after": b[p]} for p in sorted(set(a) & set(b)) if a[p] != b[p]}
         added = {p: b[p] for p in sorted(set(b) - set(a))}
         missing = {p: a[p] for p in sorted(set(a) - set(b))}
-        row = {"added": added, "missing": missing, "changed": changed,
+        ai, bi = old["tracked_index"], current["tracked_index"]
+        index_changed = {p: {"before": ai.get(p), "after": bi.get(p)}
+                         for p in sorted(set(ai) | set(bi)) if ai.get(p) != bi.get(p)}
+        row = {"added": added, "missing": missing, "changed": changed, "tracked_index_changed": index_changed,
                "additional_directories": sorted(set(current["directories"]) - set(old["directories"])),
                "missing_directories": sorted(set(old["directories"]) - set(current["directories"])),
                "actual_extra_paths": current["extra_paths"],
@@ -1233,6 +1300,212 @@ def local_inventory_diff(before, after):
         changes[name] = row
         good = good and not any(row.values()) and len(b) == current["expected_tracked_files"] and old == current
     return good, changes
+
+LOCAL_GENERATED_ARCHIVE_SHA256 = "31954ade1d484e591eaab0a62cb20b6cc5859fe555309004c039080a77ebb996"
+LOCAL_GENERATED_STRUCTURAL_SHA256 = "bf1a2f60cfaeee426fa6298ed997e922addd8c708bbc6af18fcede9227352b98"
+LOCAL_GENERATED_LIMIT = 64 * 1024
+LOCAL_GENERATED_TOTAL_LIMIT = 8 * 1024 * 1024
+LOCAL_GENERATED_RULES = json.loads(r'''{"com.sv.columns":{"Sv.Columns.Unity.Tests/Sv.Columns.Unity.Tests.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Unity.Tests","asmdef":"Sv.Columns.Unity.Tests/Sv.Columns.Unity.Tests.asmdef","asmdef_git":"e9a2b9db333d959beaaf883a14c09501dd22d0d5","prefix":"stock-package","old_bytes":2275,"old_sha256":"8a4dd6a82256f1263868d75b8349e6469907933a9b7b3a43ce7a208bf571d60d"},"Sv.Columns.Unity/Sv.Columns.Unity.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Unity","asmdef":"Sv.Columns.Unity/Sv.Columns.Unity.asmdef","asmdef_git":"25f07b698a17f6b75f4c8e818edce7452e6f9bf8","prefix":"stock-package","old_bytes":2109,"old_sha256":"868c791837085c0401edb7fbbea315007f1792e2b820a1ffac5d1bda66db0957"},"Sv.Columns/Sv.Columns.gen.csproj":{"kind":"project","assembly":"Sv.Columns","asmdef":"Sv.Columns/Sv.Columns.asmdef","asmdef_git":"4c7e95b061c26e4b72bf8533e2490d20f56c4390","prefix":"stock-package","old_bytes":1823,"old_sha256":"b6bc6c3b3d18308bafdffe1df858f7f7005a98f7364628d60746815d7cd8c7f6"}},"com.sv.columns.entities":{"Sv.Columns.Entities.Authoring/Sv.Columns.Entities.Authoring.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.Authoring","asmdef":"Sv.Columns.Entities.Authoring/Sv.Columns.Entities.Authoring.asmdef","asmdef_git":"4f9ac051440c2d6642db0c86acacccaa59bfda8a","prefix":"stock-package","old_bytes":2883,"old_sha256":"4e3978e805018534f768a4c6b385f8c8c00ac4b21f6036db74e651b672720691"},"Sv.Columns.Entities.Authoring/Sv.Columns.Entities.Authoring.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.Authoring","asmdef":"Sv.Columns.Entities.Authoring/Sv.Columns.Entities.Authoring.asmdef","asmdef_git":"4f9ac051440c2d6642db0c86acacccaa59bfda8a","prefix":"none","old_bytes":1531,"old_sha256":"b5c13fb3b3db00af5bfcc0290fe0ca07f6e6d737967fc247c5e13ef057e1ca7f"},"Sv.Columns.Entities.Editor.Studio/Sv.Columns.Entities.Editor.Studio.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.Editor.Studio","asmdef":"Sv.Columns.Entities.Editor.Studio/Sv.Columns.Entities.Editor.Studio.asmdef","asmdef_git":"2d2bf2e3527e41dba6cae43e1a4afe7903539170","prefix":"stock-package","old_bytes":3079,"old_sha256":"3784df81009d798d2fef72ee7423d3ee425c6183bc6442219b24a7b9c8261645"},"Sv.Columns.Entities.Editor.Studio/Sv.Columns.Entities.Editor.Studio.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.Editor.Studio","asmdef":"Sv.Columns.Entities.Editor.Studio/Sv.Columns.Entities.Editor.Studio.asmdef","asmdef_git":"2d2bf2e3527e41dba6cae43e1a4afe7903539170","prefix":"none","old_bytes":1535,"old_sha256":"1d456ca4e2a213036d366ea7d6355f705c977a855beb905b698ccdd40718d59a"},"Sv.Columns.Entities.Editor/Sv.Columns.Entities.Editor.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.Editor","asmdef":"Sv.Columns.Entities.Editor/Sv.Columns.Entities.Editor.asmdef","asmdef_git":"8c9cdb6cea75e4bdaa215216968b6d47eeeeecb2","prefix":"stock-package","old_bytes":3019,"old_sha256":"15f09c614257e3ec3a986988be16b6d8556a1962427f8eb6b42f3fec127685ed"},"Sv.Columns.Entities.Editor/Sv.Columns.Entities.Editor.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.Editor","asmdef":"Sv.Columns.Entities.Editor/Sv.Columns.Entities.Editor.asmdef","asmdef_git":"8c9cdb6cea75e4bdaa215216968b6d47eeeeecb2","prefix":"none","old_bytes":1528,"old_sha256":"7490280e328dcdc9cc0324f930dc79e8de8013f5302c46b12d4de98076c7fffd"},"Sv.Columns.Entities.TestGlue/Sv.Columns.Entities.TestGlue.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.TestGlue","asmdef":"Sv.Columns.Entities.TestGlue/Sv.Columns.Entities.TestGlue.asmdef","asmdef_git":"7034e623f7dcde0b9f305e43eeda71e9affe1945","prefix":"stock-package","old_bytes":3604,"old_sha256":"d2d1faf02707d6e966b3f5dde227c691e6b6502b731289ab8c3f5372633ba944"},"Sv.Columns.Entities.TestGlue/Sv.Columns.Entities.TestGlue.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.TestGlue","asmdef":"Sv.Columns.Entities.TestGlue/Sv.Columns.Entities.TestGlue.asmdef","asmdef_git":"7034e623f7dcde0b9f305e43eeda71e9affe1945","prefix":"none","old_bytes":1530,"old_sha256":"9bae0a74ab65848ffc13a3756764dbb0fde3a11217586e8131a6c75c68a9b11d"},"Sv.Columns.Entities.TestHud/Sv.Columns.Entities.TestHud.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.TestHud","asmdef":"Sv.Columns.Entities.TestHud/Sv.Columns.Entities.TestHud.asmdef","asmdef_git":"b7e2c34ba5531925808b47d3c47cdf076a444eab","prefix":"stock-package","old_bytes":3601,"old_sha256":"b40c6a6f0e9c63e25f2e01192a1655d4d09fe573cb325a9077a74ee210852d81"},"Sv.Columns.Entities.TestHud/Sv.Columns.Entities.TestHud.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.TestHud","asmdef":"Sv.Columns.Entities.TestHud/Sv.Columns.Entities.TestHud.asmdef","asmdef_git":"b7e2c34ba5531925808b47d3c47cdf076a444eab","prefix":"none","old_bytes":1529,"old_sha256":"77777406da37d4e6b7c56b43e34a357ff8e1a53a6d62cc66b4bfec7a0ba64720"},"Sv.Columns.Entities.Tests/Sv.Columns.Entities.Tests.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.Tests","asmdef":"Sv.Columns.Entities.Tests/Sv.Columns.Entities.Tests.asmdef","asmdef_git":"1aa373901bfdb502d578bcb36462d225018cd169","prefix":"stock-package","old_bytes":3516,"old_sha256":"4dd56fb5e1c41cbeff2015ac533be71240ab48eae9d3eefe313471019326d2db"},"Sv.Columns.Entities.Tests/Sv.Columns.Entities.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.Tests","asmdef":"Sv.Columns.Entities.Tests/Sv.Columns.Entities.Tests.asmdef","asmdef_git":"1aa373901bfdb502d578bcb36462d225018cd169","prefix":"none","old_bytes":1527,"old_sha256":"a5b3bc054d0a64121cab5b03a462048e3ff315dc2b397172f9f0997b8ee3d4a6"},"Sv.Columns.Entities.Tl.Editor/Sv.Columns.Entities.Tl.Editor.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.Tl.Editor","asmdef":"Sv.Columns.Entities.Tl.Editor/Sv.Columns.Entities.Tl.Editor.asmdef","asmdef_git":"836453b85452653bd9a4267596465583c6ec0c69","prefix":"stock-package","old_bytes":3825,"old_sha256":"8784f817f2ddbe8fd1887f1db3a3ef0cd09ebdfaf482df141d80db664d7a5069"},"Sv.Columns.Entities.Tl.Editor/Sv.Columns.Entities.Tl.Editor.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.Tl.Editor","asmdef":"Sv.Columns.Entities.Tl.Editor/Sv.Columns.Entities.Tl.Editor.asmdef","asmdef_git":"836453b85452653bd9a4267596465583c6ec0c69","prefix":"tl-source","old_bytes":1646,"old_sha256":"fcd3e8655e17abc44e511993dc6d6fa193bb89de6aacc85e5284758980491d1e"},"Sv.Columns.Entities.Tl/Sv.Columns.Entities.Tl.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.Tl","asmdef":"Sv.Columns.Entities.Tl/Sv.Columns.Entities.Tl.asmdef","asmdef_git":"54da4c89181c003158a6b99c433134f27d1fbe1d","prefix":"stock-package","old_bytes":3376,"old_sha256":"cb29f2449f4c9eca0e88536ee4ca2e250547a9f6667b1791f89a2aa57f37ece7"},"Sv.Columns.Entities.Tl/Sv.Columns.Entities.Tl.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.Tl","asmdef":"Sv.Columns.Entities.Tl/Sv.Columns.Entities.Tl.asmdef","asmdef_git":"54da4c89181c003158a6b99c433134f27d1fbe1d","prefix":"tl-source","old_bytes":1639,"old_sha256":"fc5e91d83b735e40ade86c393409f4a9a1b10e4e6bb95c9de3d19383ddbcce7f"},"Sv.Columns.Entities.TlTestGlue/Sv.Columns.Entities.TlTestGlue.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.TlTestGlue","asmdef":"Sv.Columns.Entities.TlTestGlue/Sv.Columns.Entities.TlTestGlue.asmdef","asmdef_git":"11f7c9d461077e7297ec8694a9d929c98107d90a","prefix":"stock-package","old_bytes":3689,"old_sha256":"8c27a1be94ffa5913b885ecd56b95216eb09fbbfa09f7037acebb11c81e41fae"},"Sv.Columns.Entities.TlTestGlue/Sv.Columns.Entities.TlTestGlue.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.TlTestGlue","asmdef":"Sv.Columns.Entities.TlTestGlue/Sv.Columns.Entities.TlTestGlue.asmdef","asmdef_git":"11f7c9d461077e7297ec8694a9d929c98107d90a","prefix":"tl-source","old_bytes":1647,"old_sha256":"d64d69da5d4d389ffc794f6504d266bfc5b880eef341fd49f19eede70e080d45"},"Sv.Columns.Entities.TlTests/Sv.Columns.Entities.TlTests.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities.TlTests","asmdef":"Sv.Columns.Entities.TlTests/Sv.Columns.Entities.TlTests.asmdef","asmdef_git":"2bb90b9656014153dbe19e6123664d7b71b6aaf5","prefix":"stock-package","old_bytes":4729,"old_sha256":"9337c6070af04b967591b21ef715463e05012ba189f3ceb0eed777079c28cf6b"},"Sv.Columns.Entities.TlTests/Sv.Columns.Entities.TlTests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities.TlTests","asmdef":"Sv.Columns.Entities.TlTests/Sv.Columns.Entities.TlTests.asmdef","asmdef_git":"2bb90b9656014153dbe19e6123664d7b71b6aaf5","prefix":"tl-source","old_bytes":1644,"old_sha256":"f9c125268e009e2b4e560c50c40c82bfacd9da5732907be30ac048920d9dd778"},"Sv.Columns.Entities/Sv.Columns.Entities.gen.csproj":{"kind":"project","assembly":"Sv.Columns.Entities","asmdef":"Sv.Columns.Entities/Sv.Columns.Entities.asmdef","asmdef_git":"087133243eb6e23f3b5ffe7d01aded1ed62000ea","prefix":"stock-package","old_bytes":2724,"old_sha256":"91a76238b2cf7ca35e5d06c84fc603de58588ab1e1b2ff79c29a8c90346924fc"},"Sv.Columns.Entities/Sv.Columns.Entities.Analyzers.gen.props":{"kind":"analyzers","assembly":"Sv.Columns.Entities","asmdef":"Sv.Columns.Entities/Sv.Columns.Entities.asmdef","asmdef_git":"087133243eb6e23f3b5ffe7d01aded1ed62000ea","prefix":"none","old_bytes":1521,"old_sha256":"d5c6dd1551f694dd87a48f5800c8a51dc5dd08c4bc67116fe310e3716e19418f"}},"com.tl.unity":{"Tl.Core/Tl.Core.gen.csproj":{"kind":"project","assembly":"Tl.Core","asmdef":"Tl.Core/Tl.Core.asmdef","asmdef_git":"8315e7b58b64e2fa987190271130f0b050a3b869","prefix":"tl-source","old_bytes":1795,"old_sha256":"868b89672424e5a9ba0313005efb96e44f5b913515bb4a3620838d55550177e4"},"Tl.Unity.AutoKinds/Tl.Unity.AutoKinds.gen.csproj":{"kind":"project","assembly":"Tl.Unity.AutoKinds","asmdef":"Tl.Unity.AutoKinds/Tl.Unity.AutoKinds.asmdef","asmdef_git":"aa51ee25c545dbf6ec1d4bdd9ba4433d78692c43","prefix":"tl-source","old_bytes":3236,"old_sha256":"9b298b75dabe821f02b32ab489e8bbd030d26ac08f773a3ac3e5ea8bbadb09c0"},"Tl.Unity.AutoKinds/Tl.Unity.AutoKinds.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.AutoKinds","asmdef":"Tl.Unity.AutoKinds/Tl.Unity.AutoKinds.asmdef","asmdef_git":"aa51ee25c545dbf6ec1d4bdd9ba4433d78692c43","prefix":"tl-source","old_bytes":1635,"old_sha256":"e49e49d9f868d1741ce5e7868d6546ec54dd8df595e8839f05bb2aea7c2df255"},"Tl.Unity.Bake.Tests/Tl.Unity.Bake.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Bake.Tests","asmdef":"Tl.Unity.Bake.Tests/Tl.Unity.Bake.Tests.asmdef","asmdef_git":"e29fe236be4e9bcfd85e998306abe341789efb52","prefix":"tl-source","old_bytes":3119,"old_sha256":"bdb8d622372989ffdc24d831470c13af1a033567888bb48a51262cf8bbbceaf9"},"Tl.Unity.Bake.Tests/Tl.Unity.Bake.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Bake.Tests","asmdef":"Tl.Unity.Bake.Tests/Tl.Unity.Bake.Tests.asmdef","asmdef_git":"e29fe236be4e9bcfd85e998306abe341789efb52","prefix":"tl-source","old_bytes":1636,"old_sha256":"e03bcd26567e118d0a4e2c85034c21b4536f15ad52004cb4b4346d8af47d12dd"},"Tl.Unity.Bake/Tl.Unity.Bake.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Bake","asmdef":"Tl.Unity.Bake/Tl.Unity.Bake.asmdef","asmdef_git":"14a9c6159cb3d821c78df820671f621c11f1af65","prefix":"tl-source","old_bytes":2200,"old_sha256":"a0e90a523b88397fe17da0a0a6f58dd56e0521b9150b2b1d30da3df5f1cca90d"},"Tl.Unity.CombineLaw.Tests/Tl.Unity.CombineLaw.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.CombineLaw.Tests","asmdef":"Tl.Unity.CombineLaw.Tests/Tl.Unity.CombineLaw.Tests.asmdef","asmdef_git":"d1081224f3c573e1670ce6eeadc716d01fa3196e","prefix":"tl-source","old_bytes":3108,"old_sha256":"79955860883d7e0ddd653a1d10c54e96fc1d894958bc49e39d9b4bb94ad93b32"},"Tl.Unity.CombineLaw.Tests/Tl.Unity.CombineLaw.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.CombineLaw.Tests","asmdef":"Tl.Unity.CombineLaw.Tests/Tl.Unity.CombineLaw.Tests.asmdef","asmdef_git":"d1081224f3c573e1670ce6eeadc716d01fa3196e","prefix":"tl-source","old_bytes":1642,"old_sha256":"e0a9b1cb79cbdb404f8ba99c0aea47d62100d400670a959cbdf432a68331eb9a"},"Tl.Unity.Control/Tl.Unity.Control.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Control","asmdef":"Tl.Unity.Control/Tl.Unity.Control.asmdef","asmdef_git":"4c71f7a9c96d9829293e746a4c234039b8d7cc2c","prefix":"tl-source","old_bytes":3233,"old_sha256":"0ca7da9f388fd2e59c64904a5b81b90183c7e61f21d2b4b33ac3533225af3b3f"},"Tl.Unity.Control/Tl.Unity.Control.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Control","asmdef":"Tl.Unity.Control/Tl.Unity.Control.asmdef","asmdef_git":"4c71f7a9c96d9829293e746a4c234039b8d7cc2c","prefix":"tl-source","old_bytes":1633,"old_sha256":"632971c197b55486487f4afe7f0e7f53804de67989ac27c28ef0c2c31295c973"},"Tl.Unity.Direct.Bench/Tl.Unity.Direct.Bench.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Direct.Bench","asmdef":"Tl.Unity.Direct.Bench/Tl.Unity.Direct.Bench.asmdef","asmdef_git":"6077893c16c65f0cc4bdfb18c4a588b89534520a","prefix":"tl-source","old_bytes":3113,"old_sha256":"6d28dfdf34d5923243b86b8a7cb29ec29e478a8fa0d166b807cf6ac010f2489f"},"Tl.Unity.Direct.Bench/Tl.Unity.Direct.Bench.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Direct.Bench","asmdef":"Tl.Unity.Direct.Bench/Tl.Unity.Direct.Bench.asmdef","asmdef_git":"6077893c16c65f0cc4bdfb18c4a588b89534520a","prefix":"tl-source","old_bytes":1638,"old_sha256":"7e338929871d7597edefd7d5f42158035cc25670ef4af9c57c6a94e489b78d66"},"Tl.Unity.Direct.Tests/Tl.Unity.Direct.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Direct.Tests","asmdef":"Tl.Unity.Direct.Tests/Tl.Unity.Direct.Tests.asmdef","asmdef_git":"d0a3e048fbd37a4b1113a04c174eeb0cc0353bd9","prefix":"tl-source","old_bytes":2897,"old_sha256":"6293f873dbe2c236b77c2a1d9340a2d1fa3a9aa120557bfaf500e52d84eec915"},"Tl.Unity.Direct.Tests/Tl.Unity.Direct.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Direct.Tests","asmdef":"Tl.Unity.Direct.Tests/Tl.Unity.Direct.Tests.asmdef","asmdef_git":"d0a3e048fbd37a4b1113a04c174eeb0cc0353bd9","prefix":"tl-source","old_bytes":1638,"old_sha256":"ad88f13333258a7fc05526636e43b772c4049ace22d15f5f641ee0ef330691a6"},"Tl.Unity.Direct/Tl.Unity.Direct.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Direct","asmdef":"Tl.Unity.Direct/Tl.Unity.Direct.asmdef","asmdef_git":"163aa141d0799e5f5e7fc80a6a102a6ad9bf3d4b","prefix":"tl-source","old_bytes":3208,"old_sha256":"524badd3b2573fb21268a18517b063747ab9a52bbffe0d3822abffb975be8ea9"},"Tl.Unity.Direct/Tl.Unity.Direct.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Direct","asmdef":"Tl.Unity.Direct/Tl.Unity.Direct.asmdef","asmdef_git":"163aa141d0799e5f5e7fc80a6a102a6ad9bf3d4b","prefix":"tl-source","old_bytes":1632,"old_sha256":"852d451773034ad22912fa5790e0cd7c50e870384addbd4561472ac1c54b2976"},"Tl.Unity.Director.Editor.Tests/Tl.Unity.Director.Editor.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Director.Editor.Tests","asmdef":"Tl.Unity.Director.Editor.Tests/Tl.Unity.Director.Editor.Tests.asmdef","asmdef_git":"66f863c1e2360a9b7b242ad6d63efac798caaa84","prefix":"tl-source","old_bytes":2867,"old_sha256":"50a4346c47cceb31559edaacf2f694d716d15cf6d3c13e34e25b901045c9dc77"},"Tl.Unity.Director.Editor.Tests/Tl.Unity.Director.Editor.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Director.Editor.Tests","asmdef":"Tl.Unity.Director.Editor.Tests/Tl.Unity.Director.Editor.Tests.asmdef","asmdef_git":"66f863c1e2360a9b7b242ad6d63efac798caaa84","prefix":"tl-source","old_bytes":1647,"old_sha256":"3f4dd8f6cec25d0e5db9efea4aaf1d265361a522ded82b7da0398f907eeb7223"},"Tl.Unity.Director.Tests/Tl.Unity.Director.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Director.Tests","asmdef":"Tl.Unity.Director.Tests/Tl.Unity.Director.Tests.asmdef","asmdef_git":"25e6ec70e17072c92ba0d7f85e9f77c8b3f3132f","prefix":"tl-source","old_bytes":2602,"old_sha256":"c4559c783a9034e199f8651c3640f6877ee23d1c49c9f7ced9d39e9b7a31701b"},"Tl.Unity.Director.Tests/Tl.Unity.Director.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Director.Tests","asmdef":"Tl.Unity.Director.Tests/Tl.Unity.Director.Tests.asmdef","asmdef_git":"25e6ec70e17072c92ba0d7f85e9f77c8b3f3132f","prefix":"tl-source","old_bytes":1640,"old_sha256":"992e8b4b6649d9599f89ab5fd1627b5522e7ca3c8a854b989934980e5615cca4"},"Tl.Unity.Editor/Tl.Unity.Editor.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Editor","asmdef":"Tl.Unity.Editor/Tl.Unity.Editor.asmdef","asmdef_git":"f1045a611574b78b8f0afe60afedc8ae971574d9","prefix":"tl-source","old_bytes":3333,"old_sha256":"3abe8de2fda088ab7e8a4d0ed22681806f80e99d39706ec0eb06843303b25faa"},"Tl.Unity.Editor/Tl.Unity.Editor.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Editor","asmdef":"Tl.Unity.Editor/Tl.Unity.Editor.asmdef","asmdef_git":"f1045a611574b78b8f0afe60afedc8ae971574d9","prefix":"tl-source","old_bytes":1632,"old_sha256":"86a44b0414b19734f94eede819dcfed3ae1873d7bc223fb6f248c9bbf37a429a"},"Tl.Unity.ForceContract/Tl.Unity.ForceContract.gen.csproj":{"kind":"project","assembly":"Tl.Unity.ForceContract","asmdef":"Tl.Unity.ForceContract/Tl.Unity.ForceContract.asmdef","asmdef_git":"db9bae08af8cf3f28f78f3c5273f1f624a36fe43","prefix":"tl-source","old_bytes":3072,"old_sha256":"719f625da81385d8ccd04391721c24e1350c9adfcad18033f1fd1912d6223ac8"},"Tl.Unity.ForceContract/Tl.Unity.ForceContract.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.ForceContract","asmdef":"Tl.Unity.ForceContract/Tl.Unity.ForceContract.asmdef","asmdef_git":"db9bae08af8cf3f28f78f3c5273f1f624a36fe43","prefix":"tl-source","old_bytes":1639,"old_sha256":"0a38435796caa46771d429d0075157aa9becd1d5f3ff598d78ff85a5977337f0"},"Tl.Unity.Generate.Plain/Tl.Unity.Generate.Plain.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Generate.Plain","asmdef":"Tl.Unity.Generate.Plain/Tl.Unity.Generate.Plain.asmdef","asmdef_git":"61605d408330050afe50f5425e933120d5512120","prefix":"tl-source","old_bytes":2578,"old_sha256":"2b7db641c260ba00506d0a501ee52a8a2b6ea9ee9b7e3c9e0c4a0a4d9af95505"},"Tl.Unity.Generate.Plain/Tl.Unity.Generate.Plain.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Generate.Plain","asmdef":"Tl.Unity.Generate.Plain/Tl.Unity.Generate.Plain.asmdef","asmdef_git":"61605d408330050afe50f5425e933120d5512120","prefix":"tl-source","old_bytes":265,"old_sha256":"85ce5d111c3346dcf6f92cda35814818d4dbd7d76b76a63739d7b59a77c6ccdf"},"Tl.Unity.Generated.Tests/Tl.Unity.Generated.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Generated.Tests","asmdef":"Tl.Unity.Generated.Tests/Tl.Unity.Generated.Tests.asmdef","asmdef_git":"cf7aa2303b4edd94b8a6c903a5d7f90181dcd1f6","prefix":"tl-source","old_bytes":3804,"old_sha256":"b63c904f3f2b9a4e332658a428f978b911f64856ee5b0b63ce7d70a6275eb2eb"},"Tl.Unity.Generated.Tests/Tl.Unity.Generated.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Generated.Tests","asmdef":"Tl.Unity.Generated.Tests/Tl.Unity.Generated.Tests.asmdef","asmdef_git":"cf7aa2303b4edd94b8a6c903a5d7f90181dcd1f6","prefix":"tl-source","old_bytes":1641,"old_sha256":"038871af62e4c167e2c0a524a3603bc718b98aac08d235908f86a0dd738ad79b"},"Tl.Unity.GoesBack.Tests/Tl.Unity.GoesBack.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.GoesBack.Tests","asmdef":"Tl.Unity.GoesBack.Tests/Tl.Unity.GoesBack.Tests.asmdef","asmdef_git":"45064080180932ed90e02893467a1138ff436283","prefix":"tl-source","old_bytes":3090,"old_sha256":"35805340b116ed0b3df22c7a3b94657567e70b1763c27818b1d671eff356f291"},"Tl.Unity.GoesBack.Tests/Tl.Unity.GoesBack.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.GoesBack.Tests","asmdef":"Tl.Unity.GoesBack.Tests/Tl.Unity.GoesBack.Tests.asmdef","asmdef_git":"45064080180932ed90e02893467a1138ff436283","prefix":"tl-source","old_bytes":1640,"old_sha256":"46ff0679c9eb4c0c2ea114ee1a019863fc14e5666a54bc10bcb850bfcb79ec7c"},"Tl.Unity.GoesBackSample/Tl.Unity.GoesBackSample.gen.csproj":{"kind":"project","assembly":"Tl.Unity.GoesBackSample","asmdef":"Tl.Unity.GoesBackSample/Tl.Unity.GoesBackSample.asmdef","asmdef_git":"ede571cb16f440a5bcd603026107cbfc213ebdf8","prefix":"tl-source","old_bytes":3185,"old_sha256":"08c8d64a5c084d2e65747a7060199cdfb2d931de179d7a7528bc75fa8af9623d"},"Tl.Unity.GoesBackSample/Tl.Unity.GoesBackSample.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.GoesBackSample","asmdef":"Tl.Unity.GoesBackSample/Tl.Unity.GoesBackSample.asmdef","asmdef_git":"ede571cb16f440a5bcd603026107cbfc213ebdf8","prefix":"tl-source","old_bytes":1640,"old_sha256":"474b6464ff37f30473506c40b4177d85ca73a2964a00aed7096657fa9e1025ab"},"Tl.Unity.Kinds.Bench/Tl.Unity.Kinds.Bench.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Kinds.Bench","asmdef":"Tl.Unity.Kinds.Bench/Tl.Unity.Kinds.Bench.asmdef","asmdef_git":"352c0e3d97ff70618c32ef269ae87b8301260bf3","prefix":"tl-source","old_bytes":3286,"old_sha256":"3bc53ebc94991b02409256e263b028c8725c615e84357613cbe5377e00f0fc96"},"Tl.Unity.Kinds.Bench/Tl.Unity.Kinds.Bench.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Kinds.Bench","asmdef":"Tl.Unity.Kinds.Bench/Tl.Unity.Kinds.Bench.asmdef","asmdef_git":"352c0e3d97ff70618c32ef269ae87b8301260bf3","prefix":"tl-source","old_bytes":1637,"old_sha256":"a06f5e068b2296cdaf114bb7098561e32d712487c60a53a91a5259ea7fa941ee"},"Tl.Unity.Kinds.Tests/Tl.Unity.Kinds.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Kinds.Tests","asmdef":"Tl.Unity.Kinds.Tests/Tl.Unity.Kinds.Tests.asmdef","asmdef_git":"84e998b99b24d3b99e6d8be71982687b3734221a","prefix":"tl-source","old_bytes":3045,"old_sha256":"7a365101189f05e434e1a7d3f23d2484330c986fb6c3c481701316ea164b068b"},"Tl.Unity.Kinds.Tests/Tl.Unity.Kinds.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Kinds.Tests","asmdef":"Tl.Unity.Kinds.Tests/Tl.Unity.Kinds.Tests.asmdef","asmdef_git":"84e998b99b24d3b99e6d8be71982687b3734221a","prefix":"tl-source","old_bytes":1637,"old_sha256":"68caece9515cd2e6aa6b267286bcbbda204e9f2c01560217caa42a47224cf9e7"},"Tl.Unity.Kinds/Tl.Unity.Kinds.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Kinds","asmdef":"Tl.Unity.Kinds/Tl.Unity.Kinds.asmdef","asmdef_git":"2da092d9aff1996bc8ca8ef7418031ac9fedcc74","prefix":"tl-source","old_bytes":4382,"old_sha256":"e43ced675204cfbe405c54f1ba8741f7b3aa352b2b17a4f1f9ce7a5f89148111"},"Tl.Unity.Kinds/Tl.Unity.Kinds.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Kinds","asmdef":"Tl.Unity.Kinds/Tl.Unity.Kinds.asmdef","asmdef_git":"2da092d9aff1996bc8ca8ef7418031ac9fedcc74","prefix":"tl-source","old_bytes":1631,"old_sha256":"a9ba9c11ec7dbd6ea5b26e33d022378d478205c4f45d44d161aa9a6b2d75998b"},"Tl.Unity.KindsPure.Bench/Tl.Unity.KindsPure.Bench.gen.csproj":{"kind":"project","assembly":"Tl.Unity.KindsPure.Bench","asmdef":"Tl.Unity.KindsPure.Bench/Tl.Unity.KindsPure.Bench.asmdef","asmdef_git":"fdf5861ba261216f9a1d4d822277fd34cecc39eb","prefix":"tl-source","old_bytes":3314,"old_sha256":"a4ac53f521764e35757f9fc1f5c10a76817fa5758ce1dec422375bde02b260db"},"Tl.Unity.KindsPure.Bench/Tl.Unity.KindsPure.Bench.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.KindsPure.Bench","asmdef":"Tl.Unity.KindsPure.Bench/Tl.Unity.KindsPure.Bench.asmdef","asmdef_git":"fdf5861ba261216f9a1d4d822277fd34cecc39eb","prefix":"tl-source","old_bytes":1641,"old_sha256":"7ab03cb3d1aa474e5798532be5e2e9eb2c5328c3e21009765d133c38a6aa76f6"},"Tl.Unity.KindsPure.Tests/Tl.Unity.KindsPure.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.KindsPure.Tests","asmdef":"Tl.Unity.KindsPure.Tests/Tl.Unity.KindsPure.Tests.asmdef","asmdef_git":"da45dd8dd4df0323c018e495d6b120fc58fffe82","prefix":"tl-source","old_bytes":3015,"old_sha256":"f2a70767bd6de9e664b955c1ff2c94c9d7a073bb0c2accac97673874891c2d91"},"Tl.Unity.KindsPure.Tests/Tl.Unity.KindsPure.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.KindsPure.Tests","asmdef":"Tl.Unity.KindsPure.Tests/Tl.Unity.KindsPure.Tests.asmdef","asmdef_git":"da45dd8dd4df0323c018e495d6b120fc58fffe82","prefix":"tl-source","old_bytes":1641,"old_sha256":"b5a13f5fa343fc47271f07a4b70995ac2d0fadd2cc2efe73312106ad6aa869e9"},"Tl.Unity.KindsPure/Tl.Unity.KindsPure.gen.csproj":{"kind":"project","assembly":"Tl.Unity.KindsPure","asmdef":"Tl.Unity.KindsPure/Tl.Unity.KindsPure.asmdef","asmdef_git":"bc3fc643b7da04cd948668bef25c0c5b1729316f","prefix":"tl-source","old_bytes":3221,"old_sha256":"b87b0e3645808525a238e768dde84c2dbdda9f65a216f3ad5edd340d22203fbe"},"Tl.Unity.KindsPure/Tl.Unity.KindsPure.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.KindsPure","asmdef":"Tl.Unity.KindsPure/Tl.Unity.KindsPure.asmdef","asmdef_git":"bc3fc643b7da04cd948668bef25c0c5b1729316f","prefix":"tl-source","old_bytes":1635,"old_sha256":"b9c1476e0ee1871c33eeb9b50b0d9ba87f6e4ca04fb388a837d7be3e4da69694"},"Tl.Unity.Library.Tests/Tl.Unity.Library.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Library.Tests","asmdef":"Tl.Unity.Library.Tests/Tl.Unity.Library.Tests.asmdef","asmdef_git":"f12ef791c6b195cfd66f6fba381c4ecd7050b6da","prefix":"tl-source","old_bytes":3347,"old_sha256":"59ffd9453863b2b501d3cf2d0dafc94be34526fe6fd2dcc48fa11baeeddf2460"},"Tl.Unity.Library.Tests/Tl.Unity.Library.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Library.Tests","asmdef":"Tl.Unity.Library.Tests/Tl.Unity.Library.Tests.asmdef","asmdef_git":"f12ef791c6b195cfd66f6fba381c4ecd7050b6da","prefix":"tl-source","old_bytes":1639,"old_sha256":"63e719347411f26c69813699e7acb93aa477d0a690ec92ddf3123d2a62495117"},"Tl.Unity.MenuEntries/Tl.Unity.MenuEntries.gen.csproj":{"kind":"project","assembly":"Tl.Unity.MenuEntries","asmdef":"Tl.Unity.MenuEntries/Tl.Unity.MenuEntries.asmdef","asmdef_git":"7aab1a58ecb69c1d10bb2cf167bfeb3bc0aad6cc","prefix":"tl-source","old_bytes":3133,"old_sha256":"64e857b1f1cd7de6251eeb3ff15eb4b616cf2a146af8ec695f0836ebbf253a23"},"Tl.Unity.MenuEntries/Tl.Unity.MenuEntries.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.MenuEntries","asmdef":"Tl.Unity.MenuEntries/Tl.Unity.MenuEntries.asmdef","asmdef_git":"7aab1a58ecb69c1d10bb2cf167bfeb3bc0aad6cc","prefix":"tl-source","old_bytes":1637,"old_sha256":"bb322bbfd7d05f78c0523f7ddc44c4e423542a00d2db01550bc483058c858cb0"},"Tl.Unity.PackedRows.Tests/Tl.Unity.PackedRows.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.PackedRows.Tests","asmdef":"Tl.Unity.PackedRows.Tests/Tl.Unity.PackedRows.Tests.asmdef","asmdef_git":"70ece025b999fa347a8ceeff763fee4e8122e6c4","prefix":"tl-source","old_bytes":3108,"old_sha256":"6b59d154b364d56c22672b45ff95a700672fbf495d61763d39e592d545642fb7"},"Tl.Unity.PackedRows.Tests/Tl.Unity.PackedRows.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.PackedRows.Tests","asmdef":"Tl.Unity.PackedRows.Tests/Tl.Unity.PackedRows.Tests.asmdef","asmdef_git":"70ece025b999fa347a8ceeff763fee4e8122e6c4","prefix":"tl-source","old_bytes":1642,"old_sha256":"ee8089697c6411cabbc8f71b123cfcc60ed54e126edb94cea0f09bc4a32ec915"},"Tl.Unity.Packs.Tests/Tl.Unity.Packs.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Packs.Tests","asmdef":"Tl.Unity.Packs.Tests/Tl.Unity.Packs.Tests.asmdef","asmdef_git":"63359c7d5fd3065beab6cf77eb5ddfd1c89152f3","prefix":"tl-source","old_bytes":4621,"old_sha256":"754ca606f7ff3d770dde56976c5af6332d05a6faa8c2eb83470e2b055f591b2e"},"Tl.Unity.Packs.Tests/Tl.Unity.Packs.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Packs.Tests","asmdef":"Tl.Unity.Packs.Tests/Tl.Unity.Packs.Tests.asmdef","asmdef_git":"63359c7d5fd3065beab6cf77eb5ddfd1c89152f3","prefix":"tl-source","old_bytes":1637,"old_sha256":"d4105c9d0011c4fae7e2cda2d7198467051825a851befb0f3c97caed2aaf0803"},"Tl.Unity.Params.Tests/Tl.Unity.Params.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Params.Tests","asmdef":"Tl.Unity.Params.Tests/Tl.Unity.Params.Tests.asmdef","asmdef_git":"434281922168123043d3298c4aaf9a3a07aaea3e","prefix":"tl-source","old_bytes":3409,"old_sha256":"1925d077c2da804893c66b3ac3ed6811a5d442f5022a2f765c16ff0fa7b125e9"},"Tl.Unity.Params.Tests/Tl.Unity.Params.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Params.Tests","asmdef":"Tl.Unity.Params.Tests/Tl.Unity.Params.Tests.asmdef","asmdef_git":"434281922168123043d3298c4aaf9a3a07aaea3e","prefix":"tl-source","old_bytes":1638,"old_sha256":"335f79ef9f0cef7ec7c95940603bbb2c74265ebb39e9cf0e2d1c7169111840ba"},"Tl.Unity.ParityGame/Tl.Unity.ParityGame.gen.csproj":{"kind":"project","assembly":"Tl.Unity.ParityGame","asmdef":"Tl.Unity.ParityGame/Tl.Unity.ParityGame.asmdef","asmdef_git":"2e5281ebb882ad69961edb7f3d5a15e051767a4e","prefix":"tl-source","old_bytes":3317,"old_sha256":"2cf69ba88a52e7725356b38d9c7984cded068202ba2468480038ca9b2755d2f1"},"Tl.Unity.ParityGame/Tl.Unity.ParityGame.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.ParityGame","asmdef":"Tl.Unity.ParityGame/Tl.Unity.ParityGame.asmdef","asmdef_git":"2e5281ebb882ad69961edb7f3d5a15e051767a4e","prefix":"tl-source","old_bytes":1636,"old_sha256":"b10775962158204e20b2da15ffb727c6f42b688a86205a29117d7beb061ccb48"},"Tl.Unity.ParityPack/Tl.Unity.ParityPack.gen.csproj":{"kind":"project","assembly":"Tl.Unity.ParityPack","asmdef":"Tl.Unity.ParityPack/Tl.Unity.ParityPack.asmdef","asmdef_git":"3127da8e3b973aff3eb88115c624d6cea0a77261","prefix":"tl-source","old_bytes":3228,"old_sha256":"d3e894d23c4825df11030127b251bac9ab7e0047f80245b0a356f48d592d2f6a"},"Tl.Unity.ParityPack/Tl.Unity.ParityPack.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.ParityPack","asmdef":"Tl.Unity.ParityPack/Tl.Unity.ParityPack.asmdef","asmdef_git":"3127da8e3b973aff3eb88115c624d6cea0a77261","prefix":"tl-source","old_bytes":1636,"old_sha256":"1728f1181cd2f911d0a62d36a628059d4b085d361942a1320e2fb3bc64ea11e5"},"Tl.Unity.ParityTests/Tl.Unity.ParityTests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.ParityTests","asmdef":"Tl.Unity.ParityTests/Tl.Unity.ParityTests.asmdef","asmdef_git":"7346647fb0ee0c25087aa6a4f6d29b80d3caec5d","prefix":"tl-source","old_bytes":3147,"old_sha256":"9df96d8240a1f8d8f022cdefae7352e775785048ff3e1f55e9b13b4c0c15ccd4"},"Tl.Unity.ParityTests/Tl.Unity.ParityTests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.ParityTests","asmdef":"Tl.Unity.ParityTests/Tl.Unity.ParityTests.asmdef","asmdef_git":"7346647fb0ee0c25087aa6a4f6d29b80d3caec5d","prefix":"tl-source","old_bytes":1637,"old_sha256":"21a3a908a335083f5db23c7e39521b5d9452da87cde0ff754117843341647a5a"},"Tl.Unity.Plain.Tests/Tl.Unity.Plain.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Plain.Tests","asmdef":"Tl.Unity.Plain.Tests/Tl.Unity.Plain.Tests.asmdef","asmdef_git":"5e050fdef68c37b6a4086068c2a715d0f9a31e84","prefix":"tl-source","old_bytes":2587,"old_sha256":"3df59f4bfb127feda5812b3ddf8062a9c7cd707e3c07ebe7a4b1734d7a9177e3"},"Tl.Unity.Plain.Tests/Tl.Unity.Plain.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Plain.Tests","asmdef":"Tl.Unity.Plain.Tests/Tl.Unity.Plain.Tests.asmdef","asmdef_git":"5e050fdef68c37b6a4086068c2a715d0f9a31e84","prefix":"tl-source","old_bytes":262,"old_sha256":"f8dff59ab9ca78b6d95d051c87ef11b37967424b15b67a270210ffe681afe7cd"},"Tl.Unity.Plain/Tl.Unity.Plain.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Plain","asmdef":"Tl.Unity.Plain/Tl.Unity.Plain.asmdef","asmdef_git":"8a9960b5d6bbdd51488a2038745b85ca1e8bef7e","prefix":"tl-source","old_bytes":2828,"old_sha256":"53c75178e5953e2b6dba6c699217ae363395f06d7dac909ccd8179bb16143377"},"Tl.Unity.Plain/Tl.Unity.Plain.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Plain","asmdef":"Tl.Unity.Plain/Tl.Unity.Plain.asmdef","asmdef_git":"8a9960b5d6bbdd51488a2038745b85ca1e8bef7e","prefix":"tl-source","old_bytes":256,"old_sha256":"2318dc32ee122001f72ee1297b0a8976b4f53bb6b129e7bb8e8ea05edc08be75"},"Tl.Unity.PushGame/Tl.Unity.PushGame.gen.csproj":{"kind":"project","assembly":"Tl.Unity.PushGame","asmdef":"Tl.Unity.PushGame/Tl.Unity.PushGame.asmdef","asmdef_git":"621896d586243cce358b351bc9ab602c3efc7a63","prefix":"tl-source","old_bytes":3301,"old_sha256":"8fe84badc94b30d2d4ba93a7add38f0396800bbf9b71303d937b443e2d86e08f"},"Tl.Unity.PushGame/Tl.Unity.PushGame.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.PushGame","asmdef":"Tl.Unity.PushGame/Tl.Unity.PushGame.asmdef","asmdef_git":"621896d586243cce358b351bc9ab602c3efc7a63","prefix":"tl-source","old_bytes":1634,"old_sha256":"a3d6dcf843b24db7dd66828e9b2bc839f8ce2fc4195ae320b437a4a16973f046"},"Tl.Unity.PushPack/Tl.Unity.PushPack.gen.csproj":{"kind":"project","assembly":"Tl.Unity.PushPack","asmdef":"Tl.Unity.PushPack/Tl.Unity.PushPack.asmdef","asmdef_git":"fae69bf2daad35e3e20de399a0d1fd5393a468d0","prefix":"tl-source","old_bytes":3216,"old_sha256":"37c3a24ad560325d53acdf1057fec4212c18b22667d81677abc3baa8019ac75a"},"Tl.Unity.PushPack/Tl.Unity.PushPack.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.PushPack","asmdef":"Tl.Unity.PushPack/Tl.Unity.PushPack.asmdef","asmdef_git":"fae69bf2daad35e3e20de399a0d1fd5393a468d0","prefix":"tl-source","old_bytes":1634,"old_sha256":"def250cfbf5569d2336a997ca76f32cc7ec6cb26e5c4830b9250fde319d9e2af"},"Tl.Unity.PushTests/Tl.Unity.PushTests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.PushTests","asmdef":"Tl.Unity.PushTests/Tl.Unity.PushTests.asmdef","asmdef_git":"ec006ab7668859830cf68417dd791e84f249d3aa","prefix":"tl-source","old_bytes":3037,"old_sha256":"517b6dfd9c79892b19cb296ef8aa09cec337762eb9f59801824d17afad7a0987"},"Tl.Unity.PushTests/Tl.Unity.PushTests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.PushTests","asmdef":"Tl.Unity.PushTests/Tl.Unity.PushTests.asmdef","asmdef_git":"ec006ab7668859830cf68417dd791e84f249d3aa","prefix":"tl-source","old_bytes":1635,"old_sha256":"ee3e82515978c4bb744e34d980bb00ab47be50afd041b02bc2afe0aff002e7f3"},"Tl.Unity.Record.Tests/Tl.Unity.Record.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Record.Tests","asmdef":"Tl.Unity.Record.Tests/Tl.Unity.Record.Tests.asmdef","asmdef_git":"6f7883a105d23d68b665382120c02166037e654d","prefix":"tl-source","old_bytes":3714,"old_sha256":"2b8c773c9cd8d50b425211f083514a9964fa29e426e6ace510cd39ca048cf2b8"},"Tl.Unity.Record.Tests/Tl.Unity.Record.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Record.Tests","asmdef":"Tl.Unity.Record.Tests/Tl.Unity.Record.Tests.asmdef","asmdef_git":"6f7883a105d23d68b665382120c02166037e654d","prefix":"tl-source","old_bytes":1638,"old_sha256":"02bce1ff932efe172cfe943176047825388e15b4e95d845973dfab9fbbb97bee"},"Tl.Unity.StartByCode/Tl.Unity.StartByCode.gen.csproj":{"kind":"project","assembly":"Tl.Unity.StartByCode","asmdef":"Tl.Unity.StartByCode/Tl.Unity.StartByCode.asmdef","asmdef_git":"76c492fa8e2d9033d4db2e65a55b5342a6aa48c0","prefix":"tl-source","old_bytes":3174,"old_sha256":"ff08a45880bc34210e2c928ac146a4b2bc21fc83886637c4d4d37a6279487952"},"Tl.Unity.StartByCode/Tl.Unity.StartByCode.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.StartByCode","asmdef":"Tl.Unity.StartByCode/Tl.Unity.StartByCode.asmdef","asmdef_git":"76c492fa8e2d9033d4db2e65a55b5342a6aa48c0","prefix":"tl-source","old_bytes":1637,"old_sha256":"e406e46300d39dcc0043b838a99e3b92a9e56c82e9bc53c54b6fab365d4f1683"},"Tl.Unity.Testing/Tl.Unity.Testing.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Testing","asmdef":"Tl.Unity.Testing/Tl.Unity.Testing.asmdef","asmdef_git":"d6bb04e87a3eb486990d579fb966833ea4096b99","prefix":"tl-source","old_bytes":3195,"old_sha256":"256e8dbd215c24c8f85b06e60e2348703b7cef81c4b57ab5100e1b8f07e0d2a8"},"Tl.Unity.Testing/Tl.Unity.Testing.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Testing","asmdef":"Tl.Unity.Testing/Tl.Unity.Testing.asmdef","asmdef_git":"d6bb04e87a3eb486990d579fb966833ea4096b99","prefix":"tl-source","old_bytes":1633,"old_sha256":"b1904f36ba8abc5e3f0b1ac17e8c9b417ba0f9cc04fc62c9851f64195024ad2c"},"Tl.Unity.Tests/Tl.Unity.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Tests","asmdef":"Tl.Unity.Tests/Tl.Unity.Tests.asmdef","asmdef_git":"14551901899f6691d454be59520d0d787b6df370","prefix":"tl-source","old_bytes":3218,"old_sha256":"5f818b2ad3acfa8953b95311f20cc16abc01c0a332e7e9b90af0fbc786cb0321"},"Tl.Unity.Tests/Tl.Unity.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Tests","asmdef":"Tl.Unity.Tests/Tl.Unity.Tests.asmdef","asmdef_git":"14551901899f6691d454be59520d0d787b6df370","prefix":"tl-source","old_bytes":1631,"old_sha256":"a4f45f9118ce63cdec3c86c5a66d1c46bb8300b3e834564ccb7af11bb9e442b3"},"Tl.Unity.Tracks.Editor.Studio/Tl.Unity.Tracks.Editor.Studio.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Tracks.Editor.Studio","asmdef":"Tl.Unity.Tracks.Editor.Studio/Tl.Unity.Tracks.Editor.Studio.asmdef","asmdef_git":"657fc24b462351abc76839dada4e0ddaa0866939","prefix":"tl-source","old_bytes":3034,"old_sha256":"a9bed4b59dff256821ed977541bf3c686f37b92fe9b255ef5676901697db68d9"},"Tl.Unity.Tracks.Editor.Studio/Tl.Unity.Tracks.Editor.Studio.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Tracks.Editor.Studio","asmdef":"Tl.Unity.Tracks.Editor.Studio/Tl.Unity.Tracks.Editor.Studio.asmdef","asmdef_git":"657fc24b462351abc76839dada4e0ddaa0866939","prefix":"tl-source","old_bytes":1646,"old_sha256":"362ebaa8d8ae8b3d48c3975115f3437da15d46bab3bbb62e0842b4c317ee5e94"},"Tl.Unity.Tracks.Editor/Tl.Unity.Tracks.Editor.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Tracks.Editor","asmdef":"Tl.Unity.Tracks.Editor/Tl.Unity.Tracks.Editor.asmdef","asmdef_git":"9194d110002514a78d986b2f3b383aafe42184c7","prefix":"tl-source","old_bytes":3892,"old_sha256":"592732c9c75cc9cb12d14f509fcd067fcd08a826596c445ed19f6f456a1ce26f"},"Tl.Unity.Tracks.Editor/Tl.Unity.Tracks.Editor.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Tracks.Editor","asmdef":"Tl.Unity.Tracks.Editor/Tl.Unity.Tracks.Editor.asmdef","asmdef_git":"9194d110002514a78d986b2f3b383aafe42184c7","prefix":"tl-source","old_bytes":1639,"old_sha256":"c71a48acb93220d72d61afe5afe3bb0b52dc71a05e6d9968bfc40ab057b4f37b"},"Tl.Unity.Tracks.Tests/Tl.Unity.Tracks.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Tracks.Tests","asmdef":"Tl.Unity.Tracks.Tests/Tl.Unity.Tracks.Tests.asmdef","asmdef_git":"ac492184c9a36d10efd0f9a2da5bb23de647f499","prefix":"tl-source","old_bytes":4074,"old_sha256":"61cdae26773324a1f924e2486f1f9317c04e34dfdf04f6b7f444be8123c37129"},"Tl.Unity.Tracks.Tests/Tl.Unity.Tracks.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Tracks.Tests","asmdef":"Tl.Unity.Tracks.Tests/Tl.Unity.Tracks.Tests.asmdef","asmdef_git":"ac492184c9a36d10efd0f9a2da5bb23de647f499","prefix":"tl-source","old_bytes":1638,"old_sha256":"710ea9f183bcb8f4fd954d96942f398a2f8c1f9d63b0fab55ac2cf8199db77f6"},"Tl.Unity.Tracks/Tl.Unity.Tracks.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Tracks","asmdef":"Tl.Unity.Tracks/Tl.Unity.Tracks.asmdef","asmdef_git":"22bc93c5839ccf12faef2a203c2722a33077a484","prefix":"tl-source","old_bytes":2842,"old_sha256":"b454147893730f8b64cc82c561958036ee38ca98308ca164a9d6ce1be1c773a6"},"Tl.Unity.Tracks/Tl.Unity.Tracks.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Tracks","asmdef":"Tl.Unity.Tracks/Tl.Unity.Tracks.asmdef","asmdef_git":"22bc93c5839ccf12faef2a203c2722a33077a484","prefix":"tl-source","old_bytes":1632,"old_sha256":"a0df47871b3caad2be572ec190b5a5975654a1b696db277b617eac72c393a06a"},"Tl.Unity.Visibility.Tests/Tl.Unity.Visibility.Tests.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Visibility.Tests","asmdef":"Tl.Unity.Visibility.Tests/Tl.Unity.Visibility.Tests.asmdef","asmdef_git":"02cf4b4301df7c4c3324b512707fa203728e75a8","prefix":"tl-source","old_bytes":3203,"old_sha256":"422f05ab7a6ef1054923a1a04d6eb272056a16d6876dcc23d2c81084222ed108"},"Tl.Unity.Visibility.Tests/Tl.Unity.Visibility.Tests.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Visibility.Tests","asmdef":"Tl.Unity.Visibility.Tests/Tl.Unity.Visibility.Tests.asmdef","asmdef_git":"02cf4b4301df7c4c3324b512707fa203728e75a8","prefix":"tl-source","old_bytes":1642,"old_sha256":"d946b7dea4225a1de9dbb5b8d8abb04a9cfd38161b05f04b7585e8b0dbfb85fd"},"Tl.Unity.Visibility/Tl.Unity.Visibility.gen.csproj":{"kind":"project","assembly":"Tl.Unity.Visibility","asmdef":"Tl.Unity.Visibility/Tl.Unity.Visibility.asmdef","asmdef_git":"378e94b438bdcef7d0b3027f7a263dcf7253a89b","prefix":"tl-source","old_bytes":3209,"old_sha256":"2f8b2953bdfedcd5f29ab596d038bcdf57064480a256e39be710fd8e638eba48"},"Tl.Unity.Visibility/Tl.Unity.Visibility.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity.Visibility","asmdef":"Tl.Unity.Visibility/Tl.Unity.Visibility.asmdef","asmdef_git":"378e94b438bdcef7d0b3027f7a263dcf7253a89b","prefix":"tl-source","old_bytes":1636,"old_sha256":"96d4cfcb2a1c43d9fb8ade4f542661507c5ca79ea6f476ecd7172c6fefcdfab0"},"Tl.Unity/Tl.Unity.gen.csproj":{"kind":"project","assembly":"Tl.Unity","asmdef":"Tl.Unity/Tl.Unity.asmdef","asmdef_git":"3e46cfe95224a75aeed6ee0e39357d79ac5220a1","prefix":"tl-source","old_bytes":2920,"old_sha256":"ae81643f902ee61f73afdbb72565339dca6934e79a8a2d28ec2cf7a518949aec"},"Tl.Unity/Tl.Unity.Analyzers.gen.props":{"kind":"analyzers","assembly":"Tl.Unity","asmdef":"Tl.Unity/Tl.Unity.asmdef","asmdef_git":"3e46cfe95224a75aeed6ee0e39357d79ac5220a1","prefix":"tl-source","old_bytes":1625,"old_sha256":"e2c4372f64c3e00f406b8f50e4bd451f727755649673dd223e34027ab21d859f"},"Unity.Tl.CodeGen/Unity.Tl.CodeGen.gen.csproj":{"kind":"project","assembly":"Unity.Tl.CodeGen","asmdef":"Unity.Tl.CodeGen/Unity.Tl.CodeGen.asmdef","asmdef_git":"0ea6bf2198f0b0b465297b181ea28ef7d9979dd0","prefix":"tl-source","old_bytes":2108,"old_sha256":"45b5f70b3e0740d6d0269251a5406b6ee5c1e982915d4863e9c04eceb8c548a2"}}}''')
+LOCAL_SOURCE_MARKERS = {"stock-package": b"__SV223_LOCAL_SV_SOURCE__", "tl-source": b"__SV223_LOCAL_TL_SOURCE__"}
+LOCAL_XML_BOUNDARY = frozenset((b"/", b" ", b"\t", b"\r", b"\n", b";", b'"', b"'"))
+LOCAL_XML_ATTRIBUTE = re.compile(rb'([A-Za-z_:][A-Za-z0-9_:.-]*)\s*=\s*([\x22\x27])(.*?)\2', re.DOTALL)
+
+def local_generated_rule_check():
+    rules = LOCAL_GENERATED_RULES
+    need(set(rules) == set(LOCAL_PACKAGES) and [len(rules[name]) for name in LOCAL_PACKAGES] == [3, 22, 93],
+         "wrong actual observed local generated identities")
+    all_rules = [row for package in rules.values() for row in package.values()]
+    need(len(all_rules) == 118 and sum(row["kind"] == "project" for row in all_rules) == 62 and
+         sum(row["kind"] == "analyzers" for row in all_rules) == 56 and
+         sum(row["kind"] == "project" and row["prefix"] == "stock-package" for row in all_rules) == 14 and
+         sum(row["kind"] == "project" and row["prefix"] == "tl-source" for row in all_rules) == 48 and
+         sum(row["kind"] == "analyzers" and row["prefix"] == "tl-source" for row in all_rules) == 49 and
+         sum(row["kind"] == "analyzers" and row["prefix"] == "none" for row in all_rules) == 7,
+         "old actual project/Analyzer context denominator differs")
+    for package, rows in rules.items():
+        for path, rule in rows.items():
+            need(safe_local_rel(path) and safe_local_rel(rule["asmdef"]) and
+                 rule["asmdef"].endswith("/" + rule["assembly"] + ".asmdef") and
+                 path == rule["asmdef"].removesuffix(".asmdef") +
+                     (".gen.csproj" if rule["kind"] == "project" else ".Analyzers.gen.props") and
+                 re.fullmatch(r"[a-f0-9]{40}", rule["asmdef_git"]) and
+                 re.fullmatch(r"[a-f0-9]{64}", rule["old_sha256"]),
+                 "invalid sealed old local generated identity")
+
+def local_tracked_projection(before, reports, generated):
+    raw_good, differences = local_inventory_diff(before, reports)
+    if not generated:
+        return raw_good, differences
+    local_generated_rule_check()
+    projected = {}
+    valid = set(before) == set(reports) == set(LOCAL_PACKAGES)
+    for name, report in reports.items():
+        known = set(LOCAL_GENERATED_RULES[name])
+        files = report["files"]
+        extras = set(report["extra_paths"])
+        valid = (valid and extras == known == set(report["untracked_paths"]) and
+                 not (known & set(report["tracked_paths"])) and known <= set(files) and
+                 all(files[path].get("classification") == "untracked" and
+                     type(files[path].get("bytes")) is int and files[path].get("sha256") is not None and
+                     type(files[path].get("mode")) is int for path in known))
+        view = dict(report)
+        observed = known & set(files)
+        view["files"] = {path: row for path, row in files.items() if path not in known}
+        view["extra_paths"] = [path for path in report["extra_paths"] if path not in known]
+        view["untracked_paths"] = [path for path in report["untracked_paths"] if path not in known]
+        view["bytes_hashed"] = report["bytes_hashed"] - sum(files[p].get("bytes") or 0 for p in observed)
+        projected[name] = view
+    tracked_good, _ = local_inventory_diff(before, projected)
+    return bool(valid and tracked_good), differences
+
+def local_generated_normalized_bytes(data, rule, sv, tl, run_root):
+    need(0 < len(data) <= LOCAL_GENERATED_LIMIT and all(marker not in data for marker in LOCAL_SOURCE_MARKERS.values()),
+         "generated file size or normalization marker differs")
+    prefix_class = rule["prefix"]
+    count = 0 if prefix_class == "none" else 1
+    root = str(run_root).encode("utf-8")
+    needle = (str(sv) if prefix_class == "stock-package" else str(tl)).encode("utf-8") if count else b""
+    need(root.startswith(b"/") and data.count(root) == count and
+         (not count or (needle.startswith(root+b"/") and data.count(needle) == 1)),
+         "owned source prefix count or selected exact arm differs")
+    found = data.index(needle) if count else -1
+    after = found + len(needle) if count else -1
+    parser = expat.ParserCreate(namespace_separator="|")
+    stack, roots, names, spans = [], [], [], []
+
+    def reject(*_):
+        raise RuntimeError("unexpected generated XML document type or external entity")
+
+    def start(name, attrs):
+        parent = stack[-1]["name"] if stack else ""
+        if not stack:
+            roots.append(name)
+        else:
+            need(stack[-1]["name"] != "AssemblyName", "nested markup in generated AssemblyName")
+        if count and rule["kind"] == "analyzers" and name == "Analyzer" and parent == "ItemGroup":
+            pos = parser.CurrentByteIndex
+            stop, quote = pos, None
+            while stop < len(data):
+                char = data[stop]
+                if quote is not None:
+                    if char == quote:
+                        quote = None
+                elif char in (34, 39):
+                    quote = char
+                elif char == 62:
+                    break
+                stop += 1
+            need(stop < len(data), "unexpected generated Analyzer start tag span")
+            for occurrence in LOCAL_XML_ATTRIBUTE.finditer(data[pos:stop+1]):
+                if occurrence[1] != b"Include":
+                    continue
+                left, right = pos+occurrence.start(3), pos+occurrence.end(3)
+                if left <= found and after <= right:
+                    need("Include" in attrs and attrs["Include"].encode("utf-8").count(needle) == 1,
+                         "parser Analyzer value does not bind exact raw prefix")
+                    spans.append((left, right, "attribute-value", "Analyzer", "Include", "ItemGroup"))
+        stack.append({"name":name,"text":[]})
+
+    def text(value):
+        if stack and stack[-1]["name"] == "AssemblyName":
+            stack[-1]["text"].append(value)
+
+    def end(name):
+        item = stack.pop()
+        need(item["name"] == name, "generated XML element mismatch")
+        if name == "AssemblyName":
+            names.append("".join(item["text"]).strip())
+
+    def comment(_value):
+        if not count or rule["kind"] != "project":
+            return
+        pos = parser.CurrentByteIndex
+        stop = data.find(b"-->",pos+4)
+        need(data[pos:pos+4] == b"<!--" and stop >= 0, "unexpected generated comment span")
+        if pos+4 <= found and after <= stop:
+            need(not stack, "current source prefix is not in a top-level XML comment")
+            spans.append((pos+4,stop,"comment-noncontent","","",""))
+
+    parser.StartDoctypeDeclHandler = reject
+    parser.ExternalEntityRefHandler = reject
+    parser.EntityDeclHandler = reject
+    parser.StartElementHandler = start
+    parser.CharacterDataHandler = text
+    parser.EndElementHandler = end
+    parser.CommentHandler = comment
+    parser.Parse(data, True)
+    need(not stack and roots == ["Project"] and
+         names == ([rule["assembly"]] if rule["kind"] == "project" else []),
+         "actual generated project XML root/assembly identity differs")
+    if not count:
+        need(rule["kind"] == "analyzers" and not spans, "zero-prefix kind differs")
+        return data, []
+    need(len(spans) == 1, "exact current owned source prefix not in observed XML context")
+    left, right, kind, tag, attr, parent = spans[0]
+    lbound = found == left or data[found-1:found] in LOCAL_XML_BOUNDARY or data[left:found] == b"file://"
+    rbound = after == right or data[after:after+1] in LOCAL_XML_BOUNDARY
+    expected_context = ("comment-noncontent","","","") if rule["kind"] == "project" else (
+        "attribute-value","Analyzer","Include","ItemGroup")
+    need((kind,tag,attr,parent) == expected_context and lbound and rbound,
+         "current source prefix context or boundaries differ from actual old evidence")
+    marker = LOCAL_SOURCE_MARKERS[prefix_class]
+    normalized = data[:found] + marker + data[after:]
+    need(normalized.count(marker) == 1 and len(normalized) == len(data) - len(needle) + len(marker),
+         "unexpected single source-prefix replacement")
+    return normalized, [{"prefix_class":prefix_class,"kind":kind,"tag":tag,"attribute":attr,"parent":parent,
+                         "left_boundary":True,"right_boundary":True,"count":1}]
+
+def local_source_status(raw, expected_tracked, permitted_generated):
+    rows = raw.splitlines()
+    tracked = set(expected_tracked)
+    seen = set(rows)
+    return len(rows)==len(seen) and tracked <= seen and (seen-tracked) <= permitted_generated
+
+def capture_local_generated(reports, sv, tl, run_root):
+    local_generated_rule_check()
+    repos = {"sv":sv,"tl":tl}
+    facts, normalized, asmdefs = {}, {}, {}
+    total, normalized_total = 0, 0
+    for package, rules in LOCAL_GENERATED_RULES.items():
+        which, relative, _ = LOCAL_PACKAGES[package]
+        local_root = repos[which] / relative
+        report = reports[package]
+        need(set(report["untracked_paths"]) == set(rules), "expected exact generated set not captured")
+        for path, rule in sorted(rules.items()):
+            check_cancel()
+            asmdef = rule["asmdef"]
+            asmkey = package+"/"+asmdef
+            if asmkey not in asmdefs:
+                entry = report["files"][asmdef]
+                need(entry["classification"] == "tracked" and report["tracked_index"][asmdef]["blob"] == rule["asmdef_git"],
+                     "generated file is not bound to exact pinned tracked asmdef")
+                raw, digest, mode = read_local_regular(local_root,asmdef,LOCAL_GENERATED_LIMIT,
+                                                         entry["sha256"],entry["bytes"],entry["mode"])
+                git_id = hashlib.sha1(("blob %d\0" % len(raw)).encode()+raw).hexdigest()
+                need(git_id == rule["asmdef_git"] and json.loads(raw.decode("utf-8-sig"))["name"] == rule["assembly"],
+                     "actual current pinned asmdef identity or assembly name differs")
+                asmdefs[asmkey] = {"sha256":digest,"git_blob":git_id,"mode":mode,"bytes":len(raw),
+                                   "assembly":rule["assembly"]}
+            entry = report["files"][path]
+            need(entry["classification"] == "untracked", "generated file must be exact new local sidecar")
+            raw, digest, mode = read_local_regular(local_root,path,LOCAL_GENERATED_LIMIT,
+                                                    entry["sha256"],entry["bytes"],entry["mode"])
+            out, contexts = local_generated_normalized_bytes(raw,rule,sv,tl,run_root)
+            key = package+"/"+path
+            need(key not in facts, "duplicate current local generated file")
+            total += len(raw)
+            normalized_total += len(out)
+            need(total <= LOCAL_GENERATED_TOTAL_LIMIT and normalized_total <= LOCAL_GENERATED_TOTAL_LIMIT,
+                 "bounded generated source bytes exceeded")
+            facts[key] = {"package":package,"relative":path,"kind":rule["kind"],"assembly":rule["assembly"],
+                          "asmdef_git":rule["asmdef_git"],"bytes":len(raw),"sha256":digest,"mode":mode,
+                          "normalized_bytes":len(out),"normalized_sha256":hashlib.sha256(out).hexdigest(),
+                          "contexts":contexts,"old_raw_bytes":rule["old_bytes"],"old_raw_sha256":rule["old_sha256"]}
+            normalized[key] = out
+    need(len(facts) == 118 and len(asmdefs) == 62, "current generated asmdef/file denominator differs")
+    return {"files":facts,"asmdefs":asmdefs,"raw_bytes":total,"normalized_bytes":normalized_total,
+            "prior_actual_archive_sha256":LOCAL_GENERATED_ARCHIVE_SHA256,
+            "prior_actual_structural_sha256":LOCAL_GENERATED_STRUCTURAL_SHA256}, normalized
 
 def phase_set(case):
     if case == "bound96":
@@ -1442,8 +1715,10 @@ PHASES = (
     ("19-timing-stock-b", "stock", "timing"),
     ("20-seal", None, "seal"),
 )
-PARENT = "3c1f5adfd8bbd8c4e6d927987d1ec7669ec4f229"
-PARENT_TREE = "c1ea494d7cb26986c3e3ae266b6f279ff2253faf"
+PARENT = "6876f7b4b128e25d999f7ace35d2af58f201a3b1"
+PARENT_TREE = "501ca08d475f12214e8d64051ba48925a0dad9f6"
+SECOND = "3c1f5adfd8bbd8c4e6d927987d1ec7669ec4f229"
+SECOND_TREE = "c1ea494d7cb26986c3e3ae266b6f279ff2253faf"
 FIRST = "d0e4834c327d9b166fa2584a8a1ae344869d63bf"
 FIRST_TREE = "3b1b131be4d6f5978d8ca0eeb2de40a6f0a6d42b"
 BRANCH = "dot/sv223-native-request-cost"
@@ -1486,14 +1761,14 @@ def controller():
     head = owner_context()
     ctrl = Path(os.environ["GITHUB_WORKSPACE"]) / ("sv223-input-" + os.environ["GITHUB_RUN_ID"] + "-1") / "controller"
     tree = require_checkout(ctrl, head)
-    for rev, prior, prior_tree in (("HEAD", PARENT, PARENT_TREE), ("HEAD^", FIRST, FIRST_TREE),
-                                  ("HEAD~2", BASE, BASE_TREE)):
+    for rev, prior, prior_tree in (("HEAD", PARENT, PARENT_TREE), ("HEAD^", SECOND, SECOND_TREE),
+                                  ("HEAD~2", FIRST, FIRST_TREE), ("HEAD~3", BASE, BASE_TREE)):
         need(git(ctrl, "show", "-s", "--format=%P", rev).strip() == prior and
              git(ctrl, "rev-parse", rev + "^1^{tree}").strip() == prior_tree,
              "controller exact accepted/failed ancestry mismatch")
     immediate = sorted(git(ctrl, "diff", "--name-status", "HEAD^", "HEAD").splitlines())
-    overall = sorted(git(ctrl, "diff", "--name-status", "HEAD~3", "HEAD").splitlines())
-    need(immediate == sorted("M\t" + p for p in ACTIONS) and
+    overall = sorted(git(ctrl, "diff", "--name-status", "HEAD~4", "HEAD").splitlines())
+    need(immediate == sorted("M\t" + p for p in (WORKFLOW,VALIDATOR)) and
          overall == sorted("A\t" + p for p in ACTIONS), "unexpected validation paths")
     need(blob(ctrl, ctrl / OVERLAY_PATH) == OVERLAY and sha(ctrl / OVERLAY_PATH) == OVERLAY_SHA,
          "controller fixture hash mismatch")
@@ -1600,15 +1875,18 @@ class CrossJob:
         self.wall_deadline = self.anchor + RUN_WALL_SECONDS
         self.name = "sv223-cost-" + os.environ["GITHUB_RUN_ID"] + "-1"
         self.root = Path.home() / ".cache" / self.name
-        self.scratch = self.root / "probes"
+        self.scratch = self.root / "arms"
         self.out = Path(os.environ["RUNNER_TEMP"]) / (self.name + "-" + self.phase)
-        self.tl = self.root / "tl"
-        self.sources = {x: self.root / x for x in ("stock", "snapshot", "direct")}
-        self.probes = {x: self.scratch / x for x in self.sources}
+        self.arms = {x: self.scratch / x for x in ("stock", "snapshot", "direct")}
+        self.sources = {x: arm / "sv" for x, arm in self.arms.items()}
+        self.tls = {x: arm / "tl" for x, arm in self.arms.items()}
+        self.probes = {x: arm / "probe" for x, arm in self.arms.items()}
         self.receipts = self.root / "receipts"
         self.local_baselines = self.root / "local-baselines"
         self.local_baseline_sha256 = {}
         self.local_counter = 0
+        self.generated_current = {}
+        self.latest_generated = {}
         self.unity = Path("/home/i/Unity/Hub/Editor/7000.0.0b2/Editor/Unity")
         self.unity_identity = None
         self.host = None
@@ -1765,11 +2043,20 @@ class CrossJob:
             if variant == "direct":
                 need(blob(src, src / FIXTURE) == "7d9e3e4403f4e26dd6b33637bd6a406c6b7e6a6c",
                      "wrong original permanent native fixture")
+            arm = self.arms[variant]
+            require_new(arm)
+            arm.mkdir(mode=0o700)
             require_new(self.sources[variant])
+            require_new(self.tls[variant])
+            capacities(self.out,self.root)
             shutil.copytree(src, self.sources[variant], symlinks=True)
-        require_new(self.tl)
-        shutil.copytree(stage / "tl", self.tl, symlinks=True)
-        require_checkout(self.tl, TL, info["tl_tree"])
+            capacities(self.out,self.root)
+            shutil.copytree(stage / "tl", self.tls[variant], symlinks=True)
+            require_checkout(self.tls[variant], TL, info["tl_tree"])
+            capacities(self.out,self.root)
+            info[variant + "_tl_tree"] = info["tl_tree"]
+        info["identical_relative_arm_layout"] = ["sv","tl","probe"]
+        need(len({str(p) for p in self.tls.values()}) == 3, "TL sources must be isolated per arm")
         for variant, sv in self.sources.items():
             require_checkout(sv, DIRECT if variant == "direct" else BASE,
                              DIRECT_TREE if variant == "direct" else BASE_TREE)
@@ -1793,9 +2080,26 @@ class CrossJob:
              "local source baseline manifest identity differs")
         return result
 
-    def check_local_sources(self, variant, initialize=False):
+    def generated_prior(self, variant):
+        if variant in self.generated_current:
+            return self.generated_current[variant]
+        rows = [r for r in self.history if r["variant"] == variant and r["kind"] == "compile"]
+        need(len(rows) <= 1, "duplicate compile generated baseline")
+        if not rows:
+            return None
+        rec = rows[0]
+        state = rec["result"]["local_generated"]
+        digest = rec["result"]["local_generated_sha256"]
+        need(state["variant"] == variant and state["tracked_baseline_sha256"] == self.local_baseline_sha256[variant] and
+             raw_manifest_digest(state) == digest == rec["raw_file_sha256"].get("local-generated-sealed.json") and
+             any(re.fullmatch(r"local-inventory-\d+-"+variant+r"\.json", path) and
+                 value == state["raw_inventory_sha256"] for path,value in rec["raw_file_sha256"].items()),
+             "prior exact generated source baseline not bound to compile receipt")
+        return state
+
+    def check_local_sources(self, variant, initialize=False, generated_transition=False):
         self.local_counter += 1
-        repos = {"sv": self.sources[variant], "tl": self.tl}
+        repos = {"sv": self.sources[variant], "tl": self.tls[variant]}
         reports = {name: local_inventory(repos[which], relative, count)
                    for name, (which, relative, count) in LOCAL_PACKAGES.items()}
         stem = self.out / f"local-inventory-{self.local_counter:03d}-{variant}"
@@ -1805,53 +2109,103 @@ class CrossJob:
         require_new(diff_path)
         write_json(manifest_path, reports)
         before = reports if initialize else self.read_local_baseline(variant)
-        good, differences = local_inventory_diff(before, reports)
-        write_json(diff_path, {"comparison": "initial-tracked-only" if initialize else "exact-initial-local-source",
-                               "raw_inventory_sha256": sha(manifest_path), "unchanged": good,
+        expected = None if initialize else self.generated_prior(variant)
+        need(not generated_transition or (not initialize and expected is None and
+             self.kind == "compile" and self.variant == variant and self.invocations == 1),
+             "unexpected sidecar baseline transition")
+        generated = generated_transition or expected is not None
+        raw_good, _ = local_inventory_diff(before, reports)
+        good, differences = local_tracked_projection(before, reports, generated)
+        inventory_sha = sha(manifest_path)
+        write_json(diff_path, {"comparison": "initial-tracked-only" if initialize else (
+                                   "exact-tracked-plus-observed-sidecars" if generated else "exact-initial-local-source"),
+                               "raw_inventory_sha256": inventory_sha, "raw_unchanged": raw_good,
+                               "tracked_and_exact_sidecars_valid": good,
                                "packages": differences})
-        need(good, "local installed source inventory changed or contains unexpected/sensitive/unsupported paths; see owned manifest and diff")
+        need(good, "local tracked source, exact sidecar set, index, mode, directory or sensitive/unsupported inventory differs")
         if initialize:
             need(self.index == 0 and variant not in self.local_baseline_sha256, "duplicate local source initialization")
             dest = self.local_baselines / (variant + ".json")
             require_new(dest)
             shutil.copyfile(manifest_path, dest)
             digest = sha(dest)
-            need(digest == sha(manifest_path) == raw_manifest_digest(reports), "copied local source baseline differs")
+            need(digest == inventory_sha == raw_manifest_digest(reports), "copied local source baseline differs")
             self.local_baseline_sha256[variant] = digest
+        if generated:
+            state, normalized_bytes = capture_local_generated(reports, self.sources[variant],self.tls[variant],self.root)
+            state.update(variant=variant,tracked_baseline_sha256=self.local_baseline_sha256[variant],
+                         raw_inventory_sha256=inventory_sha)
+            proof_path = self.out / f"local-generated-current-{self.local_counter:03d}-{variant}.json"
+            require_new(proof_path)
+            write_json(proof_path,state)
+            digest = sha(proof_path)
+            need(digest == raw_manifest_digest(state) and sha(manifest_path) == inventory_sha,
+                 "generated manifest or raw inventory drift before receipt")
+            if generated_transition:
+                sealed = self.out / "local-generated-sealed.json"
+                require_new(sealed)
+                write_json(sealed,state)
+                need(sha(sealed) == digest, "generated compile baseline copy differs")
+                self.generated_current[variant] = state
+            else:
+                need(state == expected, "same-arm raw generated bytes, mode, context or source drift after compile")
+            self.latest_generated[variant] = (state,normalized_bytes,proof_path,manifest_path)
 
     def check_local_baseline_alignment(self):
         need(set(self.local_baseline_sha256) == set(self.sources), "incomplete initial local source manifests")
         stock = self.read_local_baseline("stock")
-        relative_product = PRODUCT.removeprefix("packages/com.sv.columns.entities/")
+        prefix = "packages/com.sv.columns.entities/"
+        relative_product = PRODUCT.removeprefix(prefix)
+        relative_fixture = FIXTURE.removeprefix(prefix)
         for variant in ("snapshot", "direct"):
             other = self.read_local_baseline(variant)
             for name in ("com.sv.columns", "com.tl.unity"):
-                need(stock[name] == other[name], "initial unchanged local package bytes differ across arms")
+                need(stock[name] == other[name], "initial unchanged local package bytes/index/modes differ across arms")
             a, b = stock["com.sv.columns.entities"], other["com.sv.columns.entities"]
-            need({k: v for k, v in a.items() if k not in ("files", "bytes_hashed")} ==
-                 {k: v for k, v in b.items() if k not in ("files", "bytes_hashed")} and
+            need({k: v for k, v in a.items() if k not in ("files", "bytes_hashed","tracked_index")} ==
+                 {k: v for k, v in b.items() if k not in ("files", "bytes_hashed","tracked_index")} and
                  set(a["files"]) == set(b["files"]) and relative_product in a["files"],
                  "initial local Columns.Entities inventory differs across arms")
             need({p: row for p, row in a["files"].items() if p != relative_product} ==
                  {p: row for p, row in b["files"].items() if p != relative_product},
-                 "initial local package bytes differ beyond exact reviewed request source")
-            need(a["files"][relative_product]["sha256"] != b["files"][relative_product]["sha256"],
-                 "initial local request product did not differ as reviewed")
+                 "initial local package bytes or modes differ beyond exact reviewed request source")
+            need(a["files"][relative_product]["sha256"] != b["files"][relative_product]["sha256"] and
+                 a["files"][relative_product]["mode"] == b["files"][relative_product]["mode"],
+                 "initial local request product did not differ as reviewed or changed mode")
+            ia, ib = a["tracked_index"], b["tracked_index"]
+            permitted = {relative_product,relative_fixture} if variant == "direct" else set()
+            need(set(ia) == set(ib) and {p for p in ia if ia[p] != ib[p]} == permitted and
+                 all(ia[p]["mode"] == ib[p]["mode"] for p in ia) and
+                 ia[relative_product]["blob"] == BLOBS["stock"] and
+                 ib[relative_product]["blob"] == BLOBS["direct" if variant == "direct" else "stock"] and
+                 ia[relative_fixture]["blob"] == "b1cf93774153c5a5e3c68291117e1b96f74f47b8" and
+                 ib[relative_fixture]["blob"] == ("7d9e3e4403f4e26dd6b33637bd6a406c6b7e6a6c" if variant == "direct" else
+                                                  "b1cf93774153c5a5e3c68291117e1b96f74f47b8"),
+                 "initial local tracked index identity differs beyond exact product and fixture")
 
-    def source_check(self, variant, initialize_local=False):
-        sv = self.sources[variant]
-        need(sv.is_dir() and sv.resolve() == sv and sv.stat().st_uid == os.geteuid() and
-             self.tl.is_dir() and self.tl.resolve() == self.tl and self.tl.stat().st_uid == os.geteuid(),
-             "source or TL checkout escaped owned persistent root")
+    def source_check(self, variant, initialize_local=False, generated_transition=False):
+        sv, tl = self.sources[variant], self.tls[variant]
+        arm = self.arms[variant]
+        need(arm.is_dir() and arm.resolve() == arm and arm.stat().st_uid == os.geteuid() and
+             sv.parent == tl.parent == self.probes[variant].parent == arm and
+             sv.is_dir() and sv.resolve() == sv and sv.stat().st_uid == os.geteuid() and
+             tl.is_dir() and tl.resolve() == tl and tl.stat().st_uid == os.geteuid(),
+             "source/TL checkout escaped exact isolated persistent arm")
         head, tree = (DIRECT, DIRECT_TREE) if variant == "direct" else (BASE, BASE_TREE)
         need(git(sv, "rev-parse", "HEAD").strip() == head and
              git(sv, "rev-parse", "HEAD^{tree}").strip() == tree and
-             git(self.tl, "rev-parse", "HEAD").strip() == TL and
-             git(self.tl, "rev-parse", "HEAD^{tree}").strip() == "4f51581e40a2e1433ed3ad2a577550fa7d6207b9",
+             git(tl, "rev-parse", "HEAD").strip() == TL and
+             git(tl, "rev-parse", "HEAD^{tree}").strip() == "4f51581e40a2e1433ed3ad2a577550fa7d6207b9",
              "source/TL head/tree drift")
-        self.check_local_sources(variant, initialize=initialize_local)
+        self.check_local_sources(variant,initialize=initialize_local,generated_transition=generated_transition)
+        generated = self.generated_prior(variant) is not None
+        visible = {"sv":set(),"tl":set()}
+        if generated:
+            for package, paths in LOCAL_GENERATED_RULES.items():
+                which, relative, _ = LOCAL_PACKAGES[package]
+                visible[which].update("?? "+relative+"/"+p for p in paths)
         expected = [" M " + FIXTURE] + ([" M " + PRODUCT] if variant == "snapshot" else [])
-        need(sorted(git(sv, "status", "--porcelain=v1", "--untracked-files=all").splitlines()) == sorted(expected),
+        need(local_source_status(git(sv,"status","--porcelain=v1","--untracked-files=all"),expected,visible["sv"]),
              f"unexpected source changes: {variant}")
         need(blob(sv, sv / PRODUCT) == BLOBS[variant] and blob(sv, sv / FIXTURE) == OVERLAY and
              sha(sv / FIXTURE) == OVERLAY_SHA, f"source bytes drift: {variant}")
@@ -1860,9 +2214,49 @@ class CrossJob:
              blob(sv, sv / "eng/tl-plain.stamp") == "2eecfea2fe5e2fcc79a08f6abdbcdcfba65ffed7" and
              blob(sv, sv / "eng/unity-columns/SvColumnsMenuProbe.cs") == "b367aa4ae5089cb2c429121f6e40a27bff9f7397",
              "harness/menu/TL stamp drift")
-        need(not git(self.tl, "status", "--porcelain", "--untracked-files=all") and
-             git(self.tl, "rev-parse", "HEAD").strip() == TL, "TL source drift")
+        need(local_source_status(git(tl,"status","--porcelain=v1","--untracked-files=all"),[],visible["tl"]) and
+             git(tl, "rev-parse", "HEAD").strip() == TL, "TL source drift")
 
+    def compare_local_generated(self, variant):
+        need(variant in ("snapshot","direct"), "invalid local generated cross-arm comparison")
+        self.source_check("stock")
+        self.source_check(variant)
+        a, na, pa, ia = self.latest_generated["stock"]
+        b, nb, pb, ib = self.latest_generated[variant]
+        need(a["asmdefs"] == b["asmdefs"] and set(na) == set(nb) == set(a["files"]) == set(b["files"]) and len(na)==118,
+             "cross-arm actual asmdef or generated file identity differs")
+        rows = {}
+        for key in sorted(na):
+            check_cancel()
+            x,y = a["files"][key],b["files"][key]
+            need(x["mode"] == y["mode"] and x["contexts"] == y["contexts"] and
+                 na[key] == nb[key] and x["normalized_sha256"] == y["normalized_sha256"],
+                 "full remaining local generated bytes or exact mode/context differ between arms")
+            rows[key] = {"stock_raw_sha256":x["sha256"],"stock_raw_bytes":x["bytes"],
+                         "current_raw_sha256":y["sha256"],"current_raw_bytes":y["bytes"],
+                         "normalized_sha256":x["normalized_sha256"],"normalized_bytes":len(na[key]),
+                         "mode":x["mode"],"contexts":x["contexts"]}
+        for which, previous, previous_bytes, proof_path, inventory_path in (
+            ("stock",a,na,pa,ia),(variant,b,nb,pb,ib)):
+            inventory_data,_ = read_owned_regular(inventory_path,LOCAL_MAX_FILE,previous["raw_inventory_sha256"])
+            reports = json.loads(inventory_data.decode("utf-8"))
+            final, final_bytes = capture_local_generated(reports,self.sources[which],self.tls[which],self.root)
+            final.update(variant=which,tracked_baseline_sha256=self.local_baseline_sha256[which],
+                         raw_inventory_sha256=previous["raw_inventory_sha256"])
+            need(final == previous and final_bytes == previous_bytes and
+                 sha(proof_path) == raw_manifest_digest(previous) and sha(inventory_path)==previous["raw_inventory_sha256"],
+                 "current raw generated source or inventory changed during paired comparison")
+        proof = {"status":"FULL_REMAINING_BYTES_EQUAL","current_variant":variant,"files":rows,
+                 "stock_actual_generated_manifest_sha256":raw_manifest_digest(a),
+                 "current_actual_generated_manifest_sha256":raw_manifest_digest(b),
+                 "stock_raw_inventory_sha256":a["raw_inventory_sha256"],
+                 "current_raw_inventory_sha256":b["raw_inventory_sha256"],
+                 "prior_actual_structural_sha256":LOCAL_GENERATED_STRUCTURAL_SHA256,
+                 "prior_actual_archive_sha256":LOCAL_GENERATED_ARCHIVE_SHA256}
+        path = self.out / ("local-generated-pair-"+variant+".json")
+        require_new(path)
+        write_json(path,proof)
+        return sha(path)
 
     def command(self, args, log, env=None, cwd=None):
         need(self.invocations == 0, "more than one Editor/harness invocation in a phase")
@@ -1949,7 +2343,7 @@ class CrossJob:
 
     def identity_graph(self, variant):
         self.source_check(variant)
-        sv, probe = self.sources[variant], self.probes[variant]
+        sv, tl, probe = self.sources[variant], self.tls[variant], self.probes[variant]
         state = probe / "sv-ci.state"
         library = probe / "Library"
         need(probe.is_dir() and probe.resolve() == probe and probe.stat().st_uid == os.geteuid() and
@@ -1971,7 +2365,7 @@ class CrossJob:
             shutil.copyfile(source, captured)
         captured_hashes = tuple(sha(p) for p in copies)
         need(captured_hashes == before, "manifest/lock changed during raw capture")
-        records = [normalized(read_json(p), sv, self.tl) for p in copies]
+        records = [normalized(read_json(p), sv, tl) for p in copies]
         validate_locked_graph(*records)
         installed = package_fingerprints(probe)
         installed_file = graph_dir / "installed-files.json"
@@ -2052,7 +2446,7 @@ class CrossJob:
         if self.kind == "seal":
             return self.seal()
         variant = self.variant
-        sv, probe = self.sources[variant], self.probes[variant]
+        sv, tl, probe = self.sources[variant], self.tls[variant], self.probes[variant]
         self.source_check(variant)
         if self.kind == "create":
             require_new(probe)
@@ -2070,19 +2464,23 @@ class CrossJob:
              sha(version) == self.record_for(variant, "create")["project_version_sha"],
              "prepared project/version changed")
         if self.kind == "compile":
-            env = self.clean_env(TL_UNITY_ROOT=str(self.tl), UNITY=str(self.unity), SV_WITH_TL="1",
+            env = self.clean_env(TL_UNITY_ROOT=str(tl), UNITY=str(self.unity), SV_WITH_TL="1",
                                  SV_COLUMNS_PROBE=str(probe), SV_UNITY_OUT=str(self.out / "prepare"),
                                  SV_UNITY_STEPS="compile")
             code = self.command(["bash", "eng/unity-columns-ci.sh"], self.out / "setup.log", env=env, cwd=sv)
-            self.source_check(variant)
+            self.source_check(variant, generated_transition=True)
             need(code == 0 and "compile exit=0 errorCS=0 warningCS=0 errorBC=0" in
                  (self.out / "setup.log").read_text() and not (self.out / "prepare/create.log").exists(),
                  "official single Editor compile failed or attempted extra project create")
             no_diagnostics(self.out / "prepare/compile.log")
             graph = self.identity_graph(variant)
-            registration = validate_registration(self.out / "prepare/compile.log", probe, sv, self.tl)
+            registration = validate_registration(self.out / "prepare/compile.log", probe, sv, tl)
             write_json(self.out / "observed-UPM-registration.json", registration)
-            return {"graph_receipt": graph, "assemblies": cached_assemblies(probe), "registration_count": len(registration)}
+            generated = self.generated_current[variant]
+            local_pair = self.compare_local_generated(variant) if variant != "stock" else None
+            return {"graph_receipt": graph, "assemblies": cached_assemblies(probe), "registration_count": len(registration),
+                    "local_generated": generated, "local_generated_sha256": raw_manifest_digest(generated),
+                    "cross_arm_local_generated_sha256": local_pair}
         if self.kind in ("generate", "ready"):
             need(self.identity_graph(variant) == self.record_for(variant, "compile")["graph_receipt"],
                  "graph drift after compile")
@@ -2104,8 +2502,9 @@ class CrossJob:
             graph = self.identity_graph(variant)
             need(graph == self.record_for(variant, "compile")["graph_receipt"], "menu phase changed graph")
             paired = self.compare_stock_graph(variant, graph) if variant != "stock" else None
+            local_pair = self.compare_local_generated(variant) if variant != "stock" else None
             return {"graph_receipt": graph, "menu_sha": sha(target), "assemblies": cached_assemblies(probe),
-                    "cross_arm_package_proof_sha256": paired}
+                    "cross_arm_package_proof_sha256": paired, "cross_arm_local_generated_sha256": local_pair}
         assemblies = self.check_ready(variant)
         log, xml = self.out / "editor.log", self.out / "results.xml"
         if self.kind == "red-controls":
@@ -2139,6 +2538,13 @@ class CrossJob:
                 need(len(rows) == 1 and rows[0]["result"]["cross_arm_package_proof_sha256"] ==
                      rows[0]["raw_file_sha256"].get("package-comparison.json"),
                      "missing bound current cross-arm package proof")
+        for variant in ("snapshot", "direct"):
+            for kind in ("compile", "generate", "ready"):
+                rows = [r for r in self.history if r["variant"] == variant and r["kind"] == kind]
+                need(len(rows) == 1 and rows[0]["result"]["cross_arm_local_generated_sha256"] ==
+                     rows[0]["raw_file_sha256"].get("local-generated-pair-"+variant+".json"),
+                     "missing bound paired local generated proof")
+            self.compare_local_generated(variant)
         timings = [r for r in self.history if r["kind"] == "timing"]
         need([r["variant"] for r in timings] == ["stock", "snapshot", "direct", "direct", "snapshot", "stock"],
              "paired session order mismatch")
