@@ -1,0 +1,88 @@
+name: SV 223 bound lazy standalone Linux
+
+on:
+  push:
+    branches: [ci/223-bound-lazy-frent-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'IAFahim/sv' && github.event_name == 'push' && github.ref == 'refs/heads/ci/223-bound-lazy-frent-linux' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: '1'
+      MSBUILDDISABLENODEREUSE: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_UI_LANGUAGE: en-US
+      LANG: C.UTF-8
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify exact first-push helper inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = e0a8867b1a347977a2224a89ab7ccc645d841762
+          test "$(git rev-parse HEAD^1^{tree})" = b5d0bd6783e6bec393c1cdbc69216282fc62efe7
+          test -z "$(git status --porcelain --untracked-files=all)"
+          diff -u <(printf '%s\n' $'A\t.github/workflows/ci-223-bound-lazy-frent-linux.yml' $'A\teng/scratch/sv223-lazy-hosted/HeldTests.csproj' $'A\teng/scratch/sv223-lazy-hosted/Request.csproj' $'A\teng/scratch/sv223-lazy-hosted/candidate.cs' $'A\teng/scratch/sv223-lazy-hosted/controller.py' $'A\teng/scratch/sv223-lazy-hosted/fixture.cs' $'A\teng/scratch/sv223-lazy-hosted/manifest.json') <(git diff-tree --no-commit-id --name-status -r HEAD | LC_ALL=C sort)
+          test ! -e "$RUNNER_TEMP/sv223-lazy-hosted"
+          test ! -L "$RUNNER_TEMP/sv223-lazy-hosted"
+          test ! -e "$RUNNER_TEMP/sv223-lazy-hosted-console.log"
+          test ! -L "$RUNNER_TEMP/sv223-lazy-hosted-console.log"
+          for path in .github/workflows/ci-223-bound-lazy-frent-linux.yml eng/scratch/sv223-lazy-hosted/{HeldTests.csproj,Request.csproj,candidate.cs,controller.py,fixture.cs,manifest.json}; do
+            test -f "$path"
+            test ! -L "$path"
+            test "$(git ls-files --stage -- "$path" | cut -d ' ' -f1)" = 100644
+          done
+          printf '%s\n' \
+            '64a9d47d37a713973ec1e4c3b73971001a6daa764025368560fd6ec47c530537  eng/scratch/sv223-lazy-hosted/HeldTests.csproj' \
+            '74c14ced999395c680dbf331b9fe26ca333d43f78db30e66535d8c9698721c08  eng/scratch/sv223-lazy-hosted/Request.csproj' \
+            '19adad94dd75719534419b475256b68252240b6d1c0fd164510ab72d315cbd5c  eng/scratch/sv223-lazy-hosted/candidate.cs' \
+            'bdaf8c08120d7777a0d947531de794b39a6731a339d7aec7dfe0eba3a7611767  eng/scratch/sv223-lazy-hosted/controller.py' \
+            '3bd892c4cf410509161c9cbeea561ecf902b503c1d743b82794d496b4ea5ec9a  eng/scratch/sv223-lazy-hosted/fixture.cs' \
+            'bf5d3ef7ad225595a6e0adbaddf96358db676a59bfd27172153c875491ac249d  eng/scratch/sv223-lazy-hosted/manifest.json' | sha256sum --strict -c -
+      - name: Compare the exact public-source standalone request-system arms
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -u GITHUB_TOKEN -u GH_TOKEN -u SYSTEM_ACCESSTOKEN python3 -I -B eng/scratch/sv223-lazy-hosted/controller.py --inputs eng/scratch/sv223-lazy-hosted --stage "$RUNNER_TEMP/sv223-lazy-hosted" | tee "$RUNNER_TEMP/sv223-lazy-hosted-console.log"
+          test "$(grep -Fxc 'SV223_FRESH_READY eager=3/3 lazy=3/3 quiet=3/1536-to-2/768 each edge=3/1536 both portable-only' "$RUNNER_TEMP/sv223-lazy-hosted-console.log")" = 1
+          test -f "$RUNNER_TEMP/sv223-lazy-hosted/receipts/verdict.json"
+          test ! -L "$RUNNER_TEMP/sv223-lazy-hosted/receipts/verdict.json"
+          python3 -I -B -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1], encoding="utf-8")).get("status") == "PASS" else 1)' "$RUNNER_TEMP/sv223-lazy-hosted/receipts/verdict.json"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: sv223-lazy-hosted-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/*.command.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/*.started.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/*.post.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/*.log
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/source.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/graphs.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/packages.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/compiler.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/carriers.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/verdict.json
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/eager.trx
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/lazy.trx
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/eager.hosttrace
+            ${{ runner.temp }}/sv223-lazy-hosted/receipts/lazy.hosttrace
+          if-no-files-found: error
+          retention-days: 7
