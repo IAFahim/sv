@@ -305,6 +305,30 @@ namespace Sv
 
         public int Acquire(int template)
         {
+            var slot = Take(template);
+            BeginLifetime(slot);
+            return slot;
+        }
+
+        internal int Reacquire(int template, int expected)
+        {
+            var slot = Take(template);
+            if (slot != expected)
+            {
+                BeginLifetime(slot);
+            }
+
+            return slot;
+        }
+
+        void BeginLifetime(int slot)
+        {
+            var versions = generations?[Slot.Chunk(slot)];
+            if (versions != null) versions[Slot.Row(slot)]++;
+        }
+
+        int Take(int template)
+        {
             if ((uint)template >= (uint)view.TemplateCount)
             {
                 throw new ArgumentOutOfRangeException(nameof(template), "sv: unknown template");
@@ -340,8 +364,6 @@ namespace Sv
             meta[ChunkMeta.Live] |= 1ul << row;
             meta[ChunkMeta.Dying] &= ~(1ul << row);
             journal.Absorb(ref main);
-            var versions = generations?[chunk];
-            if (versions != null) versions[row]++;
             return Slot.Of(chunk, row);
         }
 
