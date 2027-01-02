@@ -125,7 +125,7 @@ The knight took 30 Physical twice (`hits: 2` is 60 total): its shield absorbed 1
 
 | Call | Does |
 |---|---|
-| `Spawn(templateIndex)` / `Kill(slot)` | between frames only; `Spawn` returns the slot (throws `sv: the world is full`); a killed slot is `Dying` and is not reused while its death epoch is inside the rewind ring |
+| `Spawn(templateIndex)` / `Kill(slot)` | between frames only; `Spawn` returns the slot (throws `sv: the world is full`); a killed slot is `Dying` and is not reused while its death epoch is inside the rewind ring; when no chunk is unused, a template without room takes the lowest chunk that holds no live or held slot |
 | `Send(target, source, kind, channel, amount, hits = 1, origin = Direct)` | one record for this frame; returns `false` for amount 0 or hits <= 0, or a full arena; **single thread** (section 5.6) |
 | `Modify(StatOp)` | stat modifiers (section 5.3) |
 | `Step()` | one frame |

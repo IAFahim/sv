@@ -323,6 +323,8 @@ namespace Sv.Host
         readonly StatMachine stats;
         readonly RawArena raw;
         readonly CanonicalArena canonical;
+        RawArena? sentRaw;
+        CanonicalArena? sentCanonical;
         readonly InputLog log;
         readonly EventLog published;
         readonly IPhaseRunner runner;
@@ -337,6 +339,7 @@ namespace Sv.Host
         LaneWriter* laneWriters;
         ulong* live;
         ulong* forwarding;
+        int forwardingChunks;
         ulong* packChannels;
         ulong* pendingBits;
         ulong* pendingRows;
@@ -624,7 +627,13 @@ namespace Sv.Host
             var mask = world.LiveMask(chunk);
             live[chunk] = mask;
             var template = world.TemplateOf(chunk);
-            forwarding[chunk] = template >= 0 && default(TKernels).Forwards(template) ? mask : 0ul;
+            SetForwarding(chunk, template >= 0 && default(TKernels).Forwards(template) ? mask : 0ul);
+        }
+
+        void SetForwarding(int chunk, ulong mask)
+        {
+            forwardingChunks += (mask != 0ul ? 1 : 0) - (forwarding[chunk] != 0ul ? 1 : 0);
+            forwarding[chunk] = mask;
         }
 
         void RouteAll()
@@ -638,7 +647,7 @@ namespace Sv.Host
                 else
                 {
                     live[chunk] = 0ul;
-                    forwarding[chunk] = 0ul;
+                    SetForwarding(chunk, 0ul);
                 }
             }
         }
@@ -714,11 +723,12 @@ namespace Sv.Host
 
             sendThread = 0;
 
-            SealPhase();
+            var logged = replaying || LogBeforeForwarding(frame);
+            SealPhase(canonical, raw, forwarding);
             marks[FrameMarks.Sealed] = Stopwatch.GetTimestamp();
-            if (!replaying)
+            if (!logged)
             {
-                LogPhase(frame);
+                LogPhase(frame, canonical);
             }
 
             marks[FrameMarks.Logged] = Stopwatch.GetTimestamp();
@@ -756,10 +766,10 @@ namespace Sv.Host
             stepping = false;
         }
 
-        void SealPhase()
+        void SealPhase(CanonicalArena into, RawArena from, ulong* forwards)
         {
-            var route = new RouteTable(live, forwarding, chunkCapacity, packChannels);
-            context->Seal = canonical.Begin(raw, route);
+            var route = new RouteTable(live, forwards, chunkCapacity, packChannels);
+            context->Seal = into.Begin(from, route);
             runner.Run(FramePhase.SealCount, context, parts);
             var planParts = WorkRange.PartsFor(chunkCapacity, parts);
             runner.Run(FramePhase.SealPlanTotals, context, planParts);
@@ -780,26 +790,83 @@ namespace Sv.Host
                 runner.Run(FramePhase.SealCompact, context, WorkRange.PartsFor(context->Seal.Totals[Seal.TotalActive], parts));
             }
 
-            canonical.End(context->Seal, raw);
-            context->Records = canonical.Records;
-            context->Start = canonical.Start;
+            into.End(context->Seal, from);
+            context->Records = into.Records;
+            context->Start = into.Start;
         }
 
-        void LogPhase(long frame)
+        bool LogBeforeForwarding(long frame)
         {
-            var runs = canonical.ActiveCount;
+            if (forwardingChunks == 0)
+            {
+                return false;
+            }
+
+            raw.Flush();
+            var external = 0;
+            var toForwarder = 0ul;
+            var blocks = ArenaCore.TakenBlocks(raw.Core);
+            for (var block = 0; block < blocks; block++)
+            {
+                var records = ArenaCore.Block(raw.Core, block);
+                var fill = raw.Core->Fill[block];
+                for (var at = 0; at < fill; at++)
+                {
+                    var key = records[at].Key;
+                    var chunk = EffectKey.Chunk(key);
+                    if (LoggedRecordLaw.External(key) && (uint)chunk < (uint)chunkCapacity)
+                    {
+                        external++;
+                        toForwarder |= forwarding[chunk] & (1ul << EffectKey.Row(key));
+                    }
+                }
+            }
+
+            if (toForwarder == 0ul)
+            {
+                return false;
+            }
+
+            sentRaw ??= new RawArena(external, 1, ArenaPolicy.Grow);
+            sentCanonical ??= new CanonicalArena(chunkCapacity, parts, int.MaxValue, ArenaPolicy.Grow);
+            var writer = sentRaw.Writer(0);
+            for (var block = 0; block < blocks; block++)
+            {
+                var records = ArenaCore.Block(raw.Core, block);
+                var fill = raw.Core->Fill[block];
+                for (var at = 0; at < fill; at++)
+                {
+                    var record = records[at];
+                    if (LoggedRecordLaw.External(record.Key) && !writer->Send(record.Key, record.Amount, record.Hits))
+                    {
+                        if (!sentRaw.GrowFor(writer) || !writer->Send(record.Key, record.Amount, record.Hits))
+                        {
+                            throw new InvalidOperationException("sv: the input log has no room for this frame's records");
+                        }
+                    }
+                }
+            }
+
+            SealPhase(sentCanonical, sentRaw, null);
+            LogPhase(frame, sentCanonical);
+            return true;
+        }
+
+        void LogPhase(long frame, CanonicalArena from)
+        {
+            var runs = from.ActiveCount;
             context->Log = log.Scan(runs, parts);
-            context->LogActive = canonical.Active;
+            context->LogActive = from.Active;
             context->LogRuns = runs;
             var used = WorkRange.PartsFor(runs, parts);
             for (var part = 0; part < used; part++)
             {
-                WorkRange.Of(runs, part, parts, out var from, out var to);
-                log.ReservePart(part, LongestRun(canonical.Active, canonical.Start, from, to));
+                WorkRange.Of(runs, part, parts, out var first, out var end);
+                log.ReservePart(part, LongestRun(from.Active, from.Start, first, end));
             }
 
             runner.Run(FramePhase.LogExamine, context, used);
-            log.RecordScanned(frame, (LoggedRecord*)canonical.Records, canonical.Start, canonical.Active, runs);
+            log.RecordScanned(frame, (LoggedRecord*)from.Records, from.Start, from.Active, runs);
         }
 
         void StatsPhase(long frame)
@@ -1405,6 +1472,8 @@ namespace Sv.Host
             published.Dispose();
             log.Dispose();
             canonical.Dispose();
+            sentCanonical?.Dispose();
+            sentRaw?.Dispose();
             raw.Dispose();
             stats.Dispose();
             world.Dispose();
