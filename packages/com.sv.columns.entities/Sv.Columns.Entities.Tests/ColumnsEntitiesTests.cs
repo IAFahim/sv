@@ -285,6 +285,43 @@ namespace Sv.Columns.Entities.Tests
             }
         }
 
+        [TestCase(FrameKernel.Rows)]
+        [TestCase(FrameKernel.Scalar)]
+        public void HitsSentToADeadUnitDoNotReachTheUnitThatTakesItsSlot(FrameKernel kernel)
+        {
+            using var pack = PackJson.Read(Arena()).Compile();
+            using var host = new ColumnsBurstHost(pack, 128, 2, 1, kernel);
+            using var traffic = new ColumnsTraffic(256);
+            var world = host.World;
+            var dummy = pack.Template("dummy");
+            var health = pack.Lane("Health");
+            var physical = pack.Channel("Physical");
+            var old = world.Spawn(dummy);
+            var neighbor = world.Spawn(dummy);
+            host.Step();
+            for (var i = 0; i < 255; i++)
+            {
+                traffic.Send(old, physical, 1, 1);
+            }
+
+            traffic.Send(neighbor, physical, 7, 1);
+            traffic.Schedule(host.Sender).Complete();
+            world.Writer(1).Send(old, physical, 40);
+            world.Despawn(old);
+            Assert.AreEqual(old, world.Spawn(dummy));
+            host.Sender.Send(old, physical, 5);
+            world.Writer(0).Send(old, physical, 6);
+            host.Step();
+            Assert.AreEqual(89, world.Get(old, health));
+            Assert.AreEqual(93, world.Get(neighbor, health));
+            Assert.AreEqual(256L, world.Dropped);
+            host.Sender.Send(old, physical, 10);
+            host.Step();
+            Assert.AreEqual(79, world.Get(old, health));
+            Assert.AreEqual(256L, world.Dropped);
+            AssertBurst(host);
+        }
+
         [Test]
         public void TheCanonLateInputRunOnTheBurstHostIsPinned()
         {
@@ -597,6 +634,33 @@ namespace Sv.Columns.Entities.Tests
         {
             using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<ColumnsHostHandle>());
             return query.GetSingletonEntity();
+        }
+
+        [Test]
+        public void Hits_on_a_destroyed_entity_do_not_reach_the_entity_that_takes_its_slot()
+        {
+            using var blob = ColumnsPacks.Create(Arena());
+            using var world = new World("sv slot reuse");
+            var manager = world.EntityManager;
+            var system = world.CreateSystem<ColumnsStepSystem>();
+            var config = manager.CreateEntity(typeof(ColumnsWorldConfig));
+            manager.SetComponentData(config, new ColumnsWorldConfig { Pack = blob, Capacity = 64 });
+            var old = manager.CreateEntity(typeof(ColumnsTemplate));
+            system.Update(world.Unmanaged);
+
+            var host = ColumnsStepSystem.HostOf(manager, HostEntity(manager));
+            host.Complete();
+            var pack = host.World.Pack;
+            var slot = manager.GetComponentData<ColumnsSlot>(old).Value;
+            host.Sender.Send(slot, pack.Channel("Physical"), 40);
+            manager.DestroyEntity(old);
+            var young = manager.CreateEntity(typeof(ColumnsTemplate));
+            system.Update(world.Unmanaged);
+            host.Complete();
+
+            Assert.AreEqual(slot, manager.GetComponentData<ColumnsSlot>(young).Value);
+            Assert.AreEqual(100, host.World.Get(slot, pack.Lane("Health")));
+            Assert.AreEqual(1L, host.World.Dropped);
         }
 
         [TestCase(false)]
