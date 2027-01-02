@@ -31,6 +31,7 @@ namespace Sv
         ulong* seenChunks;
         readonly int length;
         uint current;
+        uint oldest;
 
         public Journal(int ringEpochs)
         {
@@ -42,6 +43,7 @@ namespace Sv
             length = ringEpochs;
             ring = (EpochRecord*)Memory.AllocZeroed((nuint)length, (nuint)sizeof(EpochRecord));
             current = 1u;
+            oldest = 1u;
             Open(1u, 0L);
         }
 
@@ -49,7 +51,7 @@ namespace Sv
 
         public uint Current => current;
 
-        public uint Oldest => current >= (uint)length ? current - (uint)length + 1u : 1u;
+        public uint Oldest => oldest;
 
         public bool Holds(uint epoch) => epoch >= Oldest && epoch <= current && RecordOf(epoch)->Epoch == epoch;
 
@@ -216,6 +218,11 @@ namespace Sv
             }
 
             current = next;
+            if (current - oldest >= (uint)length)
+            {
+                oldest = current - (uint)length + 1u;
+            }
+
             Open(record, next, frame);
         }
 
