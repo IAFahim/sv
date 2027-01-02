@@ -17,6 +17,8 @@ namespace Sv
         int templateCapacity;
         int* cursor;
         int unassignedCursor;
+        int emptiedCursor;
+        uint emptiedEpoch;
         int chunkCount;
         int patternCount;
         int patternCapacity;
@@ -380,13 +382,40 @@ namespace Sv
 
             if (chunkCount == chunkCapacity)
             {
-                throw new InvalidOperationException("sv: the world is full");
+                var emptied = Emptied();
+                if (emptied < 0)
+                {
+                    throw new InvalidOperationException("sv: the world is full");
+                }
+
+                return emptied;
             }
 
             var chunk = chunkCount;
             chunkCount++;
             unassignedCursor = chunkCount;
             return chunk;
+        }
+
+        int Emptied()
+        {
+            if (emptiedEpoch != journal.Current)
+            {
+                emptiedEpoch = journal.Current;
+                emptiedCursor = 0;
+            }
+
+            while (emptiedCursor < chunkCount)
+            {
+                var at = emptiedCursor;
+                emptiedCursor++;
+                if (LiveMask(at) == 0ul && Available(at) == ~Slot.Reserved(at))
+                {
+                    return at;
+                }
+            }
+
+            return -1;
         }
 
         void Assign(int chunk, int template)
@@ -631,6 +660,7 @@ namespace Sv
             }
 
             unassignedCursor = 0;
+            emptiedEpoch = 0u;
             imported?.Rebuild(this, epoch);
             return true;
         }
@@ -659,6 +689,7 @@ namespace Sv
 
             NoteImportIdentity(chunk);
             InvalidateChunkIdentities(chunk);
+            emptiedEpoch = 0u;
             if (chunk >= chunkCount)
             {
                 chunkCount = chunk + 1;
