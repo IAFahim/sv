@@ -6,6 +6,8 @@ using System.Numerics;
 using System.Runtime.Intrinsics;
 #endif
 
+[assembly: InternalsVisibleTo("Sv.Columns.Entities")]
+
 namespace Sv.Columns
 {
     public readonly struct ColumnLaneSet : IComparable<ColumnLaneSet>
@@ -61,6 +63,13 @@ namespace Sv.Columns
         int frame;
         int nextChunk;
         bool stepping;
+        int** hostCounts;
+        int hostSources;
+        int[] cutCounts = Array.Empty<int>();
+        int cuts;
+        int[]? cutOfSlot;
+        int[] cutSlots = Array.Empty<int>();
+        int cutSlotCount;
 
         public ColumnWorld(CompiledPack pack, int capacity, int writerCount = 1, int resolveParts = 1, KernelChoice kernels = KernelChoice.Best, int history = 0)
         {
@@ -320,8 +329,121 @@ namespace Sv.Columns
             slot = chunk * Rows + row;
             gates[slot] = Law.GateOf(tables, chunkLanes, row);
             Count++;
+            CutEarlierSends(slot);
             Note(ColumnAction.Spawned(template, slot));
             return true;
+        }
+
+        internal void WatchHostSends(int** counts, int sources)
+        {
+            hostCounts = counts;
+            hostSources = sources;
+        }
+
+        int SendSources => writers.Length + hostSources;
+
+        int SentBy(int source) => source < writers.Length ? writers[source].Count : *hostCounts[source - writers.Length];
+
+        void CutEarlierSends(int slot)
+        {
+            var sources = SendSources;
+            var last = (cuts - 1) * sources;
+            var sent = false;
+            var moved = cuts == 0;
+            for (var s = 0; s < sources; s++)
+            {
+                var count = SentBy(s);
+                sent |= count != 0;
+                moved = moved || cutCounts[last + s] != count;
+            }
+
+            if (!sent)
+            {
+                return;
+            }
+
+            if (moved)
+            {
+                if ((cuts + 1) * sources > cutCounts.Length)
+                {
+                    Array.Resize(ref cutCounts, Math.Max((cuts + 1) * sources, cutCounts.Length * 2));
+                }
+
+                for (var s = 0; s < sources; s++)
+                {
+                    cutCounts[cuts * sources + s] = SentBy(s);
+                }
+
+                cuts++;
+            }
+
+            cutOfSlot ??= new int[Capacity];
+            if (cutOfSlot[slot] == 0)
+            {
+                if (cutSlotCount == cutSlots.Length)
+                {
+                    Array.Resize(ref cutSlots, Math.Max(64, cutSlots.Length * 2));
+                }
+
+                cutSlots[cutSlotCount++] = slot;
+            }
+
+            cutOfSlot[slot] = cuts;
+        }
+
+        internal int DropEarlierSends(int source, ulong* records, int count)
+        {
+            if (cuts == 0)
+            {
+                return 0;
+            }
+
+            var sources = SendSources;
+            var end = Math.Min(count, cutCounts[(cuts - 1) * sources + source]);
+            var kept = 0;
+            for (var at = 0; at < end; at++)
+            {
+                var record = records[at];
+                var target = (int)(record >> Record.TargetShift);
+                var cut = (uint)target < (uint)Capacity ? cutOfSlot![target] : 0;
+                if (cut == 0 || at >= cutCounts[(cut - 1) * sources + source])
+                {
+                    records[kept++] = record;
+                }
+            }
+
+            if (kept != end)
+            {
+                Buffer.MemoryCopy(records + end, records + kept, (long)(count - kept) * 8, (long)(count - end) * 8);
+            }
+
+            return end - kept;
+        }
+
+        void DropEarlierSends()
+        {
+            if (cuts == 0)
+            {
+                return;
+            }
+
+            for (var w = 0; w < writers.Length; w++)
+            {
+                writers[w].Drop(DropEarlierSends(w, writers[w].Records, writers[w].Count));
+            }
+
+            ForgetCuts();
+        }
+
+        void ForgetCuts()
+        {
+            for (var at = 0; at < cutSlotCount; at++)
+            {
+                cutOfSlot![cutSlots[at]] = 0;
+            }
+
+            cutSlotCount = 0;
+            cuts = 0;
         }
 
         int FindEmptyChunk()
@@ -508,6 +630,7 @@ namespace Sv.Columns
             }
 
             LoadLoggedInputs();
+            DropEarlierSends();
             var total = 0L;
             for (var w = 0; w < writers.Length; w++)
             {

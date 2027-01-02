@@ -92,6 +92,7 @@ namespace Sv.Columns
             }
 
             entities[slot] = new Entity { Template = index, Lanes = values };
+            sent.RemoveAll(record => record.Target == slot);
         }
 
         public void Despawn(int slot) => entities.Remove(slot);

@@ -75,7 +75,8 @@ A record is one `ulong`:
 
 A record is dropped and counted in `ColumnWorld.Dropped` when:
 - its target is outside `0 .. Capacity - 1` or its channel is outside `0 .. 15` (refused at send, counted at the next step, so such a target can never alias another slot through the 22-bit field);
-- its target is not alive at the step, or its (channel, kind) is not declared (counted at reduce).
+- its target is not alive at the step, or its (channel, kind) is not declared (counted at reduce);
+- a unit was spawned into its target slot after it was sent (removed when the frame begins). The hit was for whoever held the slot before, so it never reaches the new occupant.
 
 ## 3. Frame law
 
@@ -240,7 +241,7 @@ Considered and not adopted. A checkpoint every K frames (keyframes) cuts only th
 `ColumnWorld.Step` reduces each writer into lazily allocated per-chunk blocks and then resolves; its kernels use `System.Numerics.Vector<T>` or Vector256 and managed buffers, which Burst cannot run. The fused frame computes the same frame from unmanaged pointers only, so a Burst job can run it:
 
 1. `OpenFrame(kernel)` begins the frame and returns a `ColumnFrame`: plain pointers to the lanes, gates, pack tables, per-part scratch and each writer's records.
-2. `Bucket(records, count, scratch, starts, out outside)` sorts one record set by target chunk (`starts` holds `Chunks + 2` ints) and returns the buckets; records aimed outside the world are counted in `outside`. A set that is already in chunk order with nothing outside is bucketed in place, with no copy; any other set is a counting sort into `scratch`. `BucketWriter(w)` does it for record set `w`. There are `FrameRecordSets` sets: one per writer, and one more for the records the history replays (empty when not resimulating). Record sets need not come from writers: `ColumnView.TryRecord` and `TryRecordFrom` pack records anywhere, refusing what `RecordWriter` refuses.
+2. `Bucket(records, count, scratch, starts, out outside)` sorts one record set by target chunk (`starts` holds `Chunks + 2` ints) and returns the buckets; records aimed outside the world are counted in `outside`. A set that is already in chunk order with nothing outside is bucketed in place, with no copy; any other set is a counting sort into `scratch`. `BucketWriter(w)` does it for record set `w`. There are `FrameRecordSets` sets: one per writer, and one more for the records the history replays (empty when not resimulating). Record sets need not come from writers: `ColumnView.TryRecord` and `TryRecordFrom` pack records anywhere, refusing what `RecordWriter` refuses. The rule about a unit spawned after a send (section 2) covers the writers' records and the thread lists of `ColumnsBurstHost`. A host that packs records elsewhere must not hold records for a slot that a later spawn takes.
 3. `Resolve(part, buckets, count)` takes the chunks of one part. Per alive chunk it zeroes the class sums, folds every bucket's records for that chunk with the same `AddInChunk` as `Reduce`, runs the ops (`FrameKernel.Rows`: a row-inner scalar loop the compiler can vectorise, with the `Vector` path's int32 exactness rule; `FrameKernel.Scalar`: `Law.AddOps`), then `Law.ResolveRow` and `Law.GateOf` per alive row. Records for a dead chunk are counted as lost.
 4. `CloseFrame(refused, lost)` adds what was refused, lost or outside to `Dropped` and ends the frame.
 

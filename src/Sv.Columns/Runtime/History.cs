@@ -1151,6 +1151,7 @@ namespace Sv.Columns
                 writers[w].TakeRefused();
             }
 
+            ForgetCuts();
             Native.Clear(stamps, (long)writers.Length * chunkCount * 4);
             nextChunk = ck->NextChunk;
             Count = ck->Count;

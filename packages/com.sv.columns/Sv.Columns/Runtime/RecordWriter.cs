@@ -152,6 +152,12 @@ namespace Sv.Columns
             limit = capacity;
         }
 
+        internal void Drop(int records)
+        {
+            Count -= records;
+            refusedAtSend += records;
+        }
+
         internal void Lock()
         {
             locked = true;

@@ -26,6 +26,7 @@ namespace Sv.Columns.Entities
         long* outside;
         long* frameRefused;
         int* probes;
+        int** sentCounts;
         JobHandle pending;
         bool open;
         bool disposed;
@@ -58,11 +59,15 @@ namespace Sv.Columns.Entities
             outside = Alloc<long>(threads * 8L);
             frameRefused = Alloc<long>(threads * 8L);
             probes = Alloc<int>(16);
+            sentCounts = (int**)Alloc<IntPtr>(threads);
             for (var t = 0; t < threads; t++)
             {
+                sentCounts[t] = &records.Lists[t].m_length;
                 sorted[t] = new UnsafeList<ulong>(64, Allocator.Persistent);
                 spare[t] = new UnsafeList<ulong>(64, Allocator.Persistent);
             }
+
+            world.WatchHostSends(sentCounts, threads);
         }
 
         public ColumnWorld World => world;
@@ -106,6 +111,7 @@ namespace Sv.Columns.Entities
 
         internal JobHandle SchedulePrepared()
         {
+            DropSendsToTheDead();
             *frame = world.OpenFrame(kernel);
             open = true;
             var bucketed = new BucketJob
@@ -132,6 +138,17 @@ namespace Sv.Columns.Entities
                 BucketCount = bucketCount,
             }.Schedule(world.ResolveParts, 1, bucketed);
             return pending;
+        }
+
+        void DropSendsToTheDead()
+        {
+            for (var t = 0; t < records.ThreadCount; t++)
+            {
+                var list = records.Lists + t;
+                var dropped = world.DropEarlierSends(world.Writers + t, list->Ptr, list->Length);
+                list->Length -= dropped;
+                records.Refused[t * 8] += dropped;
+            }
         }
 
         void SendOutbox()
@@ -256,6 +273,7 @@ namespace Sv.Columns.Entities
             Free(outside);
             Free(frameRefused);
             Free(probes);
+            Free(sentCounts);
             world.Dispose();
             ownedPack?.Dispose();
         }
