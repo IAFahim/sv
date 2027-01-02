@@ -25,7 +25,7 @@ For a first real-project test of sv v3 on .NET 10 or Unity 7. The previous engin
 
 | Option | Default | Set it to |
 |---|---|---|
-| `EntityCapacity` | 65,536 | live entities plus margin (`sv: the world is full` past it). Rounded up to whole 64-entity chunks, and each template fills its own chunks, so leave a chunk of margin per template |
+| `EntityCapacity` | 65,536 | live entities plus margin (`sv: the world is full` past it). Rounded up to whole 64-entity chunks, and each template fills its own chunks, so leave a chunk of margin per template. A killed unit holds its slot for the rewind window; a chunk whose last death has left the window goes to any template that finds no room elsewhere |
 | `ExternalWriters` | 1 | the number of game threads that send; each uses `Sender(i)`. `Send` itself is single-threaded and throws if a second thread uses it in one frame |
 | `RawCapacity` | 65,536 | records sent per frame plus margin; with one writer and `Grow` the arena grows by itself, otherwise a full arena makes `Send` return false and `ExternalDropped` counts it |
 | `Workers` | 1 | physical cores plus SMT (measured best: 11 on a 6C/12T Ryzen 5 8500G; fewer is slower) |
