@@ -72,6 +72,18 @@ public sealed unsafe class SentToTheDeadTests
     }
 
     [Fact]
+    public void AnAimPastTheWorldHitsNobody()
+    {
+        using var world = new ColumnWorld(Pack, 128);
+        var tower = world.Spawn(Dummy);
+        var aimed = world.Capacity + 1;
+        world.Writer(0).SendFrom(tower, aimed - 1, Physical, 10);
+        world.Step();
+        Assert.Equal(100, world.Get(tower, Health));
+        Assert.Equal(1L, world.Dropped);
+    }
+
+    [Fact]
     public void ARewindForgetsTheSendsAndSpawnsItUndoes()
     {
         using var world = new ColumnWorld(Pack, 64, history: 4);
