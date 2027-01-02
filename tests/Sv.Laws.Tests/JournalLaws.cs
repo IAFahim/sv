@@ -87,6 +87,42 @@ public sealed unsafe class JournalLaws
         Assert.Equal(ExpectedBegin(framesPerEpoch, target + 1u), journal.BeginOf(target + 1u));
     }
 
+    [Theory]
+    [MemberData(nameof(Shapes))]
+    public void AfterARewindTheOldestEpochIsStillHeldUntilTheRingMovesPastIt(int ring, int framesPerEpoch, int frames)
+    {
+        for (var back = 0u; back < (uint)ring; back++)
+        {
+            using var world = TestWorlds.Create(StoragePolicy.Shared, 64, ring, framesPerEpoch);
+            for (var frame = 0; frame < frames; frame++)
+            {
+                world.EndFrame();
+            }
+
+            var oldest = world.OldestEpoch;
+            var newest = world.Epoch;
+            if (newest < oldest + back)
+            {
+                continue;
+            }
+
+            Assert.True(world.Rewind(newest - back));
+            Assert.Equal(oldest, world.OldestEpoch);
+            for (var step = 0; step < 2 * ring * framesPerEpoch; step++)
+            {
+                var journal = world.Journal;
+                Assert.Equal(Math.Max(oldest, ExpectedOldest(ring, journal.Current)), journal.Oldest);
+                for (var epoch = journal.Oldest; epoch <= journal.Current; epoch++)
+                {
+                    Assert.True(journal.Holds(epoch));
+                    Assert.Equal(ExpectedBegin(framesPerEpoch, epoch), journal.BeginOf(epoch));
+                }
+
+                world.EndFrame();
+            }
+        }
+    }
+
     [Fact]
     public void ARingShorterThanTwoEpochsIsRefused()
     {
