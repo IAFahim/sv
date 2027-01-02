@@ -25,7 +25,35 @@ namespace Sv.Unity
             var aimed = targetLane < 0 ? 0 : Lanes.Read(frame.World, slot, targetLane);
             var target = aimed <= 0 ? slot : aimed - 1;
             kind = kind < 0 ? 0 : kind > 255 ? 255 : kind;
-            return frame.Sender->Send(target, slot, kind, channel, Origin.Timeline, amount, 1);
+            return Send(frame, EffectKey.Pack(target, slot, (byte)kind, (byte)channel, Origin.Timeline, 0), amount);
+        }
+
+        static bool Send(in SvFrame frame, ulong key, int amount)
+        {
+            var sender = frame.Sender;
+            if (sender->Exhausted == 0 || frame.Spill == null)
+            {
+                if (sender->Send(key, amount, 1))
+                {
+                    return true;
+                }
+
+                if (sender->Exhausted == 0 || frame.Spill == null)
+                {
+                    return false;
+                }
+
+                sender->Retry();
+                sender->Exhausted = 1;
+            }
+
+            if (amount == 0)
+            {
+                return false;
+            }
+
+            frame.Spill->Add(new Effect(key, amount, 1));
+            return true;
         }
     }
 

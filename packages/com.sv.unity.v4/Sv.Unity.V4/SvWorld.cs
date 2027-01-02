@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Sv.Host;
+using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 
 namespace Sv.Unity
@@ -36,16 +38,24 @@ namespace Sv.Unity
         SvFrame View();
     }
 
-    public sealed class SvWorld<TKernels> : ISvWorld
+    public sealed unsafe class SvWorld<TKernels> : ISvWorld
         where TKernels : struct, IPackKernels
     {
         readonly SvJobs? jobs;
         FrameLoop<TKernels>? loop;
+        UnsafeList<Effect>* spill;
+        long spillFrame;
 
         public SvWorld(HostPack pack, HostOptions options, IPhaseRunner runner)
         {
             jobs = runner as SvJobs;
             loop = new FrameLoop<TKernels>(pack, options, runner);
+            if (loop.Raw.Policy == ArenaPolicy.Grow && options.ExternalWriters == 1)
+            {
+                spill = (UnsafeList<Effect>*)Memory.AllocZeroed(1, (nuint)sizeof(UnsafeList<Effect>));
+                *spill = new UnsafeList<Effect>(16, Allocator.Persistent);
+            }
+
             SvWorlds.Add(this);
         }
 
@@ -66,7 +76,41 @@ namespace Sv.Unity
 
         public void Modify(in StatOp op) => Loop.Modify(op);
 
-        public void Step() => Loop.Step();
+        public void Step()
+        {
+            SendSpilled(Loop);
+            Loop.Step();
+        }
+
+        void SendSpilled(FrameLoop<TKernels> running)
+        {
+            DropSpilledBefore(running.Frame);
+            if (spill == null || spill->Length == 0)
+            {
+                return;
+            }
+
+            var writer = running.Sender(0);
+            for (var at = 0; at < spill->Length; at++)
+            {
+                var record = spill->Ptr[at];
+                if (!writer->Send(record.Key, record.Amount, record.Hits) && running.Raw.GrowFor(writer))
+                {
+                    writer->Send(record.Key, record.Amount, record.Hits);
+                }
+            }
+
+            spill->Clear();
+        }
+
+        void DropSpilledBefore(long frame)
+        {
+            if (spill != null && spillFrame != frame)
+            {
+                spill->Clear();
+                spillFrame = frame;
+            }
+        }
 
         public int Read(int slot, int lane) => Loop.Read(slot, lane);
 
@@ -78,13 +122,15 @@ namespace Sv.Unity
 
         public void ClearProbes() => jobs?.ClearProbes();
 
-        public unsafe SvFrame View()
+        public SvFrame View()
         {
             var running = Loop;
+            DropSpilledBefore(running.Frame);
             return new SvFrame
             {
                 World = running.World.View,
                 Sender = running.Sender(0),
+                Spill = spill,
                 Events = running.Events,
                 EventCount = running.EventCount,
                 Frame = running.Frame,
@@ -103,6 +149,12 @@ namespace Sv.Unity
             loop = null;
             SvWorlds.Remove(this);
             disposing.Dispose();
+            if (spill != null)
+            {
+                spill->Dispose();
+                Memory.Free(spill);
+                spill = null;
+            }
         }
     }
 

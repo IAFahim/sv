@@ -440,6 +440,58 @@ namespace Sv.Unity.TlEntitiesTests
         }
 
         [Test]
+        public void The_burst_outbox_sends_every_cell_when_a_tick_has_more_than_the_raw_arena_holds()
+        {
+            const int players = ArenaCore.SegmentRecords + 5000;
+            const int hit = 3;
+            using var sv = PackWorld.Create(new HostOptions { Workers = 1, EntityCapacity = players });
+            using var world = new EcsWorld("sv-outbox-overflow");
+            DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, new List<Type>
+            {
+                typeof(FixedStepSimulationSystemGroup),
+                typeof(SvFixedStepGroup),
+                typeof(SvSendGroup),
+                typeof(SvEventGroup),
+                typeof(SvOpenFrameSystem),
+                typeof(SvOutboxSystem<PoisonOut>),
+                typeof(SvFixedStepSystem),
+            });
+            var manager = world.EntityManager;
+            SvEntities.Publish(manager, sv, SvClock.FixedStep);
+            using var entities = manager.CreateEntity(manager.CreateArchetype(typeof(SvSlot), typeof(PoisonOut)), players, Allocator.Temp);
+            var slots = new int[players];
+            for (var at = 0; at < players; at++)
+            {
+                slots[at] = sv.Spawn((int)Template.player);
+                manager.SetComponentData(entities[at], new SvSlot { Value = slots[at] });
+            }
+
+            var full = sv.Read(slots[0], (int)Intrinsic.Health);
+            for (var tick = 1; tick <= 3; tick++)
+            {
+                for (var at = 0; at < players; at++)
+                {
+                    manager.SetComponentData(entities[at], new PoisonOut { Value = hit });
+                }
+
+                world.GetExistingSystemManaged<SvFixedStepGroup>().Update();
+                var missed = 0;
+                for (var at = 0; at < players; at++)
+                {
+                    missed += sv.Read(slots[at], (int)Intrinsic.Health) == full - tick * hit ? 0 : 1;
+                }
+
+                Assert.That(missed, Is.Zero, $"players that did not get their {hit} poison in tick {tick}");
+            }
+
+            var outbox = world.Unmanaged.GetUnsafeSystemRef<SvOutboxSystem<PoisonOut>>(world.GetExistingSystem<SvOutboxSystem<PoisonOut>>());
+            Assert.That(outbox.Sent, Is.EqualTo(3L * players));
+            Assert.That(outbox.Refused, Is.Zero);
+            Assert.That(outbox.Probe, Is.EqualTo(SvProbe.Burst), "the poison outbox system ran as managed code instead of Burst");
+            Assert.That(sv.Loop.ExternalDropped, Is.Zero);
+        }
+
+        [Test]
         public void A_published_tl_library_moves_a_render_frame_sv_world_onto_the_fixed_step_clock()
         {
             using var sv = PackWorld.Create(new HostOptions { Workers = 1, EntityCapacity = 1 << 12, RawCapacity = 1 << 12 });

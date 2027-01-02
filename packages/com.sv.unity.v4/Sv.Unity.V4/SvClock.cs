@@ -27,6 +27,9 @@ namespace Sv.Unity
         public EffectWriter* Sender;
 
         [NativeDisableUnsafePtrRestriction]
+        internal UnsafeList<Effect>* Spill;
+
+        [NativeDisableUnsafePtrRestriction]
         public HostEvent* Events;
 
         public int EventCount;

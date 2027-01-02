@@ -79,6 +79,54 @@ namespace Sv.Unity.Tests
         }
 
         [Test]
+        public void Timeline_records_past_the_raw_arena_arrive_in_the_tick_that_sent_them()
+        {
+            using var sv = PackWorld.Create(Options());
+            using var straight = PackWorld.Create(Options());
+            var player = sv.Spawn((int)Template.player);
+            Assert.That(straight.Spawn((int)Template.player), Is.EqualTo(player));
+            foreach (var records in new[] { 3, 5 * ArenaCore.SegmentRecords + 7, 1000, 5 * ArenaCore.SegmentRecords + 9 })
+            {
+                var frame = sv.View();
+                var refused = 0;
+                for (var at = 0; at < records; at++)
+                {
+                    var amount = 1 + (at & 7);
+                    refused += SvOutbox.Send(frame, player, amount, (int)Channel.GiveCharges, SvOutbox.NoLane, SvOutbox.NoLane) ? 0 : 1;
+                    straight.Send(player, player, 0, (int)Channel.GiveCharges, amount, 1, Origin.Timeline);
+                }
+
+                Assert.That(refused, Is.Zero, "the outbox refused records although the arena may grow");
+                sv.Step();
+                straight.Step();
+                Assert.That(sv.Read(player, (int)Intrinsic.ImmuneCharges), Is.EqualTo(straight.Read(player, (int)Intrinsic.ImmuneCharges)));
+                Assert.That(sv.Digest(), Is.EqualTo(straight.Digest()), "the tick differs from FrameLoop.Send, which grows the arena");
+            }
+
+            Assert.That(sv.Loop.ExternalDropped, Is.Zero);
+        }
+
+        [Test]
+        public void A_hard_capped_arena_still_refuses_and_counts_timeline_records()
+        {
+            var options = Options();
+            options.Arena = ArenaPolicy.HardCap;
+            using var sv = PackWorld.Create(options);
+            var player = sv.Spawn((int)Template.player);
+            var frame = sv.View();
+            var refused = 0;
+            for (var at = 0; at < ArenaCore.SegmentRecords + 9; at++)
+            {
+                refused += SvOutbox.Send(frame, player, 1, (int)Channel.GiveCharges, SvOutbox.NoLane, SvOutbox.NoLane) ? 0 : 1;
+            }
+
+            Assert.That(refused, Is.EqualTo(9));
+            sv.Step();
+            Assert.That(sv.Read(player, (int)Intrinsic.ImmuneCharges), Is.EqualTo(ArenaCore.SegmentRecords));
+            Assert.That(sv.Loop.ExternalDropped, Is.EqualTo(9));
+        }
+
+        [Test]
         public void The_fixed_step_systems_free_the_handle_when_the_ecs_world_goes()
         {
             using var sv = PackWorld.Create(Options());
