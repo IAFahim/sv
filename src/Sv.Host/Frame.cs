@@ -596,6 +596,15 @@ namespace Sv.Host
             return slot;
         }
 
+        bool Respawn(StructuralCommand command)
+        {
+            Structural();
+            var slot = world.Reacquire(command.Template, command.Slot);
+            stats.Spawned(slot);
+            Arrive(slot);
+            return slot == command.Slot;
+        }
+
         void Arrive(int slot)
         {
             var chunk = Slot.Chunk(slot);
@@ -1367,7 +1376,7 @@ namespace Sv.Host
                 var command = commands[at];
                 if (command.Kind == CommandKind.Spawn)
                 {
-                    ReplayFaults += Spawn(command.Template) == command.Slot ? 0L : 1L;
+                    ReplayFaults += Respawn(command) ? 0L : 1L;
                 }
                 else
                 {
